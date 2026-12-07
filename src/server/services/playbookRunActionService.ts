@@ -122,9 +122,12 @@ async function cancelRows(runId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const moved = await tx
       .update(playbookRuns)
-      .set({ status: 'cancelled', completedAt: nowIso(), updatedAt: nowIso() })
+      .set({ status: 'cancelled', queuedAt: null, completedAt: nowIso(), updatedAt: nowIso() })
       .where(
-        and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended']))
+        and(
+          eq(playbookRuns.id, runId),
+          inArray(playbookRuns.status, ['queued', 'running', 'suspended'])
+        )
       )
       .returning({ id: playbookRuns.id });
     if (moved.length === 0) return false;
@@ -259,7 +262,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
       if (context.status === 'cancelled') {
         return { runId: context.runId, status: 'cancelled', outcome: 'already-cancelled' };
       }
-      if (!['running', 'suspended'].includes(context.status)) {
+      if (!['queued', 'running', 'suspended'].includes(context.status)) {
         throw new PlaybookRunActionConflictError(
           `A ${context.status} Playbook run cannot be cancelled.`
         );

@@ -15,7 +15,7 @@
  * cost data. Cost in this system is advisory, arrives late and is allowed to undercount; a run
  * refused on a number with those properties would be refused unreproducibly.
  */
-import { and, count, eq, inArray, ne } from 'drizzle-orm';
+import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z, type ZodError } from 'zod';
 import { db } from '../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../db/schema';
@@ -28,6 +28,7 @@ import {
   isApprovalGateStepType,
   isBranchStepType,
   isRegisteredStepType,
+  suspendReasonForStepType,
 } from './playbookSteps/registry';
 import {
   PlaybookBranchConditionError,
@@ -45,8 +46,10 @@ import {
   type PlaybookDryRunIssue,
   type PlaybookGraph,
   type PlaybookGraphNode,
+  type PlaybookGuardLimits,
   type PlaybookGuardViolation,
   type PlaybookGuardViolationKind,
+  type PlaybookSuspendReason,
   type PlaybookStepTypeDescriptor,
 } from '../../shared/types/playbook';
 
@@ -791,74 +794,172 @@ export function collectGraphIssues(
   return issues;
 }
 
-/**
- * Runs in this project that are occupying a concurrency slot.
+/*
+ * Run concurrency. Three buckets and one decision.
  *
- * `running` only — `suspended` is counted separately and deliberately. See the note on
- * `maxSuspendedRunsPerProject`.
+ * - `transitioning`: runs in `running`. The engine moves them forward synchronously, so this bounds
+ *   database connections, not AI work.
+ * - `aiParked`: runs parked on an AI step (`agent_run`, `build`). They hold a worker slot and share
+ *   the active-execution cap with `transitioning` runs.
+ * - `humanParked`: runs parked on people only. They have their own ceiling, so idle approvals
+ *   cannot starve agent runs.
+ *
+ * A start that finds no room is accepted as `queued`. `playbookRunService` promotes queued runs
+ * FIFO as capacity opens, under the same per-project lock that admission takes.
  */
-async function countActiveRuns(project: string): Promise<number> {
-  const [row] = await db
+export type RunCapacityClass = 'ai' | 'human';
+
+export type RunAdmission = 'running' | 'queued';
+
+export interface RunCapacityCounts {
+  transitioning: number;
+  aiParked: number;
+  humanParked: number;
+  queued: number;
+}
+
+/** Which bucket a parked step counts toward. Asked of the step's reason, not of the run. */
+export function parkedClassOf(reason: PlaybookSuspendReason): RunCapacityClass {
+  return reason === 'agent_run' || reason === 'build' ? 'ai' : 'human';
+}
+
+/** True when one more run could start without going over either AI-side cap. */
+export function hasFreeRunCapacity(
+  counts: RunCapacityCounts,
+  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+): boolean {
+  if (counts.transitioning >= limits.maxTransitioningRunsPerProject) return false;
+  return counts.transitioning + counts.aiParked < limits.maxActiveExecutionRunsPerProject;
+}
+
+/**
+ * A new start runs now only when nothing accepted is still waiting and there is room. Starting
+ * ahead of a queued run would let a late arrival overtake it.
+ */
+export function admissionFor(
+  counts: RunCapacityCounts,
+  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+): RunAdmission {
+  if (counts.queued > 0) return 'queued';
+  return hasFreeRunCapacity(counts, limits) ? 'running' : 'queued';
+}
+
+/** Whether one more human park is refused. The caller passes its own run id to exclude it. */
+export function humanParkRefused(
+  counts: RunCapacityCounts,
+  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+): boolean {
+  return counts.humanParked >= limits.maxHumanWaitingRunsPerProject;
+}
+
+export type RunCapacityReader = Pick<typeof db, 'select'>;
+export type RunCapacityExecutor = Pick<typeof db, 'select' | 'execute'>;
+
+/**
+ * Counts for one project. A run with any AI park counts as `aiParked`, even if it also has a human
+ * park, because it still holds a worker slot.
+ */
+export async function loadRunCapacityCounts(
+  reader: RunCapacityReader,
+  project: string,
+  excludeRunId?: string
+): Promise<RunCapacityCounts> {
+  const [running] = await reader
     .select({ value: count() })
     .from(playbookRuns)
     .where(and(eq(playbookRuns.project, project), eq(playbookRuns.status, 'running')));
 
-  return row?.value ?? 0;
-}
-
-async function countSuspendedRuns(project: string, excludeRunId?: string): Promise<number> {
-  const [row] = await db
+  const [queued] = await reader
     .select({ value: count() })
     .from(playbookRuns)
+    .where(and(eq(playbookRuns.project, project), eq(playbookRuns.status, 'queued')));
+
+  const parked = await reader
+    .select({ runId: playbookStepRuns.runId, stepType: playbookStepRuns.stepType })
+    .from(playbookStepRuns)
+    .innerJoin(playbookRuns, eq(playbookStepRuns.runId, playbookRuns.id))
     .where(
       and(
         eq(playbookRuns.project, project),
         eq(playbookRuns.status, 'suspended'),
+        eq(playbookStepRuns.status, 'suspended'),
         // A run parking its second step must not be refused by its own first suspension.
         ...(excludeRunId ? [ne(playbookRuns.id, excludeRunId)] : [])
       )
     );
 
-  return row?.value ?? 0;
+  const classByRun = new Map<string, RunCapacityClass>();
+  for (const row of parked) {
+    const parkedClass = parkedClassOf(suspendReasonForStepType(row.stepType));
+    if (parkedClass === 'ai' || !classByRun.has(row.runId)) classByRun.set(row.runId, parkedClass);
+  }
+  let aiParked = 0;
+  let humanParked = 0;
+  for (const parkedClass of classByRun.values()) {
+    if (parkedClass === 'ai') aiParked += 1;
+    else humanParked += 1;
+  }
+
+  return {
+    transitioning: running?.value ?? 0,
+    aiParked,
+    humanParked,
+    queued: queued?.value ?? 0,
+  };
 }
 
 /**
- * Admission guard for starting a run. Called before the run row is written, so a refused start
- * leaves no trace to explain to whoever reads the status view.
+ * Serialises admission and promotion for one project. Transaction-scoped, so it is released when
+ * the transaction ends, including on error.
  */
-export async function assertActiveRunCapacity(project: string): Promise<void> {
-  const active = await countActiveRuns(project);
-  const cap = PLAYBOOK_GUARD_LIMITS.maxActiveRunsPerProject;
+export async function lockProjectAdmission(
+  executor: RunCapacityExecutor,
+  project: string
+): Promise<void> {
+  await executor.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`playbook-admission:${project}`}))`
+  );
+}
 
-  if (active >= cap) {
+/**
+ * Decides, inside the caller's transaction and under the project lock, whether a new run starts
+ * now or waits. Throws when the queue is full, so the refused start writes no row.
+ */
+export async function admitRunStart(
+  executor: RunCapacityExecutor,
+  project: string
+): Promise<RunAdmission> {
+  await lockProjectAdmission(executor, project);
+  const counts = await loadRunCapacityCounts(executor, project);
+  const admission = admissionFor(counts);
+  const cap = PLAYBOOK_GUARD_LIMITS.maxQueuedRunsPerProject;
+
+  if (admission === 'queued' && counts.queued >= cap) {
     throw new PlaybookGuardViolationError(
-      'active-run-cap',
-      `Project "${project}" already has ${active} running Playbooks, at its cap of ${cap}. ` +
-        'Wait for one to finish before starting another.'
+      'queue-cap-exceeded',
+      `Project "${project}" already has ${counts.queued} queued Playbooks, at its queue limit of ` +
+        `${cap}. Wait for some to start before queueing another.`
     );
   }
+  return admission;
 }
 
 /**
- * Admission guard for parking a step.
- *
- * Separate from the active-run cap on purpose. Counting suspensions against concurrency would let
- * a handful of runs waiting on absent approvers lock a project out of starting anything — a
- * self-inflicted outage from ordinary neglect. Not counting them at all would leave suspensions
- * unbounded, which is the other half of the same trap.
+ * Admission guard for parking a step on a person. AI parks are never refused here: the run already
+ * holds a slot. Refusing one mid-run would strand work that cannot be resumed.
  */
-export async function assertSuspendedRunCapacity(
+export async function assertHumanParkCapacity(
   project: string,
   excludeRunId?: string
 ): Promise<void> {
-  const suspended = await countSuspendedRuns(project, excludeRunId);
-  const ceiling = PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject;
+  const counts = await loadRunCapacityCounts(db, project, excludeRunId);
 
-  if (suspended >= ceiling) {
+  if (humanParkRefused(counts)) {
+    const ceiling = PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject;
     throw new PlaybookGuardViolationError(
       'suspended-run-ceiling',
-      `Project "${project}" already has ${suspended} suspended Playbooks, at its ceiling of ` +
-        `${ceiling}. Resolve or cancel one before parking another.`
+      `Project "${project}" already has ${counts.humanParked} Playbooks waiting on people, at its ` +
+        `ceiling of ${ceiling}. Resolve or cancel one before parking another.`
     );
   }
 }

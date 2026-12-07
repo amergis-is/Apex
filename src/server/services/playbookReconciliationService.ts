@@ -24,6 +24,7 @@ import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { agentRuns, interviews, playbookRuns, playbookStepRuns } from '../db/schema';
 import { advanceStalledRuns } from './playbookAdvanceService';
+import { drainAllQueuedRuns } from './playbookRunService';
 import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
@@ -295,6 +296,8 @@ export async function runReconciliationPass(
     await failGatesWithEmptyCurrentPools();
     const expired = await expireOverdueSuspensions(clock());
     const orphaned = await countOrphans();
+    // Before the advance, so a queued run promoted here is advanced in this same pass.
+    await drainAllQueuedRuns();
     /*
      * Last, and after `resumeMissedTerminalEvents` rather than before it, so a step this pass has
      * just resumed gets its successor started in the same pass instead of waiting another minute.

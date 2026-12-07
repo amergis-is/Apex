@@ -86,6 +86,8 @@ export type PlaybookVersionStatus = (typeof PLAYBOOK_VERSION_STATUSES)[number];
  * malfunction, and a status view that conflates them tells an operator the wrong story.
  */
 export const PLAYBOOK_RUN_STATUSES = [
+  /** Accepted by admission but not started yet. Promoted FIFO when capacity opens. */
+  'queued',
   'running',
   'suspended',
   'completed',
@@ -728,16 +730,29 @@ export const PLAYBOOK_GUARD_LIMITS = {
   maxAgentStepsPerRun: 10,
   /** Publish-time. One means no fan-out at all in Phase 0 — a linear graph. */
   maxFanOutWidth: 1,
-  /** Admission-time, per project. */
-  maxActiveRunsPerProject: 5,
   /**
-   * Admission-time, per project, and deliberately a separate counter from the active-run cap.
-   *
-   * Counting suspensions against concurrency would let a handful of abandoned runs lock a project
-   * out of starting anything; not counting them at all would let a graph that suspends escape the
-   * only bound there is. Two counters is the only arrangement that avoids both.
+   * Admission-time, per project. Runs in `running` status: the engine is moving them forward
+   * synchronously, so this bounds database work, not AI work. Matches the engine pool budget.
    */
-  maxSuspendedRunsPerProject: 20,
+  maxTransitioningRunsPerProject: 5,
+  /**
+   * Admission-time, per project. Runs in `running` plus runs parked on an AI step (`agent_run`,
+   * `build`). A run that is parked on an agent still holds a worker slot, so it counts here.
+   */
+  maxActiveExecutionRunsPerProject: 20,
+  /**
+   * Admission-time, per project. Runs parked on people (`approval_gate`, `interview`,
+   * `interactive_agent`). Counted separately from AI work so that idle approvals cannot starve
+   * agent runs. Refuses a new human park once reached.
+   */
+  maxHumanWaitingRunsPerProject: 100,
+  /**
+   * Admission-time, per project. Runs accepted but not yet started. Above this, a start is
+   * refused with `queue-cap-exceeded`.
+   */
+  maxQueuedRunsPerProject: 50,
+  /** A queued run older than this is expired instead of started. */
+  queuedRunTtlMs: 2 * 60 * 60 * 1000,
 } as const;
 
 export type PlaybookGuardLimits = typeof PLAYBOOK_GUARD_LIMITS;
@@ -758,6 +773,7 @@ export type PlaybookGuardViolationKind =
   | 'loop'
   | 'active-run-cap'
   | 'suspended-run-ceiling'
+  | 'queue-cap-exceeded'
   | 'ungated-leaves-apex';
 
 export interface PlaybookGuardViolation {

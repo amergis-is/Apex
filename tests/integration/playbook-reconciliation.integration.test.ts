@@ -473,49 +473,56 @@ describe('VT-13 — `expired` is distinct from the other terminal states', () =>
   });
 });
 
-describe('VT-17 — the suspended-run ceiling', () => {
-  it('refuses a new suspension at the ceiling, naming it', async () => {
-    const { assertSuspendedRunCapacity, PlaybookGuardViolationError } =
+/** A run parked on a person: the bucket the human-park ceiling counts. */
+async function seedParkedRun(project: string): Promise<string> {
+  const runId = await seedRun('suspended', project);
+  await addStep(runId, { status: 'suspended' });
+  return runId;
+}
+
+describe('VT-17 — the human-park ceiling', () => {
+  it('refuses a new human park at the ceiling, naming it', async () => {
+    const { assertHumanParkCapacity, PlaybookGuardViolationError } =
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- after DATABASE_URL is set
       require('../../src/server/services/playbookGuardService') as typeof import('../../src/server/services/playbookGuardService');
 
     const ceilingProject = `SuspendCeiling-${Date.now()}`;
-    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject; i += 1) {
-      await seedRun('suspended', ceilingProject);
+    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject; i += 1) {
+      await seedParkedRun(ceilingProject);
     }
 
     try {
-      await assertSuspendedRunCapacity(ceilingProject);
+      await assertHumanParkCapacity(ceilingProject);
       throw new Error('expected a refusal');
     } catch (error) {
       const violation = error as InstanceType<typeof PlaybookGuardViolationError>;
       expect(violation.violation.kind).toBe('suspended-run-ceiling');
       expect(violation.message).toContain(
-        String(PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject)
+        String(PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject)
       );
     }
   });
 
   it('permits a suspension one below the ceiling', async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- after DATABASE_URL is set
-    const { assertSuspendedRunCapacity } = require('../../src/server/services/playbookGuardService') as typeof import('../../src/server/services/playbookGuardService');
+    const { assertHumanParkCapacity } = require('../../src/server/services/playbookGuardService') as typeof import('../../src/server/services/playbookGuardService');
 
     const project = `SuspendUnder-${Date.now()}`;
-    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject - 1; i += 1) {
-      await seedRun('suspended', project);
+    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject - 1; i += 1) {
+      await seedParkedRun(project);
     }
 
-    await expect(assertSuspendedRunCapacity(project)).resolves.toBeUndefined();
+    await expect(assertHumanParkCapacity(project)).resolves.toBeUndefined();
   });
 
   it('does not count a run against its own second suspension', async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- after DATABASE_URL is set
-    const { assertSuspendedRunCapacity } = require('../../src/server/services/playbookGuardService') as typeof import('../../src/server/services/playbookGuardService');
+    const { assertHumanParkCapacity } = require('../../src/server/services/playbookGuardService') as typeof import('../../src/server/services/playbookGuardService');
 
     const project = `SuspendSelf-${Date.now()}`;
     const runIds: string[] = [];
-    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxSuspendedRunsPerProject; i += 1) {
-      runIds.push(await seedRun('suspended', project));
+    for (let i = 0; i < PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject; i += 1) {
+      runIds.push(await seedParkedRun(project));
     }
 
     /*
@@ -523,7 +530,7 @@ describe('VT-17 — the suspended-run ceiling', () => {
      * first suspension — a run with two gates could never pass the second one.
      */
     await expect(
-      assertSuspendedRunCapacity(project, runIds[0])
+      assertHumanParkCapacity(project, runIds[0])
     ).resolves.toBeUndefined();
   });
 });

@@ -93,7 +93,7 @@ const REASON = 'notify is now leaves-apex and this step has no gate in front of 
 
 /** Run states from which a parked step must not revive the run. */
 const TERMINAL_RUN_STATUSES: PlaybookRunStatus[] = PLAYBOOK_RUN_STATUSES.filter(
-  (status) => status !== 'running' && status !== 'suspended'
+  (status) => status !== 'queued' && status !== 'running' && status !== 'suspended'
 );
 
 /**

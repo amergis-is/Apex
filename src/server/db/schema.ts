@@ -3804,6 +3804,8 @@ export const playbookRuns = pgTable('playbook_runs', {
   agentStepCount: integer('agent_step_count').notNull().default(0),
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
+  // Set while the run is `queued` (accepted, waiting for capacity). Cleared when it starts.
+  queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   triggerSubscriptionId: uuid('trigger_subscription_id'),
@@ -3814,7 +3816,11 @@ export const playbookRuns = pgTable('playbook_runs', {
   definitionVersionIdx: index('idx_playbook_runs_definition_version').on(t.definitionVersionId),
   statusCheck: check(
     'playbook_runs_status_check',
-    sql`${t.status} IN ('running', 'suspended', 'completed', 'cancelled', 'failed', 'expired')`,
+    sql`${t.status} IN ('queued', 'running', 'suspended', 'completed', 'cancelled', 'failed', 'expired')`,
+  ),
+  queuedAtCheck: check(
+    'playbook_runs_queued_at_check',
+    sql`(${t.status} = 'queued') = (${t.queuedAt} IS NOT NULL)`,
   ),
   stepCountCheck: check('playbook_runs_step_count_check', sql`${t.stepCount} >= 0`),
   agentStepCountCheck: check('playbook_runs_agent_step_count_check', sql`${t.agentStepCount} >= 0`),

@@ -14,17 +14,26 @@
  * elsewhere. Nothing here waits on an agent turn, which is what keeps PBI-001's one-second budget
  * achievable regardless of how long the agent actually takes.
  */
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, lt } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import {
   playbookDefinitions,
   playbookDefinitionVersions,
   playbookRuns,
 } from '../db/schema';
-import { assertActiveRunCapacity } from './playbookGuardService';
+import {
+  admitRunStart,
+  hasFreeRunCapacity,
+  loadRunCapacityCounts,
+  lockProjectAdmission,
+} from './playbookGuardService';
 import { beginRun } from './playbookAdvanceService';
 import { playbookSpendPolicyService } from './playbookSpendPolicyService';
-import type { PlaybookGraph, StartRunRequest } from '../../shared/types/playbook';
+import {
+  PLAYBOOK_GUARD_LIMITS,
+  type PlaybookGraph,
+  type StartRunRequest,
+} from '../../shared/types/playbook';
 
 export class PlaybookDefinitionNotFoundError extends Error {
   constructor(project: string, definitionId: string) {
@@ -173,10 +182,13 @@ export async function resolveRunnableVersion(input: {
   return { definition, version: pinned, versionPinReason: pinReason };
 }
 
-/** Narrows the shared `StartRunResult`: a run this call created has only just started. */
+/**
+ * A run this call created. `running` means the engine has started it; `queued` means it is
+ * accepted and waits for capacity, and `drainQueuedRuns` will start it FIFO.
+ */
 export interface StartRunResult {
   runId: string;
-  status: 'running';
+  status: 'running' | 'queued';
   definitionVersionId: string;
 }
 
@@ -208,32 +220,54 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
    */
   await playbookSpendPolicyService.assertAdmission(input.project);
 
-  await assertActiveRunCapacity(input.project);
+  /*
+   * Admission and the insert share one transaction under the project lock. Two starts cannot both
+   * read a free slot, and a refused start (queue full) writes nothing.
+   */
+  const { runId, admission } = await db.transaction(async (tx) => {
+    const decided = await admitRunStart(tx, input.project);
+    const [row] = await tx
+      .insert(playbookRuns)
+      .values({
+        project: input.project,
+        definitionVersionId: version.id,
+        // BR-006: the run pins the version it started under, so editing the Playbook afterwards
+        // cannot change what this run does.
+        versionPinReason,
+        initiatorUserId: input.initiatorUserId,
+        status: decided,
+        queuedAt: decided === 'queued' ? new Date().toISOString() : null,
+        runInput: input.runInput ?? null,
+        ...(input.triggerSubscriptionId ? { triggerSubscriptionId: input.triggerSubscriptionId } : {}),
+        ...(input.triggerReceiptId ? { triggerReceiptId: input.triggerReceiptId } : {}),
+      })
+      .returning({ id: playbookRuns.id });
+    return { runId: row.id, admission: decided };
+  });
 
-  const [run] = await db
-    .insert(playbookRuns)
-    .values({
-      project: input.project,
-      definitionVersionId: version.id,
-      // BR-006: the run pins the version it started under, so editing the Playbook afterwards
-      // cannot change what this run does.
-      versionPinReason,
-      initiatorUserId: input.initiatorUserId,
-      status: 'running',
-      runInput: input.runInput ?? null,
-      ...(input.triggerSubscriptionId ? { triggerSubscriptionId: input.triggerSubscriptionId } : {}),
-      ...(input.triggerReceiptId ? { triggerReceiptId: input.triggerReceiptId } : {}),
-    })
-    .returning();
+  await input.onRunCreated?.(runId);
 
-  await input.onRunCreated?.(run.id);
+  if (admission === 'queued') {
+    // Usually a no-op for this run: capacity is taken, so the drain stops at once. It starts this
+    // run in the same call when a slot opened between admission and here.
+    const drained = await drainQueuedRuns(input.project);
+    const own = drained.find((entry) => entry.runId === runId);
+
+    if (!own) {
+      return { runId, status: 'queued', definitionVersionId: version.id };
+    }
+    if (own.chain.endedAs === 'failed') {
+      throw own.chain.error;
+    }
+    return { runId, status: 'running', definitionVersionId: version.id };
+  }
 
   /*
    * The engine takes over here. It drives forward until a step parks or the graph ends, which is
    * what lets a definition whose steps all complete in-tick finish without anything nudging it.
    */
   const chain = await beginRun({
-    runId: run.id,
+    runId,
     project: input.project,
     initiatorUserId: input.initiatorUserId,
     definitionVersionId: version.id,
@@ -250,5 +284,127 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     throw chain.error;
   }
 
-  return { runId: run.id, status: 'running', definitionVersionId: version.id };
+  return { runId, status: 'running', definitionVersionId: version.id };
+}
+
+export interface DrainedRun {
+  runId: string;
+  chain: Awaited<ReturnType<typeof beginRun>>;
+}
+
+/**
+ * Promotes queued runs for one project, oldest first, while capacity allows. Each promotion is its
+ * own transaction, so a crash between two promotions leaves the rest queued, not lost.
+ *
+ * A promoted run whose engine start throws is marked failed rather than left in `running` with no
+ * steps. Other queued runs keep going.
+ */
+export async function drainQueuedRuns(project: string): Promise<DrainedRun[]> {
+  const drained: DrainedRun[] = [];
+
+  for (;;) {
+    const next = await claimNextQueuedRun(project);
+    if (!next) return drained;
+
+    try {
+      const chain = await beginRun({
+        runId: next.id,
+        project,
+        initiatorUserId: next.initiatorUserId,
+        definitionVersionId: next.definitionVersionId,
+        graph: next.graph as PlaybookGraph,
+      });
+      drained.push({ runId: next.id, chain });
+    } catch (error) {
+      console.error(`Queued Playbook run ${next.id} could not start.`, error);
+      await db
+        .update(playbookRuns)
+        .set({
+          status: 'failed',
+          completedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(and(eq(playbookRuns.id, next.id), eq(playbookRuns.status, 'running')));
+    }
+  }
+}
+
+/** Drains every project that has queued runs. Called from the reconciliation sweep. */
+export async function drainAllQueuedRuns(): Promise<void> {
+  const rows = await db
+    .selectDistinct({ project: playbookRuns.project })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.status, 'queued'));
+
+  for (const row of rows) {
+    await drainQueuedRunsSafely(row.project);
+  }
+}
+
+/** Fire-and-forget callers. A drain failure is logged; the next sweep retries the project. */
+async function drainQueuedRunsSafely(project: string): Promise<void> {
+  try {
+    await drainQueuedRuns(project);
+  } catch (error) {
+    console.error(`Draining queued Playbook runs for ${project} failed.`, error);
+  }
+}
+
+/**
+ * Takes the oldest queued run and flips it to `running`, under the project lock. Returns null when
+ * there is nothing queued or no room. Also expires queued runs past their TTL, so the queue cannot
+ * hold a run forever.
+ */
+async function claimNextQueuedRun(project: string): Promise<ClaimedQueuedRun | null> {
+  return db.transaction(async (tx) => {
+    await lockProjectAdmission(tx, project);
+
+    const cutoff = new Date(Date.now() - PLAYBOOK_GUARD_LIMITS.queuedRunTtlMs).toISOString();
+    const now = new Date().toISOString();
+    await tx
+      .update(playbookRuns)
+      .set({ status: 'expired', queuedAt: null, completedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(playbookRuns.project, project),
+          eq(playbookRuns.status, 'queued'),
+          lt(playbookRuns.queuedAt, cutoff)
+        )
+      );
+
+    const counts = await loadRunCapacityCounts(tx, project);
+    if (!hasFreeRunCapacity(counts)) return null;
+
+    const [next] = await tx
+      .select({
+        id: playbookRuns.id,
+        initiatorUserId: playbookRuns.initiatorUserId,
+        definitionVersionId: playbookRuns.definitionVersionId,
+        graph: playbookDefinitionVersions.graph,
+      })
+      .from(playbookRuns)
+      .innerJoin(
+        playbookDefinitionVersions,
+        eq(playbookRuns.definitionVersionId, playbookDefinitionVersions.id)
+      )
+      .where(and(eq(playbookRuns.project, project), eq(playbookRuns.status, 'queued')))
+      .orderBy(asc(playbookRuns.queuedAt), asc(playbookRuns.id))
+      .limit(1);
+    if (!next) return null;
+
+    // startedAt moves to the real start so run durations do not count time spent queued.
+    await tx
+      .update(playbookRuns)
+      .set({ status: 'running', queuedAt: null, startedAt: now, updatedAt: now })
+      .where(and(eq(playbookRuns.id, next.id), eq(playbookRuns.status, 'queued')));
+
+    return next;
+  });
+}
+
+interface ClaimedQueuedRun {
+  id: string;
+  initiatorUserId: string;
+  definitionVersionId: string;
+  graph: unknown;
 }

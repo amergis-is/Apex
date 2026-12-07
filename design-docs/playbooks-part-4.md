@@ -142,11 +142,20 @@ On `PlaybookDashboardPage`, replace the static numbered `FlowOutline` list with 
 
 ### WS-2: Concurrency Scaling & Burst Admission Queue (Item #12)
 
+**Status (built on `feat/playbooks-part-4-wave-1`):**
+* Counters: `transitioning` (running runs) capped at `5`; `aiParked` and running runs share a cap of `20`; `humanParked` capped at `100`, checked when a human step parks (`assertHumanParkCapacity`). AI parks are never refused, because the run already holds a slot.
+* Queue: a start that finds no room is inserted as `queued` with `queued_at`, up to `50` queued runs per project. Admission and the insert share one transaction under `pg_advisory_xact_lock(hashtext('playbook-admission:' + project))`.
+* Drain: `drainQueuedRuns` promotes the oldest queued run, one per transaction, while capacity allows. It runs right after a queued start (so the start can happen in the same request), and once per reconciliation pass before the advance step. Queued runs past `2 hours` move to `expired`.
+* Cancel works from `queued`. Cancelling clears `queued_at`, which the check constraint needs.
+* `startedAt` is set when the run starts, so queue wait does not count toward run duration.
+* Not built, deferred: per-project overrides (`project_playbook_limits`), and a promotion hook on every terminal transition (the sweep covers it within about a minute).
+* Known gaps, deferred: a run that resumes after a park is not admission-checked, so it can briefly push `running` over `5`. `build.promoted` still fires at queue time. `active-run-cap` is no longer raised; the kind stays in the union so existing branches still compile.
+
 **Implementation findings (added before coding, from reading the start path):**
 1. **Suspension reason is not stored on the run.** `playbook_runs.status` becomes `suspended` for every reason. The reason comes from the parked step's type (`suspendReasonForStep` in `playbookSteps/registry.ts`). Counting AI parks separately from human parks needs a join from open `playbook_step_runs` rows to their step types. It cannot be a filter on `playbook_runs`.
 2. **`startRun` callers expect a run that has started.** `routes/playbooks.ts` returns the result with HTTP 201. `buildOrchestrator/promote.ts` writes a `build.promoted` event right after `startRun`, so a queued run would report promotion before it runs. `designDocValidationPlaybookService.ts` dedupes with `findActiveCanonicalRun`, which must also treat `queued` as active, or a second validation can start while the first waits.
 3. **The return type changes.** `StartRunResult.status` is narrowed to `'running'` today. A queued start returns `'queued'`. Callers must handle that status.
-4. **Drain timing.** The 15-second reconciliation sweep is the safe baseline. Draining immediately on a terminal transition is an optimization, and it needs a hook in the engine runtime.
+4. **Drain timing.** The reconciliation sweep (`playbookReconciliationScheduler`, every 48 to 60 seconds with jitter) is the safe baseline. Draining immediately on a terminal transition is an optimization, and it needs a hook in the engine runtime.
 
 #### 3.2.1 Why `5` Was Chosen & What Actually Bottlenecks Today
 1. **Database Connection Budget:** `src/server/db.ts` caps App Service's main `pg.Pool` at `DB_POOL_MAX = 5` per replica, and `src/server/services/playbookEngine/engineConfig.ts` caps Mastra's `playbook_engine` pool at `ENGINE_POOL_MAX = 5` per replica so staging + production slots never exhaust Azure PostgreSQL `max_connections`.
@@ -162,7 +171,7 @@ Keep `DB_POOL_MAX = 5` and `ENGINE_POOL_MAX = 5` unchanged, and split Playbook c
    * Add `'queued'` to `PLAYBOOK_RUN_STATUSES`.
    * Keep synchronous engine transitions bounded at `maxTransitioningRunsPerProject = 5` (protecting `ENGINE_POOL_MAX = 5`).
    * When `startRun` sees either `running >= 5` or the project's Active Execution Pool (Tier 2) full, instead of throwing `active-run-cap` immediately, `startRun` inserts the `playbook_runs` row with `status = 'queued'` and `queued_at = NOW()` — up to `maxQueuedRunsPerProject` (default `50`; above `50`, reject with `queue-cap-exceeded`).
-   * **Queue Drain Triggers:** Whenever a run suspends on a human gate, completes, fails, cancels, or during the 15-second `playbookReconciliationScheduler` sweep, an advisory-locked drain (`pg_try_advisory_xact_lock(hashtext(project))`) promotes the oldest `'queued'` runs in FIFO order as capacity opens. Queued runs older than `queueTtlMs` (default `2 hours`) transition to `'expired'`.
+   * **Queue Drain Triggers:** Whenever a run suspends on a human gate, completes, fails, cancels, or during the reconciliation sweep (48 to 60 seconds), and right after a queued start, an advisory-locked drain (`pg_advisory_xact_lock(hashtext('playbook-admission:' + project))`) promotes the oldest `'queued'` runs in FIFO order as capacity opens. Queued runs older than `queueTtlMs` (default `2 hours`) transition to `'expired'`.
 2. **Tier 2 — Active Worker / AI Execution Cap (`agent_run`, `build`):**
    * Counted across `playbook_step_runs` in `status = 'suspended'` whose `suspend_reason IN ('agent_run', 'build')` (plus runs in `status = 'running'`).
    * Default raised from `5` to **`20` concurrent runs per project**, overridable per project by Platform Admins (`project_playbook_limits.max_active_execution_runs`, range `1..100`).

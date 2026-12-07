@@ -27,6 +27,8 @@ export interface FormattedDeadline {
  * nobody came, not that something broke.
  */
 const RUN_STATUS_LABELS: Record<PlaybookRunStatus, string> = {
+  // Accepted and waiting for a free slot. Nothing has run yet, so it is not "Running".
+  queued: 'Queued',
   running: 'Running',
   suspended: 'Waiting',
   completed: 'Completed',

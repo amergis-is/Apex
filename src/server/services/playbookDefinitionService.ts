@@ -821,7 +821,7 @@ export async function deprecateVersion(
   });
 }
 
-const ACTIVE_RUN_STATUSES = new Set(['running', 'suspended']);
+const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'suspended']);
 
 /**
  * Removes one playbook and the history that would otherwise block the foreign keys.
