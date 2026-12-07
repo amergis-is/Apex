@@ -218,7 +218,7 @@ Keep `DB_POOL_MAX = 5` and `ENGINE_POOL_MAX = 5` unchanged, and split Playbook c
 4. **Grant Least-Privilege Project & Repo Permissions:**
    * *Boards:* Add `Apex` to each project's **Contributors** group (allows reading/creating/updating work items and posting discussion comments).
    * *Repos:* Under *Project Settings* → *Repositories* → *Security*, grant `Apex`: **Read: Allow**, **Contribute: Allow**, **Create branch: Allow**, **Contribute to pull requests: Allow**. Explicitly leave **Bypass policies when pushing: Not set / Deny** and **Force push: Deny**.
-5. **Configure App Service:** Set `ADO_AUTH_MODE=managed_identity` (and `ADO_MANAGED_IDENTITY_CLIENT_ID` if user-assigned) via Terraform (`infra/`). Run `GET /api/admin/ado-identity-health` to verify `authenticatedUser.providerDisplayName === "Apex"`.
+5. **Configure App Service:** Set `ADO_AUTH_MODE=managed_identity` (and `ADO_MANAGED_IDENTITY_CLIENT_ID` if user-assigned) on the App Service with `az webapp config appsettings set` or the deploy workflow. Terraform sets these on the App Service only at creation, because `ignore_changes` covers its app settings. The repo-read container gets them from Terraform. Run `GET /api/admin/ado-identity-health` to verify `authenticatedUser.providerDisplayName === "Apex"`.
 
 **Path B (IT Fallback) — Dedicated Entra Service Account + Key Vault PAT:**
 1. Create Entra user `apex-bot@<tenant-domain>` (Display Name: **`Apex`**, upload the Apex avatar icon, assign MFA exclusion via Conditional Access named-location / workload policy).
