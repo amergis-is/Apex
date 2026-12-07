@@ -4,6 +4,7 @@
  */
 import { AzureDevOpsService } from '../azureDevOps';
 import { reviewDesignDoc } from '../designDocService';
+import { provenanceHtmlForRun } from '../playbookProvenance';
 import { reviewPrd } from '../prdService';
 import { markdownToAdoHtml } from './adoDescriptionHtml';
 import { apexActionParameterSchema } from './registry';
@@ -102,7 +103,8 @@ async function runApexAction(
   }
   if (operation === 'create-work-item') {
     const body = parameters as { workItemType: string; title: string; description: string };
-    const html = markdownToAdoHtml(body.description);
+    const footer = await provenanceHtmlForRun(context.runId);
+    const html = markdownToAdoHtml(body.description) + footer;
     // Description is the field a PBI, TBI, or Feature shows. A Bug form shows Repro Steps instead.
     const isBug = body.workItemType.trim().toLowerCase() === 'bug';
     const created = await new AzureDevOpsService(context.project).createWorkItemForPrd({
@@ -119,7 +121,8 @@ async function runApexAction(
   if (operation === 'post-ado-comment') {
     const body = parameters as CommentParameters;
     const ado = new AzureDevOpsService(context.project);
-    const html = body.format === 'markdown' ? markdownToAdoHtml(body.text) : body.text;
+    const html = (body.format === 'markdown' ? markdownToAdoHtml(body.text) : body.text)
+      + (await provenanceHtmlForRun(context.runId));
     const mentions = await commentMentions(ado, body);
     const comment = await ado.addWorkItemComment(
       body.workItemId,

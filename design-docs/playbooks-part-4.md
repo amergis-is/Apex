@@ -188,6 +188,11 @@ Keep `DB_POOL_MAX = 5` and `ENGINE_POOL_MAX = 5` unchanged, and split Playbook c
 
 ### WS-3: Dedicated Azure DevOps Identity for Apex (Item #8)
 
+**Status (Wave 1, not pushed):** Server side is in place. `adoAuthProvider.ts` picks PAT (default), managed identity, or service principal from `ADO_AUTH_MODE`. Every ADO call site uses it, including the Cloud Agent container (`ADO_BEARER_TOKEN` in bearer mode) and the repo-read service. Apex authors Cloud Agent commits and PRs, and the initiator is added as a reviewer. `GET /api/admin/ado-identity-health` reports the identity the server uses. Terraform (`infra/ado-identity.tf`) creates `id-apex-ado-<env>` and attaches it to the App Service, its staging slot, and the repo-read service. `ado_auth_mode` defaults to `pat`.
+- Not done: the PR-body provenance footer and the bulk backlog creation path (`createBacklogItemsInADO`). The footer covers Playbook comments and work items created by `apex-action`.
+- Open decision: ADO shows the managed identity by its Entra name, `id-apex-ado-<env>`, not `Apex`. The health check's expected name (`Apex`) and Path A steps 2 to 4 need to match whichever name is chosen.
+- Before switching a server to `managed_identity`, the ADO admin adds the identity (Path A steps 3 and 4). Until then `ADO_PAT` keeps working.
+
 #### 3.3.1 Server Architecture Changes
 1. **Unified ADO Credential Provider (`src/server/services/adoAuthProvider.ts`):**
    * Supports two authentication modes controlled by `ADO_AUTH_MODE` (`'managed_identity' | 'service_principal' | 'pat'`):
