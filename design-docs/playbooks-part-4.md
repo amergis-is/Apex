@@ -79,11 +79,11 @@ Every design choice in this document is grounded in an audit of the current Play
 
 ## 2. Phased Delivery Waves & Feature Flags
 
-Each wave ships behind a cleanup-ready feature flag following `.cursor/skills/feature-flags/SKILL.md` (top-level client/server splits, no nested flag tangles).
+Waves 2 through 4 ship behind cleanup-ready feature flags following `.cursor/skills/feature-flags/SKILL.md`. Wave 1 ships without feature flags, per direction from the product owner.
 
 ### Wave 1 — Operations Console, Concurrency & Identity Foundation
 * **Items covered:** #1 (Run Console), #12 (Concurrency & Burst Queue), #8 (Dedicated Apex ADO Identity)
-* **Feature flags:** `playbook-run-console` (client route split on `/playbooks/runs/:runId`), `playbook-split-concurrency` (server admission path), `ado-service-identity` (server ADO auth provider)
+* **Feature flags:** None. The Run Console, concurrency changes, and ADO identity ship without flags.
 * **Why first:** Stabilizes runtime operations, removes the 5-run burst cliff and 20-gate starvation bottleneck before adoption grows, and stops attributing automated comments/PRs to individual employees.
 
 ### Wave 2 — Agent Capabilities, MCPs & Authoring Intelligence
@@ -141,6 +141,12 @@ On `PlaybookDashboardPage`, replace the static numbered `FlowOutline` list with 
 ---
 
 ### WS-2: Concurrency Scaling & Burst Admission Queue (Item #12)
+
+**Implementation findings (added before coding, from reading the start path):**
+1. **Suspension reason is not stored on the run.** `playbook_runs.status` becomes `suspended` for every reason. The reason comes from the parked step's type (`suspendReasonForStep` in `playbookSteps/registry.ts`). Counting AI parks separately from human parks needs a join from open `playbook_step_runs` rows to their step types. It cannot be a filter on `playbook_runs`.
+2. **`startRun` callers expect a run that has started.** `routes/playbooks.ts` returns the result with HTTP 201. `buildOrchestrator/promote.ts` writes a `build.promoted` event right after `startRun`, so a queued run would report promotion before it runs. `designDocValidationPlaybookService.ts` dedupes with `findActiveCanonicalRun`, which must also treat `queued` as active, or a second validation can start while the first waits.
+3. **The return type changes.** `StartRunResult.status` is narrowed to `'running'` today. A queued start returns `'queued'`. Callers must handle that status.
+4. **Drain timing.** The 15-second reconciliation sweep is the safe baseline. Draining immediately on a terminal transition is an optimization, and it needs a hook in the engine runtime.
 
 #### 3.2.1 Why `5` Was Chosen & What Actually Bottlenecks Today
 1. **Database Connection Budget:** `src/server/db.ts` caps App Service's main `pg.Pool` at `DB_POOL_MAX = 5` per replica, and `src/server/services/playbookEngine/engineConfig.ts` caps Mastra's `playbook_engine` pool at `ENGINE_POOL_MAX = 5` per replica so staging + production slots never exhaust Azure PostgreSQL `max_connections`.
