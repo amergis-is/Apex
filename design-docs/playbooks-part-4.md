@@ -108,10 +108,14 @@ Waves 2 through 4 ship behind cleanup-ready feature flags following `.cursor/ski
 ### WS-1: Dedicated Run Console & Interactive Dashboard Canvas (Items #1, #11)
 
 #### 3.1.1 Dedicated Run Console (`PlaybookRunConsolePage.tsx`)
-When `playbook-run-console` is enabled, `/playbooks/runs/:runId` renders `PlaybookRunConsolePage` instead of mounting the full `PlaybookCanvas` as the primary surface.
+`/playbooks/runs/:runId` renders `PlaybookRunConsolePage` (`src/client/components/PlaybookRunConsolePage.tsx`) in place of the old live page, which mounted the full `PlaybookCanvas` as the primary surface. No feature flag (Wave 1).
+
+**Built in this branch:** the header, the step timeline, the workspace, the waiting banner, and the on-demand flow map. The workspace is `PlaybookLiveStepPanel` in a new `inline` mode, so the gate decision, the agent chat, and the log and input and output tabs are the same ones the floating panel used. Focus rules live in `playbookRunConsoleModel.ts`.
+
+**Deferred:** loop-pass and parallel-arm grouping (no loop or parallel steps exist until Waves 2 and 3), a separate "Inputs & Resolved Bindings" tab, and the summary popover on graph click (a click selects the step).
 
 * **Top Run Header:**
-  * Breadcrumb (`Playbooks / {Definition Name} / Run #{shortId}`), version badge (`v{N}`), run status pill (`queued`, `running`, `waiting_on_human`, `running_agent`, `completed`, `failed`, `cancelled`, `expired`), initiator avatar, elapsed duration, and `PlaybookRunActions` (`Cancel run`, `Retry failed step`).
+  * Breadcrumb (`Playbooks / {Definition Name} / Run #{shortId}`), version badge (`v{N}`), run status pill (the real run statuses: `queued`, `running`, `suspended`, `completed`, `failed`, `cancelled`, `expired`), initiator, elapsed duration, and `PlaybookRunActions` (`Cancel run`, `Retry failed step`).
   * **View Graph Toggle:** Secondary button (`Show flow map`) that opens a collapsible top strip or right-hand sheet rendering the read-only `PlaybookCanvas` for spatial orientation without obscuring logs or gates.
 * **Left Pane — Execution Timeline Tree (320 px, resizable):**
   * Renders steps in topological execution order rather than 2D canvas coordinates.

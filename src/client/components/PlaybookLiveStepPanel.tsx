@@ -44,6 +44,11 @@ interface PlaybookLiveStepPanelProps {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
+  /**
+   * Fills its parent pane instead of floating over the run graph. Always expanded, with no close or
+   * fill-page control. The Run Console uses this for its workspace.
+   */
+  inline?: boolean;
   'data-testid'?: string;
 }
 
@@ -57,6 +62,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   expanded,
   onExpandedChange,
   onClose,
+  inline = false,
   'data-testid': testId = 'playbook-live-step-panel',
 }) => {
   const [tab, setTab] = useState<'log' | 'details'>('log');
@@ -91,7 +97,8 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     if (chatting && !wasChatting.current) setMaximized(true);
     wasChatting.current = chatting;
   }, [chatting]);
-  const large = expanded && maximized;
+  // Inline, the pane is the size: the split layout applies without the fill-page control.
+  const large = inline || (expanded && maximized);
   const split = large && (chatting || deciding);
   const [chatMessage, setChatMessage] = useState('');
   const interactiveTurn = useInteractiveAgentTurn(project, runId, step.id);
@@ -128,7 +135,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   };
 
   useEffect(() => {
-    if (!expanded) return undefined;
+    if (!expanded || inline) return undefined;
     const shrink = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (maximized) setMaximized(false);
@@ -136,7 +143,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     };
     window.addEventListener('keydown', shrink);
     return () => window.removeEventListener('keydown', shrink);
-  }, [expanded, maximized, onExpandedChange]);
+  }, [expanded, inline, maximized, onExpandedChange]);
 
   const toggleDetail = (value: 'log' | 'details') => {
     if (detailOpen && tab === value) {
@@ -158,7 +165,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
 
   return (
     <section
-      className={`${styles.panel} ${expanded ? styles.panelExpanded : ''} ${large ? styles.panelMaximized : ''}`}
+      className={`${styles.panel} ${expanded ? styles.panelExpanded : ''} ${large && !inline ? styles.panelMaximized : ''} ${inline ? styles.panelInline : ''}`}
       data-status={step.status}
       aria-label={`${step.title ?? meta.title} ${step.stepId}`}
       {...{ 'data-testid': testId }}
@@ -195,35 +202,41 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                 <Loader2 size={12} aria-hidden className={styles.spin} /> {nowDoing}
               </span>
             ) : (
-              <span className={styles.subline}>
-                {expanded ? 'Click to collapse' : 'Click to see the log and details'}
-              </span>
+              inline ? null : (
+                <span className={styles.subline}>
+                  {expanded ? 'Click to collapse' : 'Click to see the log and details'}
+                </span>
+              )
             )}
           </span>
           <span className={styles.chevron} aria-hidden>
             {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
           </span>
         </button>
-        <button
-          type="button"
-          className={styles.close}
-          onClick={toggleLarge}
-          aria-label={large ? 'Make the step panel smaller' : 'Make the step panel fill the page'}
-          title={large ? 'Smaller (Esc)' : 'Fill the page'}
-          aria-pressed={large}
-          {...{ 'data-testid': 'playbook-live-step-panel-maximize' }}
-        >
-          {large ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
-        </button>
-        <button
-          type="button"
-          className={styles.close}
-          onClick={onClose}
-          aria-label="Close step panel"
-          {...{ 'data-testid': 'playbook-live-step-panel-close' }}
-        >
-          <X size={15} aria-hidden />
-        </button>
+        {inline ? null : (
+          <>
+            <button
+              type="button"
+              className={styles.close}
+              onClick={toggleLarge}
+              aria-label={large ? 'Make the step panel smaller' : 'Make the step panel fill the page'}
+              title={large ? 'Smaller (Esc)' : 'Fill the page'}
+              aria-pressed={large}
+              {...{ 'data-testid': 'playbook-live-step-panel-maximize' }}
+            >
+              {large ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+            </button>
+            <button
+              type="button"
+              className={styles.close}
+              onClick={onClose}
+              aria-label="Close step panel"
+              {...{ 'data-testid': 'playbook-live-step-panel-close' }}
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </>
+        )}
       </div>
 
       {expanded ? (

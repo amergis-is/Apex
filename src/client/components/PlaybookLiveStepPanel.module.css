@@ -31,6 +31,25 @@
   height: min(82%, 48rem);
 }
 
+/* Run Console workspace: the pane is the panel. Drops the float, the shadow and the size cap. */
+.panel.panelInline {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 100%;
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  transform: none;
+  animation: none;
+  background: var(--bg-primary);
+  backdrop-filter: none;
+  box-shadow: none;
+  border-radius: 10px;
+}
+
 /* Fills the run graph frame, leaving a margin so the graph edge still shows. */
 .panelMaximized {
   top: 14px;
