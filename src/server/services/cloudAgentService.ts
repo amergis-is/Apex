@@ -126,6 +126,9 @@ import {
   resolveCloudAgentRunLimitMs,
 } from './cloudAgentQueue';
 
+/** The commit and pull request author for Playbook runs. Apex, not a person. */
+const APEX_AUTHOR_NAME = 'Apex';
+
 export const CLOUD_AGENT_PRE_IDENTITY_TTL_MS = 2 * 60_000;
 
 /**
@@ -284,7 +287,7 @@ function branchAwaitingPullRequest(
   const reported = observedBranch?.trim() || storedBranch?.trim();
   if (reported) return reported;
   const cloud = backgroundSnapshot(snapshot)?.cloudAgent;
-  if (!cloud?.pullRequestAuthorId) return null;
+  if (!cloud?.pullRequestAuthorId && cloud?.apexAuthored !== true) return null;
   return cloud.branchName?.trim() || null;
 }
 
@@ -423,7 +426,7 @@ async function openPullRequestAsPlaybookAuthor(
   const cloud = snapshot?.cloudAgent;
   const authorId = cloud?.pullRequestAuthorId;
   const sourceBranch = observed.branchName?.trim() || cloud?.branchName?.trim() || null;
-  if (!authorId) return null;
+  if (!authorId && cloud?.apexAuthored !== true) return null;
   if (!sourceBranch || !cloud?.workItemId || !snapshot?.repository || snapshot.provider === 'github') {
     console.warn('[cloud-agent] Playbook pull request was not opened', JSON.stringify({
       runId: run.id,
@@ -471,8 +474,11 @@ async function openPullRequestAsPlaybookAuthor(
       aheadCount: ahead,
     }));
   }
-  const adoUserToken = await (deps.getStoredAdoTokenForUser ?? getStoredAdoTokenForUser)(authorId);
-  if (!adoUserToken) {
+  // An Apex-authored run has no person to open the pull request as, so the service account opens it.
+  const adoUserToken = authorId
+    ? await (deps.getStoredAdoTokenForUser ?? getStoredAdoTokenForUser)(authorId)
+    : null;
+  if (authorId && !adoUserToken) {
     console.warn('[cloud-agent] pull request author token did not redeem; the service account opens the pull request', JSON.stringify({
       runId: run.id,
       authorId,
@@ -495,7 +501,7 @@ async function openPullRequestAsPlaybookAuthor(
       summary: observed.resultText ?? observed.summary ?? null,
       adoUserToken,
       allowServiceAccount: true,
-      requiredReviewers: delivery.requiredReviewers,
+      requiredReviewers: Array.from(new Set([...delivery.requiredReviewers, ...(cloud.requiredReviewers ?? [])])),
     });
     return openedPrUrl;
   } catch (err) {
@@ -840,6 +846,13 @@ export interface StartCloudAgentRunInput {
   isSuperAdmin?: boolean;
   /** Passed by the Playbook step. Apex opens the pull request as this user instead of Cursor. */
   pullRequestAuthorId?: string;
+  /**
+   * Passed by the Playbook step. Apex opens the pull request and the commits name Apex as the
+   * author, not a person. Azure DevOps opens the pull request as the Apex identity.
+   */
+  apexAuthored?: boolean;
+  /** With `apexAuthored`, add the requesting user as a reviewer. Defaults to true. */
+  autoAddInitiatorAsReviewer?: boolean;
   item: Pick<AssignedWorkItem, 'workItemType' | 'state' | 'tags'>;
   /** Set by the route when cloud-agent-guided-launch is on. */
   launchChooser?: boolean;
@@ -1759,7 +1772,8 @@ async function persistQueuedRun(
   // pull requests are opened here as the logged-in user, or as the Playbook
   // author when that caller already named one.
   const skillProvider = (skillConfig.skillProvider ?? 'ado') as SkillProvider;
-  const pullRequestAuthorId = skillProvider === 'github'
+  const apexAuthored = skillProvider !== 'github' && input.apexAuthored === true;
+  const pullRequestAuthorId = skillProvider === 'github' || apexAuthored
     ? undefined
     : (input.pullRequestAuthorId ?? input.userId);
   const myWorkOpensPullRequest = Boolean(pullRequestAuthorId) && !input.pullRequestAuthorId;
@@ -1770,6 +1784,17 @@ async function persistQueuedRun(
         columns: { displayName: true, email: true },
       })
     : undefined;
+  // An Apex-authored run names Apex as the commit and pull request author. The requester is added as a reviewer instead.
+  const initiatorReviewer = apexAuthored && input.autoAddInitiatorAsReviewer !== false
+    ? await db.query.appUsers.findFirst({
+        where: eq(appUsers.oid, input.userId),
+        columns: { displayName: true },
+      }).then((row) => row?.displayName?.trim() || null)
+    : null;
+  const reviewers = Array.from(new Set([
+    ...delivery.requiredReviewers,
+    ...(initiatorReviewer ? [initiatorReviewer] : []),
+  ]));
   const basePrompt = await deps.buildPrompt({
     project: input.project,
     workItemId: input.workItemId,
@@ -1780,9 +1805,13 @@ async function persistQueuedRun(
       ? { skillPath: launchSettings.skillPath, model: launchSettings.model }
       : {}),
     targetBranch,
-    createdByName: pullRequestAuthorId ? (pullRequestAuthor?.displayName ?? null) : facts.name,
-    createdByEmail: pullRequestAuthorId ? (pullRequestAuthor?.email ?? null) : facts.email,
-    ...(pullRequestAuthorId ? { apexOpensPullRequest: true } : {}),
+    createdByName: apexAuthored
+      ? APEX_AUTHOR_NAME
+      : pullRequestAuthorId ? (pullRequestAuthor?.displayName ?? null) : facts.name,
+    createdByEmail: apexAuthored
+      ? null
+      : pullRequestAuthorId ? (pullRequestAuthor?.email ?? null) : facts.email,
+    ...(pullRequestAuthorId || apexAuthored ? { apexOpensPullRequest: true } : {}),
   });
   const configuredDevelopment = resolveDevelopmentSettings(skillConfig);
   const development = launchSettings
@@ -1907,7 +1936,7 @@ async function persistQueuedRun(
             ...(continued && followUpPrompt
               ? { reuseCloudAgentId: continued.cloudAgentId, followUpPrompt }
               : {}),
-            ...(delivery.requiredReviewers.length ? { requiredReviewers: delivery.requiredReviewers } : {}),
+            ...(reviewers.length ? { requiredReviewers: reviewers } : {}),
             initiatorName: input.initiatorName,
             initiatorEmail: input.initiatorEmail,
             ...(skillName ? { skillName } : {}),
@@ -1915,6 +1944,7 @@ async function persistQueuedRun(
             ...(input.adoUserToken ? { userTokenInstance: cloudAgentInstanceId() } : {}),
             ...(myWorkOpensPullRequest ? { delivery: 'implementation' as const } : {}),
             ...(pullRequestAuthorId ? { pullRequestAuthorId } : {}),
+            ...(apexAuthored ? { apexAuthored: true } : {}),
           },
         },
       });
@@ -2086,9 +2116,9 @@ async function launchClaimedCloudAgentRun(
   // GitHub cannot be opened with an Azure DevOps token. Cursor opens that
   // pull request as the Cursor GitHub App. An Azure DevOps run that names an
   // author leaves autoCreatePR off so Apex can open the pull request as that user.
-  const apexOpensPullRequest = provider !== 'github' && Boolean(cloud.pullRequestAuthorId);
+  const apexOpensPullRequest = provider !== 'github' && (Boolean(cloud.pullRequestAuthorId) || cloud.apexAuthored === true);
   const cursorOpensPullRequest = !apexOpensPullRequest && (!unattended || cloud.opensPullRequest === true);
-  if (!adoUserToken && !unattended && apexOpensPullRequest) {
+  if (!adoUserToken && !unattended && cloud.pullRequestAuthorId) {
     console.warn('[cloud-agent] queued run has no developer token; the pull request will be opened by the service account', JSON.stringify({
       runId,
     }));

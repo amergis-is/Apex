@@ -117,7 +117,7 @@ export async function openSkillChangePullRequest(input: {
         GIT_COMMITTER_EMAIL: 'apex@noreply',
       },
     });
-    await pushBranch(workspaceDir, branchName, resolveGitRemote(provider, input.project, config.skillRepo));
+    await pushBranch(workspaceDir, branchName, await resolveGitRemote(provider, input.project, config.skillRepo));
 
     const title = `Skill Learning: improve ${skillName(relativePath)} Skill`;
     const description = buildPullRequestBody(input);

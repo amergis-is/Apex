@@ -67,8 +67,10 @@ describe('AzureDevOpsService', () => {
   });
 
   describe('constructor', () => {
-    it('should create service with environment variables', () => {
+    it('should create service with environment variables', async () => {
       const service = new AzureDevOpsService();
+      // The SDK client is built per call, once the credential is resolved.
+      await (service as any).api();
       expect(azdev.WebApi).toHaveBeenCalledWith(
         'https://dev.azure.com/test-org',
         undefined,

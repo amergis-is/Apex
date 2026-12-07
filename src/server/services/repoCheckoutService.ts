@@ -105,7 +105,7 @@ export async function checkoutDefaultBranch(opts: {
   const workspaceDir = getWorkspaceDir(sessionId);
 
   await ensureGitSafeDirectory();
-  const remote = resolveGitRemote(provider, project, repo);
+  const remote = await resolveGitRemote(provider, project, repo);
   await fs.promises.mkdir(CHECKOUT_BASE, { recursive: true });
   await removeDirectoryAsync(workspaceDir);
 

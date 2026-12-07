@@ -18,6 +18,9 @@ jest.mock('@azure/identity', () => ({
 import {
   adoAuthMode,
   adoAuthorizationHeader,
+  adoAuthorizationHeaderIfConfigured,
+  adoCredential,
+  adoCredentialIfConfigured,
   AdoAuthConfigError,
   resetAdoAuthCache,
 } from '../services/adoAuthProvider';
@@ -191,5 +194,43 @@ describe('adoAuthorizationHeader in service_principal mode', () => {
         AZURE_TENANT_ID: 'tenant',
       })
     ).rejects.toThrow('AZURE_CLIENT_SECRET');
+  });
+});
+
+describe('adoCredential and the IfConfigured variants', () => {
+  beforeEach(() => {
+    resetAdoAuthCache();
+    jest.clearAllMocks();
+  });
+
+  it('returns the PAT credential in pat mode', async () => {
+    await expect(adoCredential({ ADO_PAT: 'secret' })).resolves.toEqual({ kind: 'pat', pat: 'secret' });
+  });
+
+  it('returns a bearer credential in managed-identity mode', async () => {
+    mockGetToken.mockResolvedValue({ token: 'mi-token', expiresOnTimestamp: Date.now() + HOUR_MS });
+    await expect(adoCredential({ ADO_AUTH_MODE: 'managed_identity' })).resolves.toEqual({
+      kind: 'bearer',
+      token: 'mi-token',
+    });
+  });
+
+  it('returns null from the IfConfigured variants when no PAT is set in pat mode', async () => {
+    await expect(adoCredentialIfConfigured({})).resolves.toBeNull();
+    await expect(adoAuthorizationHeaderIfConfigured({})).resolves.toBeNull();
+    expect(mockGetToken).not.toHaveBeenCalled();
+  });
+
+  it('returns the header from the IfConfigured variant when a PAT is set', async () => {
+    await expect(adoAuthorizationHeaderIfConfigured({ ADO_PAT: 'secret' })).resolves.toBe(
+      `Basic ${Buffer.from(':secret').toString('base64')}`
+    );
+  });
+
+  it('still throws from the IfConfigured variants when a token request fails', async () => {
+    mockGetToken.mockRejectedValue(new Error('Entra unreachable'));
+    await expect(
+      adoAuthorizationHeaderIfConfigured({ ADO_AUTH_MODE: 'managed_identity' })
+    ).rejects.toThrow('Entra unreachable');
   });
 });

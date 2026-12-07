@@ -88,6 +88,17 @@ variable "ado_pat" {
   sensitive   = true
 }
 
+variable "ado_auth_mode" {
+  description = "How the App Service and repo-read service authenticate to Azure DevOps. pat uses ado_pat. managed_identity uses the id-apex-ado-<env> identity. Keep pat until the ADO admin has added that identity to the organization."
+  type        = string
+  default     = "pat"
+
+  validation {
+    condition     = contains(["pat", "managed_identity"], var.ado_auth_mode)
+    error_message = "ado_auth_mode must be pat or managed_identity."
+  }
+}
+
 variable "ado_project" {
   description = "Azure DevOps project name"
   type        = string

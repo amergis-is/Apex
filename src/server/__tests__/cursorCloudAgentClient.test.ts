@@ -46,14 +46,14 @@ import {
 import type { SDKMessage } from '@cursor/sdk';
 
 describe('cursorCloudAgentClient', () => {
-  it('builds a GitHub HTTPS URL without a .git suffix or local token', () => {
-    expect(buildCloudRepoUrl('github', 'Apex', 'amergis/Apex')).toBe(
+  it('builds a GitHub HTTPS URL without a .git suffix or local token', async () => {
+    expect(await buildCloudRepoUrl('github', 'Apex', 'amergis/Apex')).toBe(
       'https://github.com/amergis/Apex',
     );
   });
 
-  it('builds an Azure DevOps _git URL without credentials', () => {
-    expect(buildCloudRepoUrl('ado', 'MaxView', 'MaxView')).toBe(
+  it('builds an Azure DevOps _git URL without credentials', async () => {
+    expect(await buildCloudRepoUrl('ado', 'MaxView', 'MaxView')).toBe(
       'https://dev.azure.com/amergis/MaxView/_git/MaxView',
     );
   });

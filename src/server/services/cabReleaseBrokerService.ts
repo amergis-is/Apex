@@ -3,6 +3,7 @@
  * ADO_PAT. It presents its existing runner credential; this service attaches
  * the App Service PAT and refuses every other Azure DevOps call.
  */
+import { adoAuthorizationHeaderIfConfigured } from './adoAuthProvider';
 
 const RELEASE_VERSION = String.raw`\d+\.\d+\.\d+(?:\.\d+)?`;
 const RELEASE_BRANCH = String.raw`Release/${RELEASE_VERSION}`;
@@ -270,8 +271,8 @@ export async function forwardCabAdoRequest(
   fetchImpl: typeof fetch = fetch,
 ): Promise<CabAdoForwardResult> {
   const url = assertCabAdoRequestAllowed(request, env);
-  const pat = env.ADO_PAT?.trim();
-  if (!pat) {
+  const authorization = await adoAuthorizationHeaderIfConfigured(env);
+  if (!authorization) {
     throw new CabReleaseBrokerError(
       'ADO_PAT is not configured on the Apex server',
       503,
@@ -284,7 +285,7 @@ export async function forwardCabAdoRequest(
     ? request.accept.trim()
     : 'application/json';
   const headers: Record<string, string> = {
-    Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+    Authorization: authorization,
     Accept: accept,
   };
   if (typeof request.ifMatch === 'string' && request.ifMatch.trim()) {

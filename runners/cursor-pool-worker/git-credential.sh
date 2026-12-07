@@ -19,6 +19,8 @@ fi
 
 case "${host}" in
   dev.azure.com|*.dev.azure.com|*.visualstudio.com)
+    # No PAT means the run uses ADO_BEARER_TOKEN, sent by run-cli.sh as a header.
+    [[ -n "${ADO_PAT:-}" ]] || exit 0
     printf 'username=pat\n'
     printf 'password=%s\n' "${ADO_PAT}"
     ;;

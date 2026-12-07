@@ -239,6 +239,21 @@ output "cursor_pool_worker_job_id" {
   value       = try(azurerm_container_app_job.cursor_pool_worker[0].id, null)
 }
 
+output "ado_identity_name" {
+  description = "Name to search for when the ADO admin adds the Apex identity to the organization."
+  value       = azurerm_user_assigned_identity.ado.name
+}
+
+output "ado_identity_principal_id" {
+  description = "Object ID of the Apex Azure DevOps identity, for the ADO admin."
+  value       = azurerm_user_assigned_identity.ado.principal_id
+}
+
+output "ado_identity_client_id" {
+  description = "Client ID of the Apex Azure DevOps identity. Terraform sets it as ADO_MANAGED_IDENTITY_CLIENT_ID."
+  value       = azurerm_user_assigned_identity.ado.client_id
+}
+
 output "cursor_pool_worker_identity_client_id" {
   description = "Managed identity client ID used by Cursor worker executions."
   value       = try(azurerm_user_assigned_identity.cursor_pool_worker[0].client_id, null)

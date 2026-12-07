@@ -112,12 +112,13 @@ async function bearerToken(
 }
 
 /**
- * The `Authorization` header for one Azure DevOps request. In `pat` mode a missing PAT throws here,
- * so a caller never sends an empty credential.
+ * What one Azure DevOps request presents: the PAT for `pat` mode, or a bearer token for the two
+ * Entra modes. The SDK builds its handler from this, so the PAT never leaves this module in managed mode.
  */
-export async function adoAuthorizationHeader(
-  env: NodeJS.ProcessEnv = process.env
-): Promise<string> {
+export type AdoCredential = { kind: 'pat'; pat: string } | { kind: 'bearer'; token: string };
+
+/** The credential for one request. In `pat` mode a missing PAT throws, so an empty credential is never sent. */
+export async function adoCredential(env: NodeJS.ProcessEnv = process.env): Promise<AdoCredential> {
   const mode = adoAuthMode(env);
   if (mode === 'pat') {
     const pat = (env.ADO_PAT ?? '').trim();
@@ -126,7 +127,41 @@ export async function adoAuthorizationHeader(
         'Azure DevOps is not configured on this server: ADO_PAT is not set (ADO_AUTH_MODE is pat).'
       );
     }
-    return `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
+    return { kind: 'pat', pat };
   }
-  return `Bearer ${await bearerToken(mode, env)}`;
+  return { kind: 'bearer', token: await bearerToken(mode, env) };
+}
+
+function headerFor(credential: AdoCredential): string {
+  return credential.kind === 'pat'
+    ? `Basic ${Buffer.from(`:${credential.pat}`).toString('base64')}`
+    : `Bearer ${credential.token}`;
+}
+
+/** The `Authorization` header for one raw Azure DevOps request. */
+export async function adoAuthorizationHeader(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return headerFor(await adoCredential(env));
+}
+
+/**
+ * The credential, or `null` when the server has none configured. Use this where the caller returns
+ * an empty result or a clearer error instead of failing. Token-request failures still throw.
+ */
+export async function adoCredentialIfConfigured(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<AdoCredential | null> {
+  try {
+    return await adoCredential(env);
+  } catch (error) {
+    if (error instanceof AdoAuthConfigError) return null;
+    throw error;
+  }
+}
+
+/** The header, or `null` when the server has no Azure DevOps credential configured. */
+export async function adoAuthorizationHeaderIfConfigured(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string | null> {
+  const credential = await adoCredentialIfConfigured(env);
+  return credential ? headerFor(credential) : null;
 }
