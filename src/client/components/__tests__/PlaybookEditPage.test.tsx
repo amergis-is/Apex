@@ -4,9 +4,14 @@ import { PlaybookEditPage } from '../PlaybookEditPage';
 
 const mockCan = jest.fn();
 const mockUseDefinition = jest.fn();
+const mockUseFeatureFlag = jest.fn();
 
 jest.mock('../../hooks/useAppShell', () => ({
   useAppShell: () => ({ can: mockCan }),
+}));
+
+jest.mock('../../hooks/useFeatureFlags', () => ({
+  useFeatureFlag: (...args: unknown[]) => mockUseFeatureFlag(...args),
 }));
 
 jest.mock('../../hooks/usePlaybookDefinitions', () => ({
@@ -46,12 +51,12 @@ const detail = {
   currentPublishedVersionId: null,
 };
 
-function renderPage(canAuthor: boolean) {
+function renderPage(canAuthor: boolean, pageDetail: typeof detail = detail) {
   mockCan.mockImplementation((permission: string) =>
     canAuthor && permission === 'playbooks:author'
   );
   mockUseDefinition.mockReturnValue({
-    data: detail,
+    data: pageDetail,
     isPending: false,
     isError: false,
     refetch: jest.fn(),
@@ -69,8 +74,20 @@ function renderPage(canAuthor: boolean) {
   );
 }
 
+const connectorDetail = {
+  ...detail,
+  draft: {
+    ...detail.draft,
+    graph: {
+      nodes: [{ id: 'c1', stepType: 'connector', title: 'Read ADO' }],
+      edges: [],
+    },
+  },
+} as unknown as typeof detail;
+
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUseFeatureFlag.mockReturnValue(false);
 });
 
 it('shows details, versions, advanced draft editing, and the graph-builder link to authors', () => {
@@ -83,6 +100,21 @@ it('shows details, versions, advanced draft editing, and the graph-builder link 
     'href',
     '/playbooks/definitions/def-1'
   );
+});
+
+it('shows the connector draft banner when playbook-agent-capabilities is on', () => {
+  mockUseFeatureFlag.mockReturnValue(true);
+  renderPage(true, connectorDetail);
+
+  expect(mockUseFeatureFlag).toHaveBeenCalledWith('playbook-agent-capabilities', 'Apex');
+  expect(screen.getByTestId('playbook-connector-draft-banner')).toBeInTheDocument();
+});
+
+it('hides the connector draft banner when playbook-agent-capabilities is off', () => {
+  mockUseFeatureFlag.mockReturnValue(false);
+  renderPage(true, connectorDetail);
+
+  expect(screen.queryByTestId('playbook-connector-draft-banner')).not.toBeInTheDocument();
 });
 
 it('redirects viewers to the non-mutating dashboard', () => {

@@ -2,12 +2,16 @@ import React from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useAppShell } from '../hooks/useAppShell';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import { usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
+import { PlaybookConnectorDraftBanner } from './PlaybookConnectorDraftBanner';
 import { PlaybookDraftEditor } from './PlaybookDraftEditor';
 import { PlaybookTemplateUpdateBanner } from './PlaybookTemplateUpdateBanner';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
 import { PlaybookVersionList } from './PlaybookVersionList';
 import styles from './PlaybookEditPage.module.css';
+
+const AGENT_CAPABILITIES_FLAG = 'playbook-agent-capabilities';
 
 interface PlaybookEditPageProps {
   project: string;
@@ -22,6 +26,7 @@ export const PlaybookEditPage: React.FC<PlaybookEditPageProps> = ({
   const canAuthor = can('playbooks:author');
   const canManageTriggers = can('playbooks:triggers:manage');
   const detail = usePlaybookDefinition(project, definitionId);
+  const agentCapabilitiesEnabled = useFeatureFlag(AGENT_CAPABILITIES_FLAG, project);
 
   if (!canAuthor) return <Navigate to={`/playbooks/${definitionId}`} replace />;
   if (detail.isPending) return <p className={styles.loading}>Loading Playbook editor…</p>;
@@ -48,6 +53,17 @@ export const PlaybookEditPage: React.FC<PlaybookEditPageProps> = ({
       </header>
 
       <PlaybookTemplateUpdateBanner project={project} detail={data} data-testid="playbook-template-update" />
+      {/* @feature-flag:playbook-agent-capabilities start winner=enabled */}
+      {agentCapabilitiesEnabled ? (
+        /* @feature-flag:playbook-agent-capabilities enabled-start */
+        <PlaybookConnectorDraftBanner detail={data} data-testid="playbook-connector-draft-banner" />
+        /* @feature-flag:playbook-agent-capabilities enabled-end */
+      ) : (
+        /* @feature-flag:playbook-agent-capabilities disabled-start */
+        null
+        /* @feature-flag:playbook-agent-capabilities disabled-end */
+      )}
+      {/* @feature-flag:playbook-agent-capabilities end */}
 
       <section className={styles.section} aria-labelledby="playbook-edit-details">
         <h2 id="playbook-edit-details">Details</h2>
