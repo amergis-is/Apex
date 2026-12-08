@@ -655,6 +655,13 @@ export interface PlaybookNotificationRule {
 /** The body a client sends when it saves a Playbook's rules. Ids are assigned by the server. */
 export type PlaybookNotificationRuleInput = Omit<PlaybookNotificationRule, 'id'>;
 
+/**
+ * A user's own setting for one Playbook (Part 4 item #5, layer 2). No row means `watching`.
+ * `muted` hides Run Updates for that Playbook. Action Required notices always reach the user.
+ */
+export const PLAYBOOK_SUBSCRIPTION_MODES = ['watching', 'muted'] as const;
+export type PlaybookSubscriptionMode = (typeof PLAYBOOK_SUBSCRIPTION_MODES)[number];
+
 export type InterviewStepMode = 'human_led' | 'multi_agent_assisted';
 
 export interface InterviewStepConfig {

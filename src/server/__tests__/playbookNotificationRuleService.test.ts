@@ -40,6 +40,11 @@ jest.mock('../services/notificationService', () => ({
   createNotification: (...args: unknown[]) => mockCreateNotification(...args),
 }));
 
+const mockListMutedUserIds = jest.fn();
+jest.mock('../services/playbookSubscriptionService', () => ({
+  listMutedUserIds: (...args: unknown[]) => mockListMutedUserIds(...args),
+}));
+
 import {
   dispatchPlaybookLifecycleNotifications,
   listPlaybookNotificationRules,
@@ -87,6 +92,7 @@ beforeEach(() => {
   mockCreateNotification.mockImplementation(async (userId: string) => ({ id: `n-${userId}` }));
   mockLoadRunNotificationContext.mockResolvedValue(RUN_CONTEXT);
   mockListProjectGroupMemberIds.mockResolvedValue([]);
+  mockListMutedUserIds.mockResolvedValue(new Set());
 });
 
 describe('normalizeNotificationRules', () => {
@@ -341,6 +347,37 @@ describe('dispatchPlaybookLifecycleNotifications', () => {
       dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId: 'run-4' })
     ).resolves.toBe(0);
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('skips a user who muted the Playbook for a Run Update', async () => {
+    mockSelectQueue.push([ruleRow({ eventKind: 'run_completed', recipientKind: 'initiator', channels: ['in_app'] })]);
+    mockListMutedUserIds.mockResolvedValue(new Set(['initiator-1']));
+
+    const told = await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_completed', runId: 'run-6' });
+
+    expect(mockListMutedUserIds).toHaveBeenCalledWith(DEFINITION_ID, ['initiator-1']);
+    expect(told).toBe(0);
+    expect(mockCreateNotification).not.toHaveBeenCalled();
+  });
+
+  it('still sends an Action Required notice to a user who muted the Playbook', async () => {
+    mockSelectQueue.push([ruleRow({ eventKind: 'gate_waiting', recipientKind: 'initiator', channels: ['in_app'] })]);
+    mockListMutedUserIds.mockResolvedValue(new Set(['initiator-1']));
+
+    const told = await dispatchPlaybookLifecycleNotifications({
+      eventKind: 'gate_waiting',
+      runId: 'run-7',
+      stepRunId: 'step-7',
+      stepId: 'sign-off',
+    });
+
+    expect(mockListMutedUserIds).not.toHaveBeenCalled();
+    expect(told).toBe(1);
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      'initiator-1',
+      expect.objectContaining({ type: 'playbook-action' }),
+      expect.anything(),
+    );
   });
 
   it('builds the expired notice from the step title, not the raw id', async () => {

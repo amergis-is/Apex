@@ -7,6 +7,7 @@ import type {
   PlaybookNotificationRule,
   PlaybookNotificationRuleInput,
   PlaybookSkillOption,
+  PlaybookSubscriptionMode,
   PlaybookStepTypePaletteItem,
   PlaybookVersionLayout,
 } from '../../shared/types/playbook';
@@ -169,6 +170,40 @@ export function useSavePlaybookNotificationRules(project: string, definitionId: 
         },
       ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationRulesQueryKey(project, definitionId) }),
+  });
+}
+
+function mutedDefinitionsQueryKey(project: string | undefined) {
+  return ['playbook-muted-definitions', project] as const;
+}
+
+/** The Playbooks the signed-in user muted in this project. */
+export function usePlaybookMutedDefinitions(project: string | undefined) {
+  return useQuery<{ mutedDefinitionIds: string[] }>({
+    queryKey: mutedDefinitionsQueryKey(project),
+    queryFn: () => apiRequest(`/api/playbooks/subscriptions?project=${encodeURIComponent(project!)}`),
+    enabled: Boolean(project),
+  });
+}
+
+/** Sets the signed-in user's watch or mute setting for one Playbook. */
+export function useSetPlaybookSubscription(project: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { definitionId: string; mode: PlaybookSubscriptionMode },
+    PlaybookApiError,
+    { definitionId: string; mode: PlaybookSubscriptionMode }
+  >({
+    mutationFn: ({ definitionId, mode }) =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId)}/subscription?project=${encodeURIComponent(project)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mutedDefinitionsQueryKey(project) }),
   });
 }
 

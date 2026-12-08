@@ -141,6 +141,7 @@ import type {
   PlaybookNotificationRecipientKind,
   PlaybookRunStatus,
   PlaybookStepBlobRef,
+  PlaybookSubscriptionMode,
   PlaybookStepRunStatus,
   PlaybookVersionStatus,
 } from '../../shared/types/playbook';
@@ -4064,6 +4065,26 @@ export const playbookNotificationRules = pgTable(
     recipientCheck: check(
       'playbook_notification_rules_recipient_check',
       sql`${t.recipientKind} IN ('initiator', 'owner', 'specific_user', 'project_group')`,
+    ),
+  }),
+);
+
+/** A user's watch or mute setting for one Playbook (Part 4 item #5, layer 2). No row means watching. */
+export const userPlaybookSubscriptions = pgTable(
+  'user_playbook_subscriptions',
+  {
+    userId: text('user_id').notNull(),
+    definitionId: uuid('definition_id')
+      .notNull()
+      .references(() => playbookDefinitions.id, { onDelete: 'cascade' }),
+    mode: text('mode').$type<PlaybookSubscriptionMode>().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.definitionId] }),
+    modeCheck: check(
+      'user_playbook_subscriptions_mode_check',
+      sql`${t.mode} IN ('watching', 'muted')`,
     ),
   }),
 );

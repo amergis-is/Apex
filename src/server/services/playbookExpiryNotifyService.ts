@@ -12,6 +12,7 @@ import {
   playbookRuns,
 } from '../db/schema';
 import { createNotification } from './notificationService';
+import { listMutedUserIds } from './playbookSubscriptionService';
 
 export async function notifyPlaybookRunExpired(input: {
   runId: string;
@@ -22,6 +23,7 @@ export async function notifyPlaybookRunExpired(input: {
   const [run] = await db
     .select({
       initiatorUserId: playbookRuns.initiatorUserId,
+      definitionId: playbookDefinitions.id,
       name: playbookDefinitions.name,
       graph: playbookDefinitionVersions.graph,
     })
@@ -56,7 +58,12 @@ export async function notifyPlaybookRunExpired(input: {
   const body = isGate
     ? `No one decided "${stepName}" before its deadline, so the run ended. The steps after it did not run.`
     : `"${stepName}" did not finish before its deadline, so the run ended. The steps after it did not run.`;
-  const results = await Promise.allSettled([...recipients].map((userId) =>
+  // A user who muted this Playbook skips the informational notice. Action notices are never muted.
+  const informational = [...recipients].filter((userId) => !actionRecipients.has(userId));
+  const muted = await listMutedUserIds(run.definitionId, informational);
+  const results = await Promise.allSettled([...recipients]
+    .filter((userId) => actionRecipients.has(userId) || !muted.has(userId))
+    .map((userId) =>
     createNotification(
       userId,
       {

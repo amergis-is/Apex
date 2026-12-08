@@ -22,6 +22,7 @@ import {
 } from '../../shared/types/playbook';
 import type { NotificationType } from '../../shared/types/notification';
 import { createNotification } from './notificationService';
+import { listMutedUserIds } from './playbookSubscriptionService';
 import {
   listProjectGroupMemberIds,
   loadRunNotificationContext,
@@ -274,6 +275,13 @@ export async function dispatchPlaybookLifecycleNotifications(
     }
 
     const message = lifecycleMessage(event, run);
+    // Run Updates are informational, so a user who muted this Playbook gets none of them.
+    // Action Required notices are never muted.
+    if (message.type === 'playbook-update') {
+      const muted = await listMutedUserIds(run.definitionId, [...channelsByUser.keys()]);
+      for (const userId of muted) channelsByUser.delete(userId);
+    }
+
     const stepKey = event.stepRunId ?? 'run';
     const results = await Promise.allSettled(
       [...channelsByUser].map(([userId, channels]) =>

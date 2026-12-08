@@ -49,6 +49,11 @@ import {
   replacePlaybookNotificationRules,
 } from '../services/playbookNotificationRuleService';
 import {
+  listMutedDefinitionIds,
+  PlaybookSubscriptionError,
+  setPlaybookSubscriptionMode,
+} from '../services/playbookSubscriptionService';
+import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
 } from '../services/cloudAgentDeliverySettings';
@@ -1280,6 +1285,51 @@ function sendNotificationRuleError(error: unknown, res: Response): boolean {
   res.status(error.status).json({ error: error.message });
   return true;
 }
+
+/** `GET /subscriptions?project=` — the Playbooks this user muted in the project. */
+router.get(
+  '/subscriptions',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    res.json({ mutedDefinitionIds: await listMutedDefinitionIds({ project, userId }) });
+  },
+);
+
+/** `PUT /definitions/:definitionId/subscription?project=` with `{ mode }` — watch or mute one Playbook. */
+router.put(
+  '/definitions/:definitionId/subscription',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    try {
+      res.json(
+        await setPlaybookSubscriptionMode({
+          project,
+          userId,
+          definitionId: req.params.definitionId,
+          mode: (req.body ?? {}).mode,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof PlaybookSubscriptionError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  },
+);
 
 router.post(
   '/definitions/:definitionId/dry-run',

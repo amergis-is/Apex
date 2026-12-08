@@ -4,14 +4,19 @@
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Bell, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
 import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import type { PlaybookDefinitionDetail } from '../../shared/types/playbook';
 import { playbookAuthorGraphsMatch } from '../../shared/utils/playbookGraph';
 import { useAppShell } from '../hooks/useAppShell';
 import { useDeletePlaybookDefinition, usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
 import { useProfileCard } from '../hooks/useProfile';
-import { usePlaybookStepTelemetry, usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
+import {
+  usePlaybookMutedDefinitions,
+  usePlaybookStepTelemetry,
+  usePlaybookVersionGraph,
+  useSetPlaybookSubscription,
+} from '../hooks/usePlaybookCanvas';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
 import { PlaybookInteractiveOverviewCanvas } from './PlaybookInteractiveOverviewCanvas';
 import { PlaybookRunList } from './PlaybookRunList';
@@ -137,6 +142,9 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const runs = usePlaybookRuns(project);
   const start = useStartPlaybookRun(project, definitionId);
   const remove = useDeletePlaybookDefinition(project);
+  const mutedDefinitions = usePlaybookMutedDefinitions(project);
+  const setSubscription = useSetPlaybookSubscription(project);
+  const muted = mutedDefinitions.data?.mutedDefinitionIds.includes(definitionId) ?? false;
   const publishedVersionId = detail.data?.currentPublishedVersionId ?? null;
   const publishedGraph = usePlaybookVersionGraph(project, definitionId, publishedVersionId, true);
   const [runError, setRunError] = useState<string | null>(null);
@@ -144,6 +152,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sharingTemplate, setSharingTemplate] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
 
   const definitionRuns = useMemo(
     () => (runs.data?.runs ?? []).filter((run) => run.definitionId === definitionId),
@@ -188,6 +197,15 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : 'Could not delete the playbook.');
       setConfirmingDelete(false);
+    }
+  };
+
+  const toggleMute = async () => {
+    setSubscriptionError(null);
+    try {
+      await setSubscription.mutateAsync({ definitionId, mode: muted ? 'watching' : 'muted' });
+    } catch (error) {
+      setSubscriptionError(error instanceof Error ? error.message : 'Could not change notifications.');
     }
   };
 
@@ -298,6 +316,20 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
                   <Bell size={15} aria-hidden /> Notify
                 </button>
               ) : null}
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                aria-pressed={muted}
+                disabled={mutedDefinitions.isPending || setSubscription.isPending}
+                title={muted
+                  ? 'Run updates are muted for you. Action Required notices still reach you.'
+                  : 'Mute the run updates for this playbook. Action Required notices still reach you.'}
+                onClick={() => void toggleMute()}
+                {...{ 'data-testid': 'playbook-dashboard-mute' }}
+              >
+                {muted ? <BellOff size={15} aria-hidden /> : <Bell size={15} aria-hidden />}
+                {muted ? ' Updates muted' : ' Mute updates'}
+              </button>
               <Link
                 to={`/playbooks/definitions/${definitionId}`}
                 className={styles.secondaryButton}
@@ -365,6 +397,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
       ) : null}
       {runError ? <p className={styles.errorBanner} role="alert">{runError}</p> : null}
       {deleteError ? <p className={styles.errorBanner} role="alert">{deleteError}</p> : null}
+      {subscriptionError ? <p className={styles.errorBanner} role="alert">{subscriptionError}</p> : null}
 
       <dl className={styles.tiles} {...{ 'data-testid': 'playbook-dashboard-stats' }}>
         {tiles.map((tile) => (
