@@ -15,38 +15,102 @@
  *
  * Non-suspending, so it completes in the same tick it starts and declares no deadline.
  */
+import { and, eq } from 'drizzle-orm';
+import { db } from '../../db/drizzle';
+import { appGroupMembers, appGroups } from '../../db/schema';
 import { createNotification } from '../notificationService';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { completeStepRun, PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRuns';
-import type { NotifyStepConfig } from '../../../shared/types/playbook';
+import type {
+  NotifyChannel,
+  NotifyStepConfig,
+  NotifyStepDelivery,
+} from '../../../shared/types/playbook';
 
 const STEP_TYPE = 'notify';
+const DEFAULT_CHANNELS: NotifyChannel[] = ['in_app', 'teams'];
 
-export async function executeNotifyStep(
+/**
+ * Resolves who receives the notification. A group resolves to its members in the run's project.
+ * Each member gets their own row, so each one can read, mark, and dismiss it independently.
+ */
+async function resolveRecipientUserIds(
+  config: NotifyStepConfig,
   context: PlaybookStepExecutionContext
-): Promise<PlaybookStepOutcome> {
-  const config = parseStepInput<NotifyStepConfig>(STEP_TYPE, context.config);
+): Promise<string[]> {
+  const kind = config.recipientKind ?? (config.recipientUserId ? 'user' : 'initiator');
 
   /*
    * Defaults to the initiator because they are the only identity Phase 0 can resolve (BR-003).
    * Recipient-pool resolution arrives with the approver pool in Epic 3, and inventing a narrower
    * rule now would be a second thing to unpick then.
    */
-  const recipientUserId = config.recipientUserId ?? context.initiatorUserId;
+  if (kind === 'initiator') {
+    return [context.initiatorUserId];
+  }
 
-  const notification = await createNotification(recipientUserId, {
-    // 'background' rather than 'system': this row is produced by background workflow execution,
-    // which is what the existing type means, and it inherits the user's preference for that class.
-    type: 'background',
-    title: config.title,
-    body: config.body,
-    link: config.link,
-  });
+  if (kind === 'user') {
+    if (!config.recipientUserId) {
+      throw new Error('Notify step recipientKind is "user" but no recipientUserId is set.');
+    }
+    return [config.recipientUserId];
+  }
 
+  if (!config.groupName) {
+    throw new Error('Notify step recipientKind is "group" but no groupName is set.');
+  }
+
+  const rows = await db
+    .select({ userId: appGroupMembers.userId })
+    .from(appGroupMembers)
+    .innerJoin(appGroups, eq(appGroups.id, appGroupMembers.groupId))
+    .where(and(eq(appGroups.name, config.groupName), eq(appGroups.project, context.project)));
+
+  const userIds = [...new Set(rows.map((row) => row.userId))];
+  if (userIds.length === 0) {
+    // An empty group is a configuration problem, so the step fails and names the group.
+    throw new Error(`Notify group "${config.groupName}" has no members in ${context.project}.`);
+  }
+  return userIds;
+}
+
+export async function executeNotifyStep(
+  context: PlaybookStepExecutionContext
+): Promise<PlaybookStepOutcome> {
+  const config = parseStepInput<NotifyStepConfig>(STEP_TYPE, context.config);
+  const channels = config.channels ?? DEFAULT_CHANNELS;
+  const recipientUserIds = await resolveRecipientUserIds(config, context);
+
+  const deliveries: NotifyStepDelivery[] = [];
+  for (const recipientUserId of recipientUserIds) {
+    const notification = await createNotification(
+      recipientUserId,
+      {
+        // 'background' rather than 'system': this row is produced by background workflow execution,
+        // which is what the existing type means, and it inherits the user's preference for that class.
+        type: 'background',
+        title: config.title,
+        body: config.body,
+        link: config.link,
+      },
+      { channels }
+    );
+
+    deliveries.push({
+      recipientUserId,
+      notificationId: notification.id,
+      teamsRequested: channels.includes('teams'),
+    });
+  }
+
+  // The first delivery also fills the top-level fields, so readers from before groups still work.
+  const [first] = deliveries;
   const output = parseStepOutput(STEP_TYPE, {
-    notificationId: notification.id,
-    recipientUserId,
+    notificationId: first.notificationId,
+    recipientUserId: first.recipientUserId,
+    deliveries,
   });
+
   await completeStepRun({ stepRunId: context.stepRunId, output });
 
   return { kind: 'completed', output };

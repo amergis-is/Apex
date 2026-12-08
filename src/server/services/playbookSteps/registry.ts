@@ -170,6 +170,9 @@ const NOTIFY_INPUT_SCHEMA = z.object({
   body: z.string().optional(),
   link: z.string().optional(),
   recipientUserId: z.string().optional(),
+  recipientKind: z.enum(['initiator', 'user', 'group']).optional(),
+  groupName: z.string().min(1).optional(),
+  channels: z.array(z.enum(['in_app', 'teams'])).optional(),
 });
 
 const NOTIFY_OUTPUT_SCHEMA = z.object({
@@ -177,6 +180,17 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
   // Required on the way out even though the config may omit it: by the time the step completes the
   // run initiator has been resolved, and "who was told" is the only thing this output is for.
   recipientUserId: z.string(),
+  // One entry per recipient. The top-level fields above repeat the first entry for older readers.
+  // Optional because outputs written before group recipients existed have no list.
+  deliveries: z
+    .array(
+      z.object({
+        recipientUserId: z.string(),
+        notificationId: z.string(),
+        teamsRequested: z.boolean(),
+      })
+    )
+    .optional(),
 });
 
 const INGEST_ARTIFACT_INPUT_SCHEMA = z.object({

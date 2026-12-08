@@ -8,6 +8,7 @@ import type {
   NotificationType,
   NotificationSseEvent,
 } from '../../shared/types/notification';
+import type { NotifyChannel } from '../../shared/types/playbook';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
 import { writeSseEvent } from '../utils/sseResponse';
 
@@ -77,9 +78,11 @@ function toNotificationPreference(row: typeof notificationPreferences.$inferSele
 export async function createNotification(
   userId: string,
   payload: { type: NotificationType; title: string; body?: string; link?: string },
-  options?: { dedupeKey?: string },
+  options?: { dedupeKey?: string; channels?: NotifyChannel[] },
 ): Promise<AppNotification> {
   const dedupeKey = options?.dedupeKey ?? null;
+  // Omitted means every channel, which is the behavior every existing caller relies on.
+  const sendTeams = options?.channels ? options.channels.includes('teams') : true;
 
   if (dedupeKey) {
     const existing = await db.query.notifications.findFirst({
@@ -137,7 +140,9 @@ export async function createNotification(
     });
   }
 
-  void deliverPlaybookTeamsMessage(userId, notification);
+  if (sendTeams) {
+    void deliverPlaybookTeamsMessage(userId, notification);
+  }
 
   return notification;
 }

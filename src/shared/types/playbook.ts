@@ -597,12 +597,29 @@ export interface ApprovalGateStepConfig {
   notifyApprovers?: boolean;
 }
 
+export type NotifyRecipientKind = 'initiator' | 'user' | 'group';
+
+export type NotifyChannel = 'in_app' | 'teams';
+
 export interface NotifyStepConfig {
   title: string;
   body?: string;
   link?: string;
   /** Defaults to the run initiator, who is the only identity Phase 0 can resolve (BR-003). */
   recipientUserId?: string;
+  /** Defaults to `user` when recipientUserId is set, otherwise `initiator`. */
+  recipientKind?: NotifyRecipientKind;
+  /** Required when recipientKind is `group`. Matched by name within the run's project. */
+  groupName?: string;
+  /** Defaults to both channels. `teams` sends a direct message through the bot. */
+  channels?: NotifyChannel[];
+}
+
+export interface NotifyStepDelivery {
+  recipientUserId: string;
+  notificationId: string;
+  /** True when the step asked for a Teams direct message. Bot installation is not checked here. */
+  teamsRequested: boolean;
 }
 
 export type InterviewStepMode = 'human_led' | 'multi_agent_assisted';

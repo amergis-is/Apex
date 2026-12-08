@@ -154,6 +154,27 @@ describe('createNotification', () => {
     );
   });
 
+  it('skips the Teams push when channels leaves out teams', async () => {
+    const { sendTeamsNotification } = jest.requireMock('../services/teamsBotService') as {
+      sendTeamsNotification: jest.Mock;
+    };
+    const row = makeNotificationRow();
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    const valuesMock = jest.fn().mockReturnValue({ returning: returningMock });
+    mockDb.insert.mockReturnValue({ values: valuesMock });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    await createNotification(
+      'user-1',
+      { type: 'background', title: 'In app only' },
+      { channels: ['in_app'] },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mockDb.insert).toHaveBeenCalledTimes(1);
+    expect(sendTeamsNotification).not.toHaveBeenCalled();
+  });
+
   it('does not push SSE when preference enabled=false', async () => {
     const row = makeNotificationRow();
     const returningMock = jest.fn().mockResolvedValue([row]);
