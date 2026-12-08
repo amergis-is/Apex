@@ -4,14 +4,8 @@ import { PlaybookEditPage } from '../PlaybookEditPage';
 
 const mockCan = jest.fn();
 const mockUseDefinition = jest.fn();
-const mockUseFeatureFlag = jest.fn();
-
 jest.mock('../../hooks/useAppShell', () => ({
   useAppShell: () => ({ can: mockCan }),
-}));
-
-jest.mock('../../hooks/useFeatureFlags', () => ({
-  useFeatureFlag: (...args: unknown[]) => mockUseFeatureFlag(...args),
 }));
 
 jest.mock('../../hooks/usePlaybookDefinitions', () => ({
@@ -87,7 +81,6 @@ const connectorDetail = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockUseFeatureFlag.mockReturnValue(false);
 });
 
 it('shows details, versions, advanced draft editing, and the graph-builder link to authors', () => {
@@ -102,17 +95,14 @@ it('shows details, versions, advanced draft editing, and the graph-builder link 
   );
 });
 
-it('shows the connector draft banner when playbook-agent-capabilities is on', () => {
-  mockUseFeatureFlag.mockReturnValue(true);
+it('shows the connector draft banner for a draft that still has a connector step', () => {
   renderPage(true, connectorDetail);
 
-  expect(mockUseFeatureFlag).toHaveBeenCalledWith('playbook-agent-capabilities', 'Apex');
   expect(screen.getByTestId('playbook-connector-draft-banner')).toBeInTheDocument();
 });
 
-it('hides the connector draft banner when playbook-agent-capabilities is off', () => {
-  mockUseFeatureFlag.mockReturnValue(false);
-  renderPage(true, connectorDetail);
+it('shows no connector draft banner for a draft without connector steps', () => {
+  renderPage(true);
 
   expect(screen.queryByTestId('playbook-connector-draft-banner')).not.toBeInTheDocument();
 });

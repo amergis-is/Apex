@@ -40,7 +40,6 @@ import {
   type PlaybookStepSuggestion,
 } from './PlaybookSuggestPopover';
 import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
-import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import { placePlanNodes } from '../utils/playbookPlanPlacement';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
 import styles from './PlaybookBuilder.module.css';
@@ -103,7 +102,6 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
   const [positions, setPositions] = useState<PlaybookLayoutPositions>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [planUndo, setPlanUndo] = useState<{ nodeIds: string[] } | null>(null);
-  const aiAuthoringEnabled = useFeatureFlag('playbook-ai-authoring', project);
   const [savedGraphJson, setSavedGraphJson] = useState('');
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -462,18 +460,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     setPlanUndo(null);
   };
 
-  let planner: PlaybookPlannerProps | undefined;
-  // @feature-flag:playbook-ai-authoring start winner=enabled
-  if (aiAuthoringEnabled) {
-    // @feature-flag:playbook-ai-authoring enabled-start
-    planner = { graph, selectedNodeId, onApplyPlan: applyPlan };
-    // @feature-flag:playbook-ai-authoring enabled-end
-  } else {
-    // @feature-flag:playbook-ai-authoring disabled-start
-    planner = undefined;
-    // @feature-flag:playbook-ai-authoring disabled-end
-  }
-  // @feature-flag:playbook-ai-authoring end
+  const planner: PlaybookPlannerProps = { graph, selectedNodeId, onApplyPlan: applyPlan };
 
   if (detail.isPending || layoutQuery.isPending) {
     return <p className={styles.pageMessage}>Loading playbook…</p>;

@@ -88,7 +88,7 @@ export function parsePlannerProposal(
 
 /** Lists the step types an author can add, with their input contracts. */
 export function describeAddableSteps(): string {
-  const items = listPlaybookStepPaletteItems({ retireConnector: true }).filter(
+  const items = listPlaybookStepPaletteItems().filter(
     (item) => item.addable && !item.unavailableReason
   );
   return items

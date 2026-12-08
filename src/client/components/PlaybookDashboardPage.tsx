@@ -11,12 +11,10 @@ import { useAppShell } from '../hooks/useAppShell';
 import { useDeletePlaybookDefinition, usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
 import { useProfileCard } from '../hooks/useProfile';
 import { usePlaybookStepTelemetry, usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
-import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
 import { PlaybookInteractiveOverviewCanvas } from './PlaybookInteractiveOverviewCanvas';
 import { PlaybookRunList } from './PlaybookRunList';
 import { PlaybookShareTemplatePanel } from './PlaybookShareTemplatePanel';
-import { nodeSubtitle, orderedSteps, stepMeta } from './playbookStepCatalog';
 import {
   computeRunStats,
   dailyActivity,
@@ -29,8 +27,6 @@ import styles from './PlaybookDashboardPage.module.css';
 
 const ACTIVITY_DAYS = 14;
 const RECENT_RUN_LIMIT = 8;
-const LIVE_CANVAS_FLAG = 'playbook-dashboard-live-canvas';
-
 function dayLabel(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
   return new Date(year, month - 1, day).toLocaleDateString(undefined, {
@@ -69,33 +65,6 @@ const ActivityChart: React.FC<{ days: PlaybookActivityDay[] }> = ({ days }) => {
         <li><span className={styles.barOther} /> Running, waiting or cancelled</li>
       </ul>
     </div>
-  );
-};
-
-const FlowOutline: React.FC<{ detail: PlaybookDefinitionDetail }> = ({ detail }) => {
-  const steps = orderedSteps(detail.draft.graph);
-  if (!steps.length) {
-    return <p className={styles.muted}>No steps yet. Open the builder to add the first one.</p>;
-  }
-  return (
-    <ol className={styles.outline} {...{ 'data-testid': 'playbook-dashboard-flow' }}>
-      {steps.map((node, index) => {
-        const meta = stepMeta(node.stepType);
-        const Icon = meta.icon;
-        return (
-          <li key={node.id} className={styles.outlineStep} {...{ 'data-group': meta.group }}>
-            <span className={styles.outlineIndex}>{index + 1}</span>
-            <span className={styles.outlineGlyph} aria-hidden>
-              <Icon size={14} />
-            </span>
-            <span className={styles.outlineText}>
-              <span className={styles.outlineTitle}>{node.title?.trim() || meta.title}</span>
-              <span className={styles.outlineMeta}>{node.title?.trim() ? meta.title : nodeSubtitle(node)}</span>
-            </span>
-          </li>
-        );
-      })}
-    </ol>
   );
 };
 
@@ -180,8 +149,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   );
   const stats = useMemo(() => computeRunStats(definitionRuns), [definitionRuns]);
   const activity = useMemo(() => dailyActivity(definitionRuns, ACTIVITY_DAYS), [definitionRuns]);
-  const liveCanvasEnabled = useFeatureFlag(LIVE_CANVAS_FLAG, project);
-  const telemetry = usePlaybookStepTelemetry(project, definitionId, ACTIVITY_DAYS, liveCanvasEnabled);
+  const telemetry = usePlaybookStepTelemetry(project, definitionId, ACTIVITY_DAYS, true);
   const [runFilterStepId, setRunFilterStepId] = useState<string | null>(null);
   const filteredRuns = useMemo(() => {
     const node = runFilterStepId ? telemetry.data?.nodes[runFilterStepId] : undefined;
@@ -383,25 +351,15 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
             <h2 id="playbook-flow-heading" className={styles.panelTitle}>Steps</h2>
             <span className={styles.panelNote}>{data.draft.graph.nodes.length} in draft</span>
           </header>
-          {/* // @feature-flag:playbook-dashboard-live-canvas start winner=enabled */}
-          {liveCanvasEnabled ? (
-            // @feature-flag:playbook-dashboard-live-canvas enabled-start
-            <PlaybookInteractiveOverviewCanvas
-              project={project}
-              definitionId={definitionId}
-              publishedVersionId={publishedVersionId}
-              draftGraph={data.draft.graph}
-              telemetry={telemetry.data}
-              runFilterStepId={runFilterStepId}
-              onRunFilterChange={setRunFilterStepId}
-            />
-            // @feature-flag:playbook-dashboard-live-canvas enabled-end
-          ) : (
-            // @feature-flag:playbook-dashboard-live-canvas disabled-start
-            <FlowOutline detail={data} />
-            // @feature-flag:playbook-dashboard-live-canvas disabled-end
-          )}
-          {/* // @feature-flag:playbook-dashboard-live-canvas end */}
+          <PlaybookInteractiveOverviewCanvas
+            project={project}
+            definitionId={definitionId}
+            publishedVersionId={publishedVersionId}
+            draftGraph={data.draft.graph}
+            telemetry={telemetry.data}
+            runFilterStepId={runFilterStepId}
+            onRunFilterChange={setRunFilterStepId}
+          />
         </section>
       </div>
 

@@ -79,7 +79,7 @@ Every design choice in this document is grounded in an audit of the current Play
 
 ## 2. Phased Delivery Waves & Feature Flags
 
-Waves 2 through 4 ship behind cleanup-ready feature flags following `.cursor/skills/feature-flags/SKILL.md`. Wave 1 ships without feature flags, per direction from the product owner.
+No Part 4 work ships behind a feature flag. Waves 1 through 4 ship as plain behavior, per direction from the product owner. Flags that earlier drafts named were removed: `playbook-agent-capabilities`, `playbook-ai-authoring`, and `playbook-dashboard-live-canvas`. No flag rows were created in Platform Admin, so nothing needs deleting there.
 
 ### Wave 1 — Operations Console, Concurrency & Identity Foundation
 * **Items covered:** #1 (Run Console), #12 (Concurrency & Burst Queue), #8 (Dedicated Apex ADO Identity)
@@ -88,17 +88,17 @@ Waves 2 through 4 ship behind cleanup-ready feature flags following `.cursor/ski
 
 ### Wave 2 — Agent Capabilities, MCPs & Authoring Intelligence
 * **Items covered:** #6 (Built-in Connectors), #7 (MCPs for Playbooks), #9 (Stored AI Overview), #10 (Prompt-to-Subgraph Planner)
-* **Feature flags:** `playbook-agent-capabilities` (palette + capability resolver + V2 execution policy), `playbook-ai-authoring` (publish overview + subgraph planner)
+* **Feature flags:** None. Connector retirement, the publish overview, and the subgraph planner ship without flags.
 * **Why second:** Simplifies how Playbooks are built before complex loops and broad cross-team marketing land. Templates authored after Wave 2 already use inherent agent capabilities instead of legacy `connector` nodes, and every newly published version automatically receives its stored AI overview (which Wave 4's Showcase displays).
 
 ### Wave 3 — Live Dashboard Canvas, Subgraph Loops & Actionable Notifications
 * **Items covered:** #11 (Dashboard Live Canvas), #3 (Structured Subgraph Loops), #4 (Bot & Bell Replies), #5 (Two-Layer Notification Config)
-* **Feature flags:** `playbook-dashboard-live-canvas`, `playbook-subgraph-loops`, `playbook-actionable-notifications`
+* **Feature flags:** None. The live dashboard canvas, subgraph loops, and actionable notifications ship without flags.
 * **Why third:** Builds directly on Wave 1's Run Console (dashboard canvas nodes deep-link into the Run Console; loop iterations render cleanly in the Run Console's tree) and Wave 2's planner (the AI planner can emit structured loop blocks).
 
 ### Wave 4 — Cross-Team Showcase & Zero-Bloat Adoption
 * **Items covered:** #2 (Showcase, Agent Home Spotlight, Contextual Module Pills, Read-Only RBAC Expansion)
-* **Feature flag:** `playbook-team-showcase`
+* **Feature flags:** None. The showcase ships without a flag.
 * **Why fourth:** Showcases Playbooks to every team only *after* runs are clean to operate (Wave 1), easy to author with MCPs and AI summaries (Wave 2), and quiet/actionable in Teams (Wave 3).
 
 ---

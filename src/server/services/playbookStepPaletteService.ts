@@ -9,21 +9,15 @@ import { listStepTypeDescriptors } from './playbookSteps/registry';
  */
 const NOT_ADDABLE_STEP_TYPES = new Set(['interview', 'build']);
 
-/** Added to the not-addable set when built-in agent capabilities replace connector nodes. */
-const RETIRED_CONNECTOR_STEP_TYPES = ['connector'];
-
-export interface PlaybookStepPaletteOptions {
-  /** Set when the playbook-agent-capabilities flag is on: the connector step is no longer addable. */
-  retireConnector?: boolean;
-}
+/**
+ * Connector nodes are retired from the palette. Agent steps have built-in connector capabilities,
+ * and published graphs that already hold a connector still run.
+ */
+const NOT_ADDABLE_STEP_TYPES_WITH_RETIRED_CONNECTOR = new Set([...NOT_ADDABLE_STEP_TYPES, 'connector']);
 
 /** Step types exposed to the authoring canvas palette. */
-export function listPlaybookStepPaletteItems(
-  options: PlaybookStepPaletteOptions = {},
-): PlaybookStepTypePaletteItem[] {
-  const notAddable = options.retireConnector
-    ? new Set([...NOT_ADDABLE_STEP_TYPES, ...RETIRED_CONNECTOR_STEP_TYPES])
-    : NOT_ADDABLE_STEP_TYPES;
+export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
+  const notAddable = NOT_ADDABLE_STEP_TYPES_WITH_RETIRED_CONNECTOR;
   return listStepTypeDescriptors().map((descriptor) => ({
     stepType: descriptor.stepType,
     schemaVersion: descriptor.schemaVersion,

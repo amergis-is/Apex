@@ -5,7 +5,7 @@
  * graph and the definition name, asks Bedrock for JSON, and stores the result on the version. A
  * version that already has a row is never written again, so a viewer always sees the same text.
  *
- * The publish route owns the feature flag. This module does not check it.
+ * The publish route calls scheduleVersionOverview after each successful publish.
  */
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';

@@ -646,7 +646,7 @@ describe('Item #10 prompt-to-subgraph planner route', () => {
   };
   const plan = { nodes: [], edges: [], issues: [], explanation: 'ok', passes: 1 };
 
-  it('returns the planner proposal for an author with the flag on', async () => {
+  it('returns the planner proposal for an author', async () => {
     mockPlanPlaybookSubgraph.mockResolvedValue(plan);
 
     const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
@@ -660,15 +660,6 @@ describe('Item #10 prompt-to-subgraph planner route', () => {
       graph,
       selectedNodeId: 'start',
     });
-  });
-
-  it('answers 404 and does not plan while playbook-ai-authoring is off', async () => {
-    isFeatureEnabled.mockResolvedValue(false);
-
-    const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
-
-    expect(res.status).toBe(404);
-    expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
   });
 
   it('returns 403 when the caller lacks playbooks:author', async () => {

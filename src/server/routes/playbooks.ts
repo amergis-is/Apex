@@ -12,7 +12,6 @@
 import express, { NextFunction, Request, RequestHandler, Response } from 'express';
 import { requireAnyPermission, requirePermission, resolveRequestProject } from '../middleware/rbac';
 import { getUserId } from '../utils/requestUser';
-import { isFeatureEnabled } from '../services/featureFlagService';
 import { forwardAsyncErrors } from '../utils/forwardAsyncErrors';
 import { isSuperAdminRequest } from '../utils/superAdmin';
 import { getRun, listRuns } from '../services/playbookRunProjectionService';
@@ -648,18 +647,6 @@ router.post(
 
     const project = body.project;
     const definitionId = body.definitionId;
-    const aiAuthoringEnabled = await isFeatureEnabled('playbook-ai-authoring', {
-      userId,
-      project,
-    }).catch(() => false);
-    // @feature-flag:playbook-ai-authoring start winner=enabled
-    if (!aiAuthoringEnabled) {
-      // @feature-flag:playbook-ai-authoring disabled-start
-      res.status(404).json({ error: 'Not found' });
-      return;
-      // @feature-flag:playbook-ai-authoring disabled-end
-    }
-    // @feature-flag:playbook-ai-authoring enabled-start
     try {
       // Confirms the definition belongs to this project before the planner runs.
       await getDefinitionDetail(project, definitionId);
@@ -685,8 +672,6 @@ router.post(
       }
       if (!sendDefinitionError(error, res)) throw error;
     }
-    // @feature-flag:playbook-ai-authoring enabled-end
-    // @feature-flag:playbook-ai-authoring end
   },
 );
 
@@ -848,28 +833,15 @@ router.post(
         authoredInBuilder: true,
         ...(isPlainRecord(sampleRunInput) ? { sampleRunInput } : {}),
       });
-      const aiOverviewEnabled = await isFeatureEnabled('playbook-ai-authoring', {
-        userId: publishedByUserId,
-        project,
-      }).catch(() => false);
       res.status(201).json(result);
-      // @feature-flag:playbook-ai-authoring start winner=enabled
-      // @feature-flag:playbook-ai-authoring enabled-start
-      if (aiOverviewEnabled) {
-        scheduleVersionOverview({
-          project,
-          definitionId: req.params.definitionId,
-          versionId: result.publishedVersion.id,
-          userId: publishedByUserId,
-        }).catch((error: unknown) => {
-          console.error('[playbook] could not schedule the version overview:', error);
-        });
-      }
-      // @feature-flag:playbook-ai-authoring enabled-end
-      // @feature-flag:playbook-ai-authoring disabled-start
-      // No overview is written while the flag is off.
-      // @feature-flag:playbook-ai-authoring disabled-end
-      // @feature-flag:playbook-ai-authoring end
+      scheduleVersionOverview({
+        project,
+        definitionId: req.params.definitionId,
+        versionId: result.publishedVersion.id,
+        userId: publishedByUserId,
+      }).catch((error: unknown) => {
+        console.error('[playbook] could not schedule the version overview:', error);
+      });
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;
     }
@@ -908,19 +880,7 @@ router.get(
     const cloudAgentGap = project
       ? await cloudAgentPlaybookSetupGap(project).catch(() => CLOUD_AGENT_SETUP_REASON)
       : null;
-    const retireConnector = await isFeatureEnabled('playbook-agent-capabilities', {
-      userId: getUserId(req),
-      project: project || 'unknown',
-    }).catch(() => false);
-    // @feature-flag:playbook-agent-capabilities start winner=enabled
-    const paletteItems = retireConnector
-      // @feature-flag:playbook-agent-capabilities enabled-start
-      ? listPlaybookStepPaletteItems({ retireConnector: true })
-      // @feature-flag:playbook-agent-capabilities enabled-end
-      // @feature-flag:playbook-agent-capabilities disabled-start
-      : listPlaybookStepPaletteItems({ retireConnector: false });
-    // @feature-flag:playbook-agent-capabilities disabled-end
-    // @feature-flag:playbook-agent-capabilities end
+    const paletteItems = listPlaybookStepPaletteItems();
     res.json({
       items: paletteItems.map((item) =>
         item.stepType === 'cloud-agent' && cloudAgentGap ? { ...item, unavailableReason: cloudAgentGap } : item,
