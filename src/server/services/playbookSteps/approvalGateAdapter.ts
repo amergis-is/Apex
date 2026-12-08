@@ -142,7 +142,7 @@ async function notifyApprovers(
       createNotification(
         userId,
         {
-          type: 'user-action',
+          type: 'playbook-action',
           title: `Approval needed: ${stepName}`,
           body: config.subject?.trim() || 'A Playbook run is waiting for your decision.',
           link: `/playbooks/runs/${context.runId}`,

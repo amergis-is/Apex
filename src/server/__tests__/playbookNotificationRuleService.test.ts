@@ -285,7 +285,7 @@ describe('dispatchPlaybookLifecycleNotifications', () => {
     expect(mockCreateNotification).toHaveBeenCalledWith(
       'owner-1',
       {
-        type: 'user-action',
+        type: 'playbook-action',
         title: 'Approval needed: Release',
         body: '"Sign off" is waiting for a decision.',
         link: '/playbooks/runs/run-1',
@@ -294,7 +294,7 @@ describe('dispatchPlaybookLifecycleNotifications', () => {
     );
     expect(mockCreateNotification).toHaveBeenCalledWith(
       'initiator-1',
-      expect.objectContaining({ type: 'user-action' }),
+      expect.objectContaining({ type: 'playbook-action' }),
       { channels: ['in_app'], dedupeKey: 'playbook-rule:gate_waiting:run-1:step-run-1:initiator-1' },
     );
   });
@@ -316,7 +316,7 @@ describe('dispatchPlaybookLifecycleNotifications', () => {
     expect(mockCreateNotification).toHaveBeenCalledTimes(2);
     expect(mockCreateNotification).toHaveBeenCalledWith(
       'member-1',
-      expect.objectContaining({ type: 'background', title: 'Playbook run completed: Release' }),
+      expect.objectContaining({ type: 'playbook-update', title: 'Playbook run completed: Release' }),
       { channels: ['in_app'], dedupeKey: 'playbook-rule:run_completed:run-2:run:member-1' },
     );
   });

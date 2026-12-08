@@ -1,4 +1,27 @@
-export type NotificationType = 'system' | 'ai' | 'user-action' | 'background';
+export type NotificationType =
+  | 'system'
+  | 'ai'
+  | 'user-action'
+  | 'background'
+  /** Playbook approval gates and questions waiting on the person (Part 4 item #5). */
+  | 'playbook-action'
+  /** Playbook run started, completed, failed, or expired. Toast is off by default. */
+  | 'playbook-update';
+
+/**
+ * The type whose global Teams setting governs a notification. The Playbook types are new, and the
+ * admin's saved Teams list predates them. Mapping them to their old parent keeps those settings
+ * working without an admin change.
+ */
+export const TEAMS_GOVERNING_TYPE: Partial<Record<NotificationType, NotificationType>> = {
+  'playbook-action': 'user-action',
+  'playbook-update': 'user-action',
+};
+
+/** Types whose toast is off until the user turns it on. */
+export const TOAST_OFF_BY_DEFAULT: ReadonlySet<NotificationType> = new Set<NotificationType>([
+  'playbook-update',
+]);
 
 /** Events that trigger AI completion notifications to section owners and reviewers. */
 export type AiCompletionEvent =

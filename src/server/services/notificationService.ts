@@ -9,6 +9,7 @@ import type {
   NotificationSseEvent,
 } from '../../shared/types/notification';
 import type { NotifyChannel } from '../../shared/types/playbook';
+import { TOAST_OFF_BY_DEFAULT } from '../../shared/types/notification';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
 import { writeSseEvent } from '../utils/sseResponse';
 
@@ -130,7 +131,7 @@ export async function createNotification(
   });
 
   const enabled = pref?.enabled ?? true;
-  const toastEnabled = pref?.toastEnabled ?? true;
+  const toastEnabled = pref?.toastEnabled ?? !TOAST_OFF_BY_DEFAULT.has(payload.type);
 
   if (enabled) {
     pushToUser(userId, {

@@ -35,6 +35,9 @@ export async function notifyPlaybookRunExpired(input: {
   const nodeId = input.stepId.split('#')[0];
   const stepName = run.graph?.nodes?.find((node) => node.id === nodeId)?.title?.trim() || nodeId;
   const recipients = new Set([run.initiatorUserId]);
+  // Undecided approvers were waiting on a decision, so their notice is an action. The initiator's
+  // is an update. Someone who is both gets the action.
+  const actionRecipients = new Set<string>();
   const { isGate } = input;
   if (isGate) {
     const undecided = await db
@@ -44,7 +47,10 @@ export async function notifyPlaybookRunExpired(input: {
         eq(playbookGateApprovers.stepRunId, input.stepRunId),
         isNull(playbookGateApprovers.decision),
       ));
-    for (const approver of undecided) recipients.add(approver.userId);
+    for (const approver of undecided) {
+      recipients.add(approver.userId);
+      actionRecipients.add(approver.userId);
+    }
   }
 
   const body = isGate
@@ -54,7 +60,7 @@ export async function notifyPlaybookRunExpired(input: {
     createNotification(
       userId,
       {
-        type: 'user-action',
+        type: actionRecipients.has(userId) ? 'playbook-action' : 'playbook-update',
         title: `Playbook run expired: ${run.name}`,
         body,
         link: `/playbooks/runs/${input.runId}`,

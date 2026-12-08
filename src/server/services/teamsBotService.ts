@@ -11,6 +11,7 @@ import { db } from '../db/drizzle';
 import { teamsConversationReferences } from '../db/schema';
 import { getAppSetting } from './appSettingsService';
 import type { AppNotification, NotificationType } from '../../shared/types/notification';
+import { TEAMS_GOVERNING_TYPE } from '../../shared/types/notification';
 
 function createBotAdapter(): CloudAdapter {
   const credentialsFactory = new ConfigurationServiceClientCredentialFactory({
@@ -102,7 +103,8 @@ export async function sendTeamsNotification(
       } catch {
         enabledTypes = ['system', 'ai', 'user-action', 'background'];
       }
-      if (!enabledTypes.includes(notification.type)) return;
+      const governingType = TEAMS_GOVERNING_TYPE[notification.type] ?? notification.type;
+      if (!enabledTypes.includes(governingType)) return;
     }
 
     const ref = row.conversationReference as ConversationReference;

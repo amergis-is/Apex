@@ -250,6 +250,25 @@ describe('createNotification', () => {
     unsubscribe('user-1', res);
   });
 
+  it.each([
+    ['playbook-update', false],
+    ['playbook-action', true],
+  ] as const)('defaults the toast for %s to %s when no preference row exists', async (type, toast) => {
+    const row = makeNotificationRow({ type });
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    mockDb.insert.mockReturnValue({ values: jest.fn().mockReturnValue({ returning: returningMock }) });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    const res = { write: jest.fn() } as any;
+    subscribe('user-1', res);
+
+    await createNotification('user-1', { type, title: 'Playbook' });
+
+    const payload = JSON.parse((res.write as jest.Mock).mock.calls[0][0].replace(/^data: /, '').trim());
+    expect(payload.toast).toBe(toast);
+    unsubscribe('user-1', res);
+  });
+
   it('FEAT-007 AC-3 / VT-02 — dedupeKey returns existing row without second SSE/Teams push', async () => {
     const existing = makeNotificationRow({ id: 'existing-notif', dedupeKey: 'walkthrough-publish:wt:1:u1' });
     mockDb.query.notifications.findFirst.mockResolvedValue(existing);

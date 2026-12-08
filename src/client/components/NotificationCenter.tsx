@@ -32,6 +32,7 @@ export function getTypeIcon(type: NotificationType): React.ReactNode {
         </svg>
       );
     case 'user-action':
+    case 'playbook-action':
       return (
         <svg viewBox="0 0 16 16" fill="none">
           <path d="M8 8a3 3 0 100-6 3 3 0 000 6z" />
@@ -39,6 +40,7 @@ export function getTypeIcon(type: NotificationType): React.ReactNode {
         </svg>
       );
     case 'background':
+    case 'playbook-update':
       return (
         <svg viewBox="0 0 16 16" fill="none">
           <path d="M3 8.5L6 11.5 13 4.5" />

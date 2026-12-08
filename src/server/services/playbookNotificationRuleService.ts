@@ -215,25 +215,25 @@ function lifecycleMessage(
   switch (event.eventKind) {
     case 'gate_waiting':
       return {
-        type: 'user-action',
+        type: 'playbook-action',
         title: `Approval needed: ${run.definitionName}`,
         body: `"${stepName}" is waiting for a decision.`,
       };
     case 'run_failed':
       return {
-        type: 'background',
+        type: 'playbook-update',
         title: `Playbook run failed: ${run.definitionName}`,
         body: 'The run stopped before every step finished.',
       };
     case 'run_expired':
       return {
-        type: 'background',
+        type: 'playbook-update',
         title: `Playbook run expired: ${run.definitionName}`,
         body: `"${stepName}" passed its deadline, so the run ended.`,
       };
     case 'run_completed':
       return {
-        type: 'background',
+        type: 'playbook-update',
         title: `Playbook run completed: ${run.definitionName}`,
         body: 'Every step finished.',
       };

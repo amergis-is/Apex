@@ -60,7 +60,7 @@ describe('approval gate notifications', () => {
     expect(createNotification).toHaveBeenCalledWith(
       'owner',
       {
-        type: 'user-action',
+        type: 'playbook-action',
         title: 'Approval needed: Approve the fix',
         body: 'Check the fix',
         link: '/playbooks/runs/run-1',
