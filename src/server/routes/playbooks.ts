@@ -12,6 +12,7 @@
 import express, { NextFunction, Request, RequestHandler, Response } from 'express';
 import { requireAnyPermission, requirePermission, resolveRequestProject } from '../middleware/rbac';
 import { getUserId } from '../utils/requestUser';
+import { isFeatureEnabled } from '../services/featureFlagService';
 import { forwardAsyncErrors } from '../utils/forwardAsyncErrors';
 import { isSuperAdminRequest } from '../utils/superAdmin';
 import { getRun, listRuns } from '../services/playbookRunProjectionService';
@@ -784,8 +785,21 @@ router.get(
     const cloudAgentGap = project
       ? await cloudAgentPlaybookSetupGap(project).catch(() => CLOUD_AGENT_SETUP_REASON)
       : null;
+    const retireConnector = await isFeatureEnabled('playbook-agent-capabilities', {
+      userId: getUserId(req),
+      project: project || 'unknown',
+    }).catch(() => false);
+    // @feature-flag:playbook-agent-capabilities start winner=enabled
+    const paletteItems = retireConnector
+      // @feature-flag:playbook-agent-capabilities enabled-start
+      ? listPlaybookStepPaletteItems({ retireConnector: true })
+      // @feature-flag:playbook-agent-capabilities enabled-end
+      // @feature-flag:playbook-agent-capabilities disabled-start
+      : listPlaybookStepPaletteItems({ retireConnector: false });
+    // @feature-flag:playbook-agent-capabilities disabled-end
+    // @feature-flag:playbook-agent-capabilities end
     res.json({
-      items: listPlaybookStepPaletteItems().map((item) =>
+      items: paletteItems.map((item) =>
         item.stepType === 'cloud-agent' && cloudAgentGap ? { ...item, unavailableReason: cloudAgentGap } : item,
       ),
     });

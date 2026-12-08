@@ -9,8 +9,21 @@ import { listStepTypeDescriptors } from './playbookSteps/registry';
  */
 const NOT_ADDABLE_STEP_TYPES = new Set(['interview', 'build']);
 
+/** Added to the not-addable set when built-in agent capabilities replace connector nodes. */
+const RETIRED_CONNECTOR_STEP_TYPES = ['connector'];
+
+export interface PlaybookStepPaletteOptions {
+  /** Set when the playbook-agent-capabilities flag is on: the connector step is no longer addable. */
+  retireConnector?: boolean;
+}
+
 /** Step types exposed to the authoring canvas palette. */
-export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
+export function listPlaybookStepPaletteItems(
+  options: PlaybookStepPaletteOptions = {},
+): PlaybookStepTypePaletteItem[] {
+  const notAddable = options.retireConnector
+    ? new Set([...NOT_ADDABLE_STEP_TYPES, ...RETIRED_CONNECTOR_STEP_TYPES])
+    : NOT_ADDABLE_STEP_TYPES;
   return listStepTypeDescriptors().map((descriptor) => ({
     stepType: descriptor.stepType,
     schemaVersion: descriptor.schemaVersion,
@@ -20,6 +33,6 @@ export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
     inputJsonSchema: toJSONSchema(descriptor.inputSchema) as Record<string, unknown>,
     outputJsonSchema: toJSONSchema(descriptor.outputSchema) as Record<string, unknown>,
     canSuspend: descriptor.canSuspend,
-    addable: !NOT_ADDABLE_STEP_TYPES.has(descriptor.stepType),
+    addable: !notAddable.has(descriptor.stepType),
   }));
 }
