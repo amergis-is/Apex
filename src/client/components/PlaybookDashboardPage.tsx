@@ -4,7 +4,8 @@
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bell, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import type { PlaybookDefinitionDetail } from '../../shared/types/playbook';
 import { playbookAuthorGraphsMatch } from '../../shared/utils/playbookGraph';
 import { useAppShell } from '../hooks/useAppShell';
@@ -142,6 +143,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sharingTemplate, setSharingTemplate] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const definitionRuns = useMemo(
     () => (runs.data?.runs ?? []).filter((run) => run.definitionId === definitionId),
@@ -285,6 +287,17 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
                   <LayoutTemplate size={15} aria-hidden /> Share as template
                 </button>
               ) : null}
+              {canAuthor ? (
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${notificationsOpen ? styles.secondaryButtonActive : ''}`}
+                  aria-pressed={notificationsOpen}
+                  onClick={() => setNotificationsOpen((open) => !open)}
+                  {...{ 'data-testid': 'playbook-dashboard-notifications' }}
+                >
+                  <Bell size={15} aria-hidden /> Notify
+                </button>
+              ) : null}
               <Link
                 to={`/playbooks/definitions/${definitionId}`}
                 className={styles.secondaryButton}
@@ -312,6 +325,32 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
         <p className={styles.errorBanner} role="status">
           Delete {data.definition.name}? Its draft, published versions, and finished runs are removed. This cannot be undone.
         </p>
+      ) : null}
+      {notificationsOpen && canAuthor ? (
+        <section
+          className={styles.notificationsPanel}
+          aria-label="Notifications"
+          {...{ 'data-testid': 'playbook-dashboard-notifications-section' }}
+        >
+          <div className={styles.notificationsHeader}>
+            <h2 className={styles.notificationsTitle}>Notifications</h2>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setNotificationsOpen(false)}
+              {...{ 'data-testid': 'playbook-dashboard-notifications-close' }}
+            >
+              Close
+            </button>
+          </div>
+          <PlaybookNotificationRulesPanel
+            project={project}
+            definitionId={definitionId}
+            canManage={canAuthor}
+            showHeading={false}
+            {...{ 'data-testid': 'playbook-dashboard-notification-rules' }}
+          />
+        </section>
       ) : null}
       {sharingTemplate && isSuperAdmin ? (
         // data-testid-exempt — PlaybookShareTemplatePanel owns its playbook-share-template root id
