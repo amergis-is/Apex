@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bell,
   CalendarClock,
   FlaskConical,
   MousePointerClick,
@@ -42,6 +43,7 @@ import {
 import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
 import { placePlanNodes } from '../utils/playbookPlanPlacement';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
+import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import styles from './PlaybookBuilder.module.css';
 
 const USAGE_STORAGE_KEY = 'apex.playbooks.stepUsage';
@@ -108,6 +110,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
   const [dryRunOpen, setDryRunOpen] = useState(false);
   const [recommendOpen, setRecommendOpen] = useState(false);
   const [triggersOpen, setTriggersOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const triggers = useQuery<{ triggers: Array<{ id: string; enabled: boolean }> }>({
     queryKey: ['playbook-triggers', project, definitionId],
     queryFn: async () => {
@@ -539,6 +542,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
               aria-pressed={triggersOpen}
               onClick={() => {
                 setTriggersOpen((open) => !open);
+                setNotificationsOpen(false);
                 setDryRunOpen(false);
               }}
               title={activeTriggerCount ? `${activeTriggerCount} active trigger(s)` : 'No trigger: this Playbook runs only when started by hand'}
@@ -551,6 +555,20 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
               >
                 {triggers.isSuccess ? activeTriggerCount : '·'}
               </span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.ghostButton} ${notificationsOpen ? styles.ghostButtonActive : ''}`}
+              aria-pressed={notificationsOpen}
+              onClick={() => {
+                setNotificationsOpen((open) => !open);
+                setTriggersOpen(false);
+                setDryRunOpen(false);
+              }}
+              title="Who is told when a run waits, fails, expires, or completes"
+              {...{ 'data-testid': 'playbook-canvas-notifications' }}
+            >
+              <Bell size={15} aria-hidden /> Notify
             </button>
             <button
               type="button"
@@ -657,6 +675,35 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
                 dragging from the right edge of one to the left edge of the next.
               </p>
             </div>
+          ) : null}
+
+          {notificationsOpen ? (
+            <aside
+              className={`${styles.drawer} ${styles.triggersDrawer}`}
+              aria-label="Notifications"
+              {...{ 'data-testid': 'playbook-canvas-notifications-drawer' }}
+            >
+              <header className={styles.drawerHeader}>
+                <Bell size={16} aria-hidden className={styles.drawerIcon} />
+                <h2 className={styles.drawerTitle}>Notifications</h2>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  onClick={() => setNotificationsOpen(false)}
+                  aria-label="Close notifications"
+                  {...{ 'data-testid': 'playbook-canvas-notifications-close' }}
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </header>
+              <PlaybookNotificationRulesPanel
+                project={project}
+                definitionId={definitionId}
+                canManage={canAuthor}
+                showHeading={false}
+                {...{ 'data-testid': 'playbook-notification-rules' }}
+              />
+            </aside>
           ) : null}
 
           {triggersOpen ? (

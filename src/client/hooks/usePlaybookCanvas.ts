@@ -4,6 +4,8 @@ import type {
   PlaybookDryRunResult,
   PlaybookGraph,
   PlaybookLayoutPositions,
+  PlaybookNotificationRule,
+  PlaybookNotificationRuleInput,
   PlaybookSkillOption,
   PlaybookStepTypePaletteItem,
   PlaybookVersionLayout,
@@ -134,6 +136,39 @@ export function usePlaybookStepTelemetry(
     enabled: Boolean(project && definitionId && enabled),
     staleTime: 15_000,
     refetchInterval: enabled ? 30_000 : false,
+  });
+}
+
+function notificationRulesQueryKey(project: string | undefined, definitionId: string | null) {
+  return ['playbook-notification-rules', project, definitionId] as const;
+}
+
+/** The lifecycle notification rules for one Playbook. */
+export function usePlaybookNotificationRules(project: string | undefined, definitionId: string | null) {
+  return useQuery<{ rules: PlaybookNotificationRule[] }>({
+    queryKey: notificationRulesQueryKey(project, definitionId),
+    queryFn: () =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId!)}/notification-rules?project=${encodeURIComponent(project!)}`,
+      ),
+    enabled: Boolean(project && definitionId),
+  });
+}
+
+/** Saves the whole rule list. The server replaces every rule for the Playbook. */
+export function useSavePlaybookNotificationRules(project: string, definitionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<{ rules: PlaybookNotificationRule[] }, PlaybookApiError, PlaybookNotificationRuleInput[]>({
+    mutationFn: (rules) =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId)}/notification-rules?project=${encodeURIComponent(project)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, rules }),
+        },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationRulesQueryKey(project, definitionId) }),
   });
 }
 
