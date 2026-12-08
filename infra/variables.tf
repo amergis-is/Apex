@@ -89,7 +89,7 @@ variable "ado_pat" {
 }
 
 variable "ado_auth_mode" {
-  description = "How the App Service and repo-read service authenticate to Azure DevOps. pat uses ado_pat. managed_identity uses the id-apex-ado-<env> identity. Keep pat until the ADO admin has added that identity to the organization."
+  description = "How the App Service and repo-read service authenticate to Azure DevOps. pat uses ado_pat. managed_identity uses the Apex identity in ado-identity.tf. Keep pat until the ADO admin has added that identity to the organization."
   type        = string
   default     = "pat"
 
