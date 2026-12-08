@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { PLAYBOOK_GUARD_LIMITS } from '../../shared/types/playbook';
 import type {
   PlaybookGraph,
+  PlaybookGraphNode,
   PlaybookStepSideEffect,
   PlaybookStepTypeDescriptor,
 } from '../../shared/types/playbook';
@@ -61,6 +62,8 @@ import {
   maxFanOut,
 } from '../services/playbookGuardService';
 import { publishVersion } from '../services/playbookDefinitionService';
+import { isReadOnlyCursorAgentNode } from '../services/playbookMcpCapabilityService';
+import { getStepTypeDescriptor } from '../services/playbookSteps/registry';
 
 const DEMO_SKILL_PATH = '.cursor/skills/app-knowledge/SKILL.md';
 
@@ -602,6 +605,62 @@ describe('FEAT-008 (TBI-034) — the node-level rule the runtime reuses', () => 
 
   it('refuses a step id that is not in the graph rather than reporting it satisfied', () => {
     expect(() => assertStepGateSatisfied(gated, 'nowhere')).toThrow(/nowhere/);
+  });
+});
+
+describe('allowExternalWrites on cursor-agent steps', () => {
+  const agentConfig = { prompt: 'Summarise the release.', mcpProfile: 'repository-read-only' };
+  const writeAgent = (id: string): PlaybookGraphNode => ({
+    id,
+    stepType: 'cursor-agent',
+    config: { ...agentConfig, allowExternalWrites: true },
+  });
+
+  it('keeps a read-only cursor-agent step without a gate publishable', () => {
+    const graph: PlaybookGraph = {
+      nodes: [{ id: 'agent', stepType: 'cursor-agent', config: agentConfig }],
+      edges: [],
+    };
+
+    expect(isReadOnlyCursorAgentNode(graph.nodes[0])).toBe(true);
+    expect(findUngatedLeavesApexSteps(graph)).toEqual([]);
+  });
+
+  it('treats allowExternalWrites as leaving Apex, so a first step with it is ungated', () => {
+    const graph: PlaybookGraph = { nodes: [writeAgent('agent')], edges: [] };
+
+    expect(isReadOnlyCursorAgentNode(graph.nodes[0])).toBe(false);
+    expect(findUngatedLeavesApexSteps(graph)).toEqual(['agent']);
+  });
+
+  it('accepts the step when an approval gate sits upstream of it', () => {
+    const graph: PlaybookGraph = {
+      nodes: [node('gate', 'approval-gate'), writeAgent('agent')],
+      edges: [{ from: 'gate', to: 'agent' }],
+    };
+
+    expect(findUngatedLeavesApexSteps(graph)).toEqual([]);
+    expect(() => assertStepGateSatisfied(graph, 'agent')).not.toThrow();
+  });
+
+  it('refuses the step when one inbound path skips the gate', () => {
+    const graph: PlaybookGraph = {
+      nodes: [node('gate', 'approval-gate'), node('shortcut', 'notify'), writeAgent('agent')],
+      edges: [
+        { from: 'gate', to: 'agent' },
+        { from: 'shortcut', to: 'agent' },
+      ],
+    };
+
+    expect(findUngatedLeavesApexSteps(graph)).toEqual(['agent']);
+    expect(() => assertStepGateSatisfied(graph, 'agent')).toThrow(PlaybookGuardViolationError);
+  });
+
+  it('accepts only a boolean value in the step input schema', () => {
+    const schema = getStepTypeDescriptor('cursor-agent').inputSchema;
+
+    expect(schema.safeParse({ prompt: 'Go.', allowExternalWrites: true }).success).toBe(true);
+    expect(schema.safeParse({ prompt: 'Go.', allowExternalWrites: 'yes' }).success).toBe(false);
   });
 });
 

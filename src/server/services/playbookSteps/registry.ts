@@ -94,6 +94,10 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   mcpProfile: z.enum(['repository-read-only']).optional().describe(
     'Read-only repository and network access; no external writes or deployment.'
   ),
+  // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
+  allowExternalWrites: z.boolean().optional().describe(
+    'When true, every path into this step must cross an approval gate.'
+  ),
   // The outer bound is the longest an interactive task may wait. An autonomous task is held to
   // CURSOR_AGENT_DEADLINE_MS by `resolveDeadlineMs` and by the publish check, which both know the
   // Skill; the schema alone does not.

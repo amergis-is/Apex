@@ -556,6 +556,11 @@ export interface CursorAgentStepConfig {
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */
   mcpProfile?: string;
   /**
+   * When true, the step counts as one that leaves Apex. Every path into it must cross an approval
+   * gate, at publish and at run time. Defaults to false. The step still runs read-only tools.
+   */
+  allowExternalWrites?: boolean;
+  /**
    * A definition may shorten the 60-minute ceiling of an autonomous task. A task whose Skill is
    * interactive waits for a person, so it takes 1 hour to 14 days (7 days by default).
    */

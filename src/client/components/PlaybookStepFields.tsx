@@ -362,6 +362,27 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           onChange={(value) => setField('outcomes', value)}
         />
       </Field>
+      <Field
+        label="External writes"
+        htmlFor={`${node.id}-allowExternalWrites`}
+        hint="Off by default. When on, publish fails unless an approval gate sits on every path into this step."
+        {...{ 'data-testid': `playbook-field-${node.id}-allowExternalWrites` }}
+      >
+        <label className={styles.checkOption}>
+          <input
+            id={`${node.id}-allowExternalWrites`}
+            type="checkbox"
+            className={styles.fieldCheckbox}
+            checked={config.allowExternalWrites === true}
+            disabled={disabled}
+            onChange={(event) =>
+              setField('allowExternalWrites', event.target.checked ? true : undefined)
+            }
+            {...{ 'data-testid': 'playbook-inspector-field-allowExternalWrites' }}
+          />
+          This step may change systems outside Apex
+        </label>
+      </Field>
       <Field label="Model" htmlFor={`${node.id}-model`} {...{ 'data-testid': `playbook-field-${node.id}-model` }}>
         <PlaybookOptionPicker
           id={`${node.id}-model`}
@@ -1363,7 +1384,7 @@ export const STEP_FIELD_RENDERERS: Record<string, {
   Component: React.FC<PlaybookStepFieldsProps>;
 }> = {
   'cursor-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
     Component: CursorAgentFields,
   },
   'approval-gate': {
