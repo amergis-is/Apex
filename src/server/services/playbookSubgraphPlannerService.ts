@@ -20,6 +20,7 @@ import type {
   PlaybookGraphNode,
   PlaybookSkillOption,
 } from '../../shared/types/playbook';
+import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
 
 /** Most new steps one proposal may add. The author can ask for more in a second request. */
 export const PLANNER_MAX_NEW_STEPS = 12;
@@ -62,17 +63,7 @@ const proposalSchema = z.object({
 
 export type PlannerProposal = z.infer<typeof proposalSchema>;
 
-export interface PlaybookSubgraphPlan {
-  /** New steps only. The author's existing steps are not repeated. */
-  nodes: PlaybookGraphNode[];
-  /** New connections, including the connection from the selected step. */
-  edges: PlaybookGraphEdge[];
-  /** Problems left after the repair pass. Empty when the plan passes every publish guard. */
-  issues: PlaybookDryRunIssue[];
-  explanation: string;
-  /** How many model passes ran: 1 for a clean first answer, 2 after a repair. */
-  passes: number;
-}
+export type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
 
 export interface PlanPlaybookSubgraphInput {
   project: string;

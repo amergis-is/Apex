@@ -34,7 +34,14 @@ import { PlaybookDryRunPanel } from './PlaybookDryRunPanel';
 import { PlaybookIssueSummary } from './PlaybookIssueSummary';
 import { PlaybookStepInspector } from './PlaybookStepInspector';
 import { PlaybookStepLibrary } from './PlaybookStepLibrary';
-import { PlaybookSuggestPopover, type PlaybookStepSuggestion } from './PlaybookSuggestPopover';
+import {
+  PlaybookSuggestPopover,
+  type PlaybookPlannerProps,
+  type PlaybookStepSuggestion,
+} from './PlaybookSuggestPopover';
+import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
+import { placePlanNodes } from '../utils/playbookPlanPlacement';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
 import styles from './PlaybookBuilder.module.css';
 
@@ -95,6 +102,8 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
   const [graph, setGraph] = useState<PlaybookGraph>({ nodes: [], edges: [] });
   const [positions, setPositions] = useState<PlaybookLayoutPositions>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [planUndo, setPlanUndo] = useState<{ nodeIds: string[] } | null>(null);
+  const aiAuthoringEnabled = useFeatureFlag('playbook-ai-authoring', project);
   const [savedGraphJson, setSavedGraphJson] = useState('');
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -269,6 +278,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     recordUsage(nodes.map((node) => node.stepType));
     setRecommendOpen(false);
     setTriggersOpen(false);
+    setPlanUndo(null);
     setDryRunOpen(false);
     setSelectedNodeId(nodes[nodes.length - 1].id);
     setToast({
@@ -412,6 +422,59 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canAuthor, onSave]);
 
+  /**
+   * Adds a planner proposal the author accepted. The steps are placed to the right of the selected
+   * step. A proposal with issues is never added.
+   */
+  const applyPlan = (plan: PlaybookSubgraphPlan) => {
+    if (!canAuthor || plan.nodes.length === 0 || plan.issues.length > 0) return;
+    const anchor = selectedNodeId ? positions[selectedNodeId] : undefined;
+    const start = anchor
+      ? { x: anchor.x + NEW_STEP_OFFSET_X, y: anchor.y }
+      : { x: 80, y: 160 };
+    const placed = placePlanNodes(plan.nodes, plan.edges, start);
+    setGraph((current) => ({
+      nodes: [...current.nodes, ...plan.nodes],
+      edges: [...current.edges, ...plan.edges],
+    }));
+    setPositions((current) => ({ ...current, ...placed }));
+    setLayoutDirty(true);
+    setPlanUndo({ nodeIds: plan.nodes.map((node) => node.id) });
+    recordUsage(plan.nodes.map((node) => node.stepType));
+    setRecommendOpen(false);
+    setSelectedNodeId(plan.nodes[0].id);
+  };
+
+  /** Removes the steps and connections the last plan added. Edits made since then stay. */
+  const undoPlan = () => {
+    if (!planUndo) return;
+    const removed = new Set(planUndo.nodeIds);
+    setGraph((current) => ({
+      nodes: current.nodes.filter((node) => !removed.has(node.id)),
+      edges: current.edges.filter((edge) => !removed.has(edge.from) && !removed.has(edge.to)),
+    }));
+    setPositions((current) => {
+      const next = { ...current };
+      for (const id of removed) delete next[id];
+      return next;
+    });
+    setLayoutDirty(true);
+    setPlanUndo(null);
+  };
+
+  let planner: PlaybookPlannerProps | undefined;
+  // @feature-flag:playbook-ai-authoring start winner=enabled
+  if (aiAuthoringEnabled) {
+    // @feature-flag:playbook-ai-authoring enabled-start
+    planner = { graph, selectedNodeId, onApplyPlan: applyPlan };
+    // @feature-flag:playbook-ai-authoring enabled-end
+  } else {
+    // @feature-flag:playbook-ai-authoring disabled-start
+    planner = undefined;
+    // @feature-flag:playbook-ai-authoring disabled-end
+  }
+  // @feature-flag:playbook-ai-authoring end
+
   if (detail.isPending || layoutQuery.isPending) {
     return <p className={styles.pageMessage}>Loading playbook…</p>;
   }
@@ -467,9 +530,20 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
                   project={project}
                   definitionId={definitionId}
                   onApply={applySuggestions}
+                  planner={planner}
                   onClose={() => setRecommendOpen(false)}
                   {...{ 'data-testid': 'playbook-recommend-form' }}
                 />
+              ) : null}
+              {planUndo ? (
+                <button
+                  type="button"
+                  className={styles.ghostButton}
+                  onClick={undoPlan}
+                  {...{ 'data-testid': 'playbook-plan-undo' }}
+                >
+                  Undo plan
+                </button>
               ) : null}
             </div>
             <button
