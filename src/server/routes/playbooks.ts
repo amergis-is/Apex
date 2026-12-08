@@ -36,6 +36,10 @@ import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionC
 import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
 import {
+  getVersionOverview,
+  scheduleVersionOverview,
+} from '../services/playbookOverviewService';
+import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
 } from '../services/cloudAgentDeliverySettings';
@@ -746,7 +750,28 @@ router.post(
         authoredInBuilder: true,
         ...(isPlainRecord(sampleRunInput) ? { sampleRunInput } : {}),
       });
+      const aiOverviewEnabled = await isFeatureEnabled('playbook-ai-authoring', {
+        userId: publishedByUserId,
+        project,
+      }).catch(() => false);
       res.status(201).json(result);
+      // @feature-flag:playbook-ai-authoring start winner=enabled
+      // @feature-flag:playbook-ai-authoring enabled-start
+      if (aiOverviewEnabled) {
+        scheduleVersionOverview({
+          project,
+          definitionId: req.params.definitionId,
+          versionId: result.publishedVersion.id,
+          userId: publishedByUserId,
+        }).catch((error: unknown) => {
+          console.error('[playbook] could not schedule the version overview:', error);
+        });
+      }
+      // @feature-flag:playbook-ai-authoring enabled-end
+      // @feature-flag:playbook-ai-authoring disabled-start
+      // No overview is written while the flag is off.
+      // @feature-flag:playbook-ai-authoring disabled-end
+      // @feature-flag:playbook-ai-authoring end
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;
     }
@@ -1100,6 +1125,22 @@ router.get(
     try {
       res.json({
         graph: await getVersionGraph(project, req.params.definitionId, req.params.versionId),
+      });
+    } catch (error) {
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+/** Returns the stored AI overview, or `overview: null` when none was written for this version. */
+router.get(
+  '/definitions/:definitionId/versions/:versionId/overview',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        overview: await getVersionOverview(project, req.params.definitionId, req.params.versionId),
       });
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;

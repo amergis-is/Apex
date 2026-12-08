@@ -143,6 +143,10 @@ import type {
   PlaybookVersionStatus,
 } from '../../shared/types/playbook';
 import type {
+  PlaybookGeneratedOverview,
+  PlaybookOverviewStatus,
+} from '../../shared/types/playbookOverview';
+import type {
   InterviewBriefSections,
   InterviewBriefStatus,
   InterviewSpecialistReviewStatus,
@@ -4030,6 +4034,29 @@ export const playbookVersionLayoutsRelations = relations(playbookVersionLayouts,
     references: [playbookDefinitionVersions.id],
   }),
 }));
+
+export const playbookVersionOverviews = pgTable(
+  'playbook_version_overviews',
+  {
+    versionId: uuid('version_id')
+      .primaryKey()
+      .references(() => playbookDefinitionVersions.id, { onDelete: 'cascade' }),
+    status: text('status').$type<PlaybookOverviewStatus>().notNull(),
+    overview: jsonb('overview').$type<PlaybookGeneratedOverview>(),
+    modelId: text('model_id'),
+    generatedAt: timestamp('generated_at', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => ({
+    statusCheck: check(
+      'playbook_version_overviews_status_check',
+      sql`${t.status} IN ('generating', 'ready', 'failed')`,
+    ),
+    readyCheck: check(
+      'playbook_version_overviews_ready_check',
+      sql`${t.status} <> 'ready' OR (${t.overview} IS NOT NULL AND ${t.generatedAt} IS NOT NULL)`,
+    ),
+  }),
+);
 
 export const playbookRunsRelations = relations(playbookRuns, ({ one, many }) => ({
   definitionVersion: one(playbookDefinitionVersions, {
