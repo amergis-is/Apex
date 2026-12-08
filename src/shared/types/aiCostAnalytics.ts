@@ -30,6 +30,7 @@ export type AiFeature =
   | 'workflow-evaluation'
   | 'skill-learning'
   | 'playbook-overview'
+  | 'playbook-planner'
   | 'brainstorm'
   | 'other';
 

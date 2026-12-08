@@ -33,12 +33,16 @@ import {
 } from '../services/playbookGuardService';
 import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilityService';
 import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionCapabilityService';
-import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
+import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph } from '../../shared/types/playbook';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
 import {
   getVersionOverview,
   scheduleVersionOverview,
 } from '../services/playbookOverviewService';
+import {
+  PlaybookPlannerError,
+  planPlaybookSubgraph,
+} from '../services/playbookSubgraphPlannerService';
 import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
@@ -589,6 +593,99 @@ router.post(
       }
       if (!sendDefinitionError(error, res)) throw error;
     }
+  },
+);
+
+const PLAN_SUBGRAPH_MAX_NODES = 200;
+
+/**
+ * Prompt-to-subgraph planner. Returns a proposal for the author to accept or discard. It writes
+ * nothing. The graph comes from the editor, so the draft can have unsaved changes.
+ */
+router.post(
+  '/plan-subgraph',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      definitionId?: unknown;
+      goal?: unknown;
+      graph?: unknown;
+      selectedNodeId?: unknown;
+    };
+    if (!isNonBlankString(body.project)) {
+      res.status(400).json({ error: 'project is required' });
+      return;
+    }
+    if (!isNonBlankString(body.definitionId)) {
+      res.status(400).json({ error: 'definitionId is required' });
+      return;
+    }
+    if (!isNonBlankString(body.goal)) {
+      res.status(400).json({ error: 'goal is required' });
+      return;
+    }
+    const graph = body.graph as { nodes?: unknown; edges?: unknown } | undefined;
+    if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+      res.status(400).json({ error: 'graph must contain nodes and edges arrays' });
+      return;
+    }
+    if (graph.nodes.length > PLAN_SUBGRAPH_MAX_NODES) {
+      res.status(400).json({ error: `graph has more than ${PLAN_SUBGRAPH_MAX_NODES} steps` });
+      return;
+    }
+    if (body.selectedNodeId !== undefined && typeof body.selectedNodeId !== 'string') {
+      res.status(400).json({ error: 'selectedNodeId must be a string' });
+      return;
+    }
+
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const project = body.project;
+    const definitionId = body.definitionId;
+    const aiAuthoringEnabled = await isFeatureEnabled('playbook-ai-authoring', {
+      userId,
+      project,
+    }).catch(() => false);
+    // @feature-flag:playbook-ai-authoring start winner=enabled
+    if (!aiAuthoringEnabled) {
+      // @feature-flag:playbook-ai-authoring disabled-start
+      res.status(404).json({ error: 'Not found' });
+      return;
+      // @feature-flag:playbook-ai-authoring disabled-end
+    }
+    // @feature-flag:playbook-ai-authoring enabled-start
+    try {
+      // Confirms the definition belongs to this project before the planner runs.
+      await getDefinitionDetail(project, definitionId);
+      const plan = await planPlaybookSubgraph({
+        project,
+        userId,
+        goal: body.goal,
+        graph: graph as PlaybookGraph,
+        selectedNodeId: typeof body.selectedNodeId === 'string' ? body.selectedNodeId : undefined,
+      });
+      console.info('[playbook-planner]', JSON.stringify({
+        event: 'plan',
+        definitionId,
+        passes: plan.passes,
+        newSteps: plan.nodes.length,
+        issues: plan.issues.length,
+      }));
+      res.json(plan);
+    } catch (error) {
+      if (error instanceof PlaybookPlannerError) {
+        res.status(502).json({ error: error.message });
+        return;
+      }
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+    // @feature-flag:playbook-ai-authoring enabled-end
+    // @feature-flag:playbook-ai-authoring end
   },
 );
 

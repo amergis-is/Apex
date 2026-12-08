@@ -48,6 +48,15 @@ jest.mock('../services/playbookDryRunService', () => ({
   dryRunPlaybookDraft: (...args: unknown[]) => dryRunPlaybookDraft(...args),
 }));
 
+const mockPlanPlaybookSubgraph = jest.fn();
+jest.mock('../services/playbookSubgraphPlannerService', () => {
+  class MockPlaybookPlannerError extends Error {}
+  return {
+    PlaybookPlannerError: MockPlaybookPlannerError,
+    planPlaybookSubgraph: (...args: unknown[]) => mockPlanPlaybookSubgraph(...args),
+  };
+});
+
 const replaceDraftVersionLayout = jest.fn();
 jest.mock('../services/playbookVersionLayoutService', () => ({
   getVersionLayout: jest.fn(),
@@ -583,5 +592,74 @@ describe('playbook project binding', () => {
       versionId: 'ver-1',
       positions,
     });
+  });
+});
+
+describe('Item #10 prompt-to-subgraph planner route', () => {
+  const graph = { nodes: [{ id: 'start', stepType: 'approval-gate', title: 'Start' }], edges: [] };
+  const body = {
+    project: PROJECT,
+    definitionId: 'def-1',
+    goal: 'Investigate the errors',
+    graph,
+    selectedNodeId: 'start',
+  };
+  const plan = { nodes: [], edges: [], issues: [], explanation: 'ok', passes: 1 };
+
+  it('returns the planner proposal for an author with the flag on', async () => {
+    mockPlanPlaybookSubgraph.mockResolvedValue(plan);
+
+    const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(plan);
+    expect(mockPlanPlaybookSubgraph).toHaveBeenCalledWith({
+      project: PROJECT,
+      userId: USER_OID,
+      goal: 'Investigate the errors',
+      graph,
+      selectedNodeId: 'start',
+    });
+  });
+
+  it('answers 404 and does not plan while playbook-ai-authoring is off', async () => {
+    isFeatureEnabled.mockResolvedValue(false);
+
+    const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
+
+    expect(res.status).toBe(404);
+    expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
+  });
+
+  it('returns 403 when the caller lacks playbooks:author', async () => {
+    grantIn(PROJECT, 'playbooks:view');
+
+    const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
+
+    expect(res.status).toBe(403);
+    expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 for a missing goal or a graph without node and edge arrays', async () => {
+    const noGoal = await request(buildApp())
+      .post('/api/playbooks/plan-subgraph')
+      .send({ ...body, goal: '  ' });
+    const badGraph = await request(buildApp())
+      .post('/api/playbooks/plan-subgraph')
+      .send({ ...body, graph: { nodes: 'none' } });
+
+    expect(noGoal.status).toBe(400);
+    expect(badGraph.status).toBe(400);
+    expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
+  });
+
+  it('answers 502 with the planner message when no usable plan comes back', async () => {
+    const { PlaybookPlannerError } = jest.requireMock('../services/playbookSubgraphPlannerService');
+    mockPlanPlaybookSubgraph.mockRejectedValue(new PlaybookPlannerError('No plan.'));
+
+    const res = await request(buildApp()).post('/api/playbooks/plan-subgraph').send(body);
+
+    expect(res.status).toBe(502);
+    expect(res.body.error).toBe('No plan.');
   });
 });
