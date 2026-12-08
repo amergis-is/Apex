@@ -24,9 +24,13 @@ const mockGroupMemberRows = jest.fn();
 jest.mock('../db/drizzle', () => ({
   db: {
     insert: () => ({ values: () => ({ returning: insertReturning }) }),
+    // Both the group lookup and the run-owner lookup end in `.where(...)`, so one queue serves both.
     select: () => ({
       from: () => ({
-        innerJoin: () => ({ where: () => mockGroupMemberRows() }),
+        innerJoin: () => ({
+          innerJoin: () => ({ where: () => mockGroupMemberRows() }),
+          where: () => mockGroupMemberRows(),
+        }),
       }),
     }),
     query: {
@@ -207,6 +211,35 @@ describe('Part 4 item 5 — recipient kinds and channels', () => {
     await expect(
       executeNotifyStep(contextWith({ title: 'Release ready', recipientKind: 'group' }))
     ).rejects.toThrow(/no groupName/);
+  });
+
+  it('sends to the playbook owner when recipientKind is owner', async () => {
+    mockGroupMemberRows.mockResolvedValue([
+      {
+        project: 'Apex',
+        initiatorUserId: INITIATOR,
+        definitionId: 'definition-1',
+        definitionName: 'Release',
+        ownerUserId: 'owner-1',
+        graph: { nodes: [], edges: [] },
+      },
+    ]);
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Ping owner', recipientKind: 'owner' }));
+
+    expect(sendTeamsNotification).toHaveBeenCalledWith('owner-1', expect.anything());
+    expect(outcome).toMatchObject({
+      output: { recipientUserId: 'owner-1', deliveries: [{ recipientUserId: 'owner-1' }] },
+    });
+  });
+
+  it('fails the step when the run cannot be found for an owner recipient', async () => {
+    mockGroupMemberRows.mockResolvedValue([]);
+
+    await expect(
+      executeNotifyStep(contextWith({ title: 'Ping owner', recipientKind: 'owner' }))
+    ).rejects.toThrow(/cannot find run/);
+    expect(completeStepRun).not.toHaveBeenCalled();
   });
 
   it('skips the Teams push when channels leaves out teams, and still writes the row', async () => {

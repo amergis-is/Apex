@@ -24,6 +24,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { playbookDefinitionVersions, playbookRuns, playbookStepRuns } from '../db/schema';
 import * as playbookEngine from './playbookEngine';
+import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
   type PlaybookGraph,
@@ -74,11 +75,14 @@ async function markRunCompleted(runId: string): Promise<boolean> {
   return updated.length > 0;
 }
 
-async function markRunFailed(runId: string): Promise<void> {
-  await db
+async function markRunFailed(runId: string): Promise<boolean> {
+  const updated = await db
     .update(playbookRuns)
     .set({ status: 'failed', completedAt: nowIso(), updatedAt: nowIso() })
-    .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])));
+    .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])))
+    .returning({ id: playbookRuns.id });
+
+  return updated.length > 0;
 }
 
 /**
@@ -92,11 +96,15 @@ async function applyEngineOutcome(
   outcome: playbookEngine.EngineOutcome
 ): Promise<PlaybookAdvanceOutcome> {
   if (outcome.endedAs === 'failed') {
-    await markRunFailed(runId);
+    if (await markRunFailed(runId)) {
+      await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId });
+    }
     return { advanced: true, endedAs: 'failed' };
   }
   if (outcome.endedAs === 'completed') {
-    await markRunCompleted(runId);
+    if (await markRunCompleted(runId)) {
+      await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_completed', runId });
+    }
     return { advanced: true, endedAs: 'completed' };
   }
   // Parked. Whatever wakes it — an approval, a terminal event, the sweep — advances from there.

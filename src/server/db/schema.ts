@@ -137,6 +137,8 @@ import type {
   InterviewStepMode,
   PlaybookGraph,
   PlaybookLayoutPositions,
+  PlaybookNotificationEventKind,
+  PlaybookNotificationRecipientKind,
   PlaybookRunStatus,
   PlaybookStepBlobRef,
   PlaybookStepRunStatus,
@@ -4034,6 +4036,37 @@ export const playbookVersionLayoutsRelations = relations(playbookVersionLayouts,
     references: [playbookDefinitionVersions.id],
   }),
 }));
+
+/** Per-playbook lifecycle notification rules (Part 4 item #5). Empty means nothing new is sent. */
+export const playbookNotificationRules = pgTable(
+  'playbook_notification_rules',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    definitionId: uuid('definition_id')
+      .notNull()
+      .references(() => playbookDefinitions.id, { onDelete: 'cascade' }),
+    eventKind: text('event_kind').$type<PlaybookNotificationEventKind>().notNull(),
+    recipientKind: text('recipient_kind').$type<PlaybookNotificationRecipientKind>().notNull(),
+    recipientTarget: text('recipient_target'),
+    channels: jsonb('channels').$type<Array<'in_app' | 'teams'>>().notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (t) => ({
+    definitionEventIdx: index('idx_playbook_notification_rules_definition').on(
+      t.definitionId,
+      t.eventKind,
+    ),
+    eventCheck: check(
+      'playbook_notification_rules_event_check',
+      sql`${t.eventKind} IN ('gate_waiting', 'run_failed', 'run_expired', 'run_completed')`,
+    ),
+    recipientCheck: check(
+      'playbook_notification_rules_recipient_check',
+      sql`${t.recipientKind} IN ('initiator', 'owner', 'specific_user', 'project_group')`,
+    ),
+  }),
+);
 
 export const playbookVersionOverviews = pgTable(
   'playbook_version_overviews',

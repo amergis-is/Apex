@@ -62,6 +62,20 @@ jest.mock('../services/playbookStepTelemetryService', () => ({
   getDefinitionStepTelemetry: (...args: unknown[]) => mockGetDefinitionStepTelemetry(...args),
 }));
 
+const mockListPlaybookNotificationRules = jest.fn();
+const mockReplacePlaybookNotificationRules = jest.fn();
+jest.mock('../services/playbookNotificationRuleService', () => ({
+  listPlaybookNotificationRules: (...args: unknown[]) => mockListPlaybookNotificationRules(...args),
+  replacePlaybookNotificationRules: (...args: unknown[]) => mockReplacePlaybookNotificationRules(...args),
+  PlaybookNotificationRuleError: class PlaybookNotificationRuleError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  },
+}));
+
 const replaceDraftVersionLayout = jest.fn();
 jest.mock('../services/playbookVersionLayoutService', () => ({
   getVersionLayout: jest.fn(),
@@ -84,6 +98,7 @@ import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilitySer
 import { PlaybookGuardViolationError } from '../services/playbookGuardService';
 import { parseStepInput } from '../services/playbookSteps/descriptorValidation';
 import { UnknownPlaybookStepTypeError } from '../services/playbookSteps/registry';
+import { PlaybookNotificationRuleError } from '../services/playbookNotificationRuleService';
 
 const PROJECT = 'Apex';
 const USER_OID = 'author-oid';
@@ -692,5 +707,83 @@ describe('Item #10 prompt-to-subgraph planner route', () => {
 
     expect(res.status).toBe(502);
     expect(res.body.error).toBe('No plan.');
+  });
+});
+
+describe('Part 4 item #5 notification rules route', () => {
+  const rules = [
+    {
+      id: 'rule-1',
+      eventKind: 'gate_waiting',
+      recipientKind: 'owner',
+      recipientTarget: null,
+      channels: ['in_app', 'teams'],
+      enabled: true,
+    },
+  ];
+
+  it('GET returns the rules for the project and definition', async () => {
+    grantIn(PROJECT, 'playbooks:author');
+    mockListPlaybookNotificationRules.mockResolvedValue(rules);
+
+    const res = await request(buildApp()).get('/api/playbooks/definitions/def-1/notification-rules?project=Apex');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ rules });
+    expect(mockListPlaybookNotificationRules).toHaveBeenCalledWith({
+      project: PROJECT,
+      definitionId: 'def-1',
+    });
+  });
+
+  it('PUT passes the rule list through and returns the saved rules', async () => {
+    grantIn(PROJECT, 'playbooks:author');
+    mockReplacePlaybookNotificationRules.mockResolvedValue(rules);
+
+    const res = await request(buildApp())
+      .put('/api/playbooks/definitions/def-1/notification-rules')
+      .send({ project: PROJECT, rules: [{ eventKind: 'gate_waiting', recipientKind: 'owner' }] });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ rules });
+    expect(mockReplacePlaybookNotificationRules).toHaveBeenCalledWith({
+      project: PROJECT,
+      definitionId: 'def-1',
+      rules: [{ eventKind: 'gate_waiting', recipientKind: 'owner' }],
+    });
+  });
+
+  it('PUT answers 400 with the validation message', async () => {
+    grantIn(PROJECT, 'playbooks:author');
+    mockReplacePlaybookNotificationRules.mockRejectedValue(
+      new PlaybookNotificationRuleError('Rule 1 has an unknown eventKind.', 400),
+    );
+
+    const res = await request(buildApp())
+      .put('/api/playbooks/definitions/def-1/notification-rules')
+      .send({ project: PROJECT, rules: [{ eventKind: 'nope' }] });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Rule 1 has an unknown eventKind.');
+  });
+
+  it('GET answers 404 when the definition is not in the project', async () => {
+    grantIn(PROJECT, 'playbooks:author');
+    mockListPlaybookNotificationRules.mockRejectedValue(
+      new PlaybookNotificationRuleError('Playbook not found in this project.', 404),
+    );
+
+    const res = await request(buildApp()).get('/api/playbooks/definitions/def-9/notification-rules?project=Apex');
+
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 403 when the caller lacks playbooks:author', async () => {
+    grantIn(PROJECT, 'playbooks:view');
+
+    const res = await request(buildApp()).get('/api/playbooks/definitions/def-1/notification-rules?project=Apex');
+
+    expect(res.status).toBe(403);
+    expect(mockListPlaybookNotificationRules).not.toHaveBeenCalled();
   });
 });

@@ -597,7 +597,7 @@ export interface ApprovalGateStepConfig {
   notifyApprovers?: boolean;
 }
 
-export type NotifyRecipientKind = 'initiator' | 'user' | 'group';
+export type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';
 
 export type NotifyChannel = 'in_app' | 'teams';
 
@@ -621,6 +621,39 @@ export interface NotifyStepDelivery {
   /** True when the step asked for a Teams direct message. Bot installation is not checked here. */
   teamsRequested: boolean;
 }
+
+export const PLAYBOOK_NOTIFICATION_EVENT_KINDS = [
+  'gate_waiting',
+  'run_failed',
+  'run_expired',
+  'run_completed',
+] as const;
+export type PlaybookNotificationEventKind = (typeof PLAYBOOK_NOTIFICATION_EVENT_KINDS)[number];
+
+export const PLAYBOOK_NOTIFICATION_RECIPIENT_KINDS = [
+  'initiator',
+  'owner',
+  'specific_user',
+  'project_group',
+] as const;
+export type PlaybookNotificationRecipientKind =
+  (typeof PLAYBOOK_NOTIFICATION_RECIPIENT_KINDS)[number];
+
+/**
+ * One lifecycle rule for a Playbook. `recipientTarget` is a user id for `specific_user`, a group
+ * name for `project_group`, and null otherwise.
+ */
+export interface PlaybookNotificationRule {
+  id: string;
+  eventKind: PlaybookNotificationEventKind;
+  recipientKind: PlaybookNotificationRecipientKind;
+  recipientTarget: string | null;
+  channels: NotifyChannel[];
+  enabled: boolean;
+}
+
+/** The body a client sends when it saves a Playbook's rules. Ids are assigned by the server. */
+export type PlaybookNotificationRuleInput = Omit<PlaybookNotificationRule, 'id'>;
 
 export type InterviewStepMode = 'human_led' | 'multi_agent_assisted';
 

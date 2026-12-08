@@ -29,6 +29,7 @@ import {
 import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
 import { snapshotGateAtSuspend } from '../playbookGateService';
 import { createNotification } from '../notificationService';
+import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
 import { resolveRunStepConfig } from '../playbookStepBindings';
 
 const STEP_TYPE = 'approval-gate';
@@ -118,6 +119,12 @@ export async function executeApprovalGateStep(
 
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });
   if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds);
+  await dispatchPlaybookLifecycleNotifications({
+    eventKind: 'gate_waiting',
+    runId: context.runId,
+    stepRunId: context.stepRunId,
+    stepId: context.stepId,
+  });
 
   return { kind: 'suspended', expiresAt };
 }

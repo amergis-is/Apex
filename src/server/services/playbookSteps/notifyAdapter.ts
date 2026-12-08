@@ -15,10 +15,11 @@
  *
  * Non-suspending, so it completes in the same tick it starts and declares no deadline.
  */
-import { and, eq } from 'drizzle-orm';
-import { db } from '../../db/drizzle';
-import { appGroupMembers, appGroups } from '../../db/schema';
 import { createNotification } from '../notificationService';
+import {
+  listProjectGroupMemberIds,
+  loadRunNotificationContext,
+} from '../playbookNotificationRecipients';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { completeStepRun, PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRuns';
 import type {
@@ -49,6 +50,14 @@ async function resolveRecipientUserIds(
     return [context.initiatorUserId];
   }
 
+  if (kind === 'owner') {
+    const run = await loadRunNotificationContext(context.runId);
+    if (!run) {
+      throw new Error(`Notify step cannot find run "${context.runId}" to resolve its owner.`);
+    }
+    return [run.ownerUserId];
+  }
+
   if (kind === 'user') {
     if (!config.recipientUserId) {
       throw new Error('Notify step recipientKind is "user" but no recipientUserId is set.');
@@ -60,13 +69,7 @@ async function resolveRecipientUserIds(
     throw new Error('Notify step recipientKind is "group" but no groupName is set.');
   }
 
-  const rows = await db
-    .select({ userId: appGroupMembers.userId })
-    .from(appGroupMembers)
-    .innerJoin(appGroups, eq(appGroups.id, appGroupMembers.groupId))
-    .where(and(eq(appGroups.name, config.groupName), eq(appGroups.project, context.project)));
-
-  const userIds = [...new Set(rows.map((row) => row.userId))];
+  const userIds = await listProjectGroupMemberIds(context.project, config.groupName);
   if (userIds.length === 0) {
     // An empty group is a configuration problem, so the step fails and names the group.
     throw new Error(`Notify group "${config.groupName}" has no members in ${context.project}.`);

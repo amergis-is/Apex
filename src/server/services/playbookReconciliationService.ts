@@ -33,6 +33,7 @@ import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
 import type { PlaybookSweepOutcome } from '../../shared/types/playbook';
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
 import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
+import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import { createDesignDocValidationAdapter, getDesignDoc } from './designDocService';
 import { ingestValidationScorecard } from './documentValidationService';
 import { VALIDATION_TIMEOUT_REASON } from '../../shared/utils/validationReport';
@@ -215,7 +216,16 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
       .returning({ id: playbookRuns.id });
     // A run that had already ended was cancelled, failed, or sent its expiry notice when it ended,
     // so a step left over on it tells no one.
-    if (endedRuns.length > 0) runsEndedThisPass.add(step.runId);
+    if (endedRuns.length > 0) {
+      runsEndedThisPass.add(step.runId);
+      // Only the step that ended the run sends this, so each run gets one rule-based notice.
+      await dispatchPlaybookLifecycleNotifications({
+        eventKind: 'run_expired',
+        runId: step.runId,
+        stepRunId: step.id,
+        stepId: step.stepId,
+      });
+    }
     if (runsEndedThisPass.has(step.runId)) {
       await notifyPlaybookRunExpired({
         runId: step.runId,

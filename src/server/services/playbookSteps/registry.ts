@@ -170,7 +170,7 @@ const NOTIFY_INPUT_SCHEMA = z.object({
   body: z.string().optional(),
   link: z.string().optional(),
   recipientUserId: z.string().optional(),
-  recipientKind: z.enum(['initiator', 'user', 'group']).optional(),
+  recipientKind: z.enum(['initiator', 'owner', 'user', 'group']).optional(),
   groupName: z.string().min(1).optional(),
   channels: z.array(z.enum(['in_app', 'teams'])).optional(),
 });

@@ -44,6 +44,11 @@ import {
 } from '../services/playbookSubgraphPlannerService';
 import { getDefinitionStepTelemetry } from '../services/playbookStepTelemetryService';
 import {
+  listPlaybookNotificationRules,
+  PlaybookNotificationRuleError,
+  replacePlaybookNotificationRules,
+} from '../services/playbookNotificationRuleService';
+import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
 } from '../services/cloudAgentDeliverySettings';
@@ -1228,6 +1233,53 @@ router.get(
     }
   },
 );
+
+/**
+ * `GET /definitions/:definitionId/notification-rules?project=` — the lifecycle notice rules.
+ * `PUT` with `{ rules }` replaces the whole list. Both need `playbooks:author`.
+ */
+router.get(
+  '/definitions/:definitionId/notification-rules',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        rules: await listPlaybookNotificationRules({
+          project,
+          definitionId: req.params.definitionId,
+        }),
+      });
+    } catch (error) {
+      if (!sendNotificationRuleError(error, res)) throw error;
+    }
+  },
+);
+
+router.put(
+  '/definitions/:definitionId/notification-rules',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        rules: await replacePlaybookNotificationRules({
+          project,
+          definitionId: req.params.definitionId,
+          rules: (req.body ?? {}).rules,
+        }),
+      });
+    } catch (error) {
+      if (!sendNotificationRuleError(error, res)) throw error;
+    }
+  },
+);
+
+function sendNotificationRuleError(error: unknown, res: Response): boolean {
+  if (!(error instanceof PlaybookNotificationRuleError)) return false;
+  res.status(error.status).json({ error: error.message });
+  return true;
+}
 
 router.post(
   '/definitions/:definitionId/dry-run',
