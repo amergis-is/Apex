@@ -10,8 +10,10 @@ import { playbookAuthorGraphsMatch } from '../../shared/utils/playbookGraph';
 import { useAppShell } from '../hooks/useAppShell';
 import { useDeletePlaybookDefinition, usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
 import { useProfileCard } from '../hooks/useProfile';
-import { usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
+import { usePlaybookStepTelemetry, usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
+import { PlaybookInteractiveOverviewCanvas } from './PlaybookInteractiveOverviewCanvas';
 import { PlaybookRunList } from './PlaybookRunList';
 import { PlaybookShareTemplatePanel } from './PlaybookShareTemplatePanel';
 import { nodeSubtitle, orderedSteps, stepMeta } from './playbookStepCatalog';
@@ -27,6 +29,7 @@ import styles from './PlaybookDashboardPage.module.css';
 
 const ACTIVITY_DAYS = 14;
 const RECENT_RUN_LIMIT = 8;
+const LIVE_CANVAS_FLAG = 'playbook-dashboard-live-canvas';
 
 function dayLabel(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
@@ -177,6 +180,15 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   );
   const stats = useMemo(() => computeRunStats(definitionRuns), [definitionRuns]);
   const activity = useMemo(() => dailyActivity(definitionRuns, ACTIVITY_DAYS), [definitionRuns]);
+  const liveCanvasEnabled = useFeatureFlag(LIVE_CANVAS_FLAG, project);
+  const telemetry = usePlaybookStepTelemetry(project, definitionId, ACTIVITY_DAYS, liveCanvasEnabled);
+  const [runFilterStepId, setRunFilterStepId] = useState<string | null>(null);
+  const filteredRuns = useMemo(() => {
+    const node = runFilterStepId ? telemetry.data?.nodes[runFilterStepId] : undefined;
+    if (!runFilterStepId || !node) return definitionRuns;
+    const atStep = new Set([...node.activeRunIds, ...node.failedRunIds]);
+    return definitionRuns.filter((run) => atStep.has(run.runId));
+  }, [definitionRuns, runFilterStepId, telemetry.data]);
 
   if (detail.isPending) {
     return <p className={styles.pageMessage} {...{ 'data-testid': 'playbook-dashboard-loading' }}>Loading playbook…</p>;
@@ -371,7 +383,25 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
             <h2 id="playbook-flow-heading" className={styles.panelTitle}>Steps</h2>
             <span className={styles.panelNote}>{data.draft.graph.nodes.length} in draft</span>
           </header>
-          <FlowOutline detail={data} />
+          {/* // @feature-flag:playbook-dashboard-live-canvas start winner=enabled */}
+          {liveCanvasEnabled ? (
+            // @feature-flag:playbook-dashboard-live-canvas enabled-start
+            <PlaybookInteractiveOverviewCanvas
+              project={project}
+              definitionId={definitionId}
+              publishedVersionId={publishedVersionId}
+              draftGraph={data.draft.graph}
+              telemetry={telemetry.data}
+              runFilterStepId={runFilterStepId}
+              onRunFilterChange={setRunFilterStepId}
+            />
+            // @feature-flag:playbook-dashboard-live-canvas enabled-end
+          ) : (
+            // @feature-flag:playbook-dashboard-live-canvas disabled-start
+            <FlowOutline detail={data} />
+            // @feature-flag:playbook-dashboard-live-canvas disabled-end
+          )}
+          {/* // @feature-flag:playbook-dashboard-live-canvas end */}
         </section>
       </div>
 
@@ -383,14 +413,31 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
               All runs
             </Link>
           </header>
+          {runFilterStepId ? (
+            <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-run-filter' }}>
+              Showing runs at the selected step.{' '}
+              <button
+                type="button"
+                className={styles.panelLink}
+                onClick={() => setRunFilterStepId(null)}
+                {...{ 'data-testid': 'playbook-dashboard-run-filter-clear' }}
+              >
+                Show all runs
+              </button>
+            </p>
+          ) : null}
           {runs.isPending ? (
             <p className={styles.muted}>Loading runs…</p>
           ) : definitionRuns.length === 0 ? (
             <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-no-runs' }}>
               This playbook has not run yet.
             </p>
+          ) : filteredRuns.length === 0 ? (
+            <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-no-step-runs' }}>
+              No recent runs at this step.
+            </p>
           ) : (
-            <PlaybookRunList runs={definitionRuns.slice(0, RECENT_RUN_LIMIT)} project={project} />
+            <PlaybookRunList runs={filteredRuns.slice(0, RECENT_RUN_LIMIT)} project={project} />
           )}
         </section>
 

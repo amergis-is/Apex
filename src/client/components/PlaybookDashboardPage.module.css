@@ -276,6 +276,15 @@
   color: var(--text-muted);
 }
 
+/* A button that reads as the panel link beside it. */
+.panelLink:is(button) {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
 .panelLink {
   font-size: 0.78rem;
   font-weight: 550;

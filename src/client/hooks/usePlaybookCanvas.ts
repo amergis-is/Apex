@@ -8,6 +8,7 @@ import type {
   PlaybookStepTypePaletteItem,
   PlaybookVersionLayout,
 } from '../../shared/types/playbook';
+import type { PlaybookStepTelemetry } from '../../shared/types/playbookTelemetry';
 import { PlaybookApiError } from './usePlaybookDefinitions';
 import { useDebouncedValue } from './useDebouncedValue';
 
@@ -114,6 +115,25 @@ export function usePlaybookVersionGraph(
       ),
     enabled: Boolean(project && definitionId && versionId && enabled),
     staleTime: 0,
+  });
+}
+
+/** Live and recent step counts for the dashboard canvas. Polls while enabled, so running counts stay current. */
+export function usePlaybookStepTelemetry(
+  project: string | undefined,
+  definitionId: string | null,
+  days: number,
+  enabled: boolean,
+) {
+  return useQuery<PlaybookStepTelemetry>({
+    queryKey: ['playbook-step-telemetry', project, definitionId, days],
+    queryFn: () =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId!)}/step-telemetry?project=${encodeURIComponent(project!)}&days=${days}`,
+      ),
+    enabled: Boolean(project && definitionId && enabled),
+    staleTime: 15_000,
+    refetchInterval: enabled ? 30_000 : false,
   });
 }
 

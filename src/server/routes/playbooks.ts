@@ -43,6 +43,7 @@ import {
   PlaybookPlannerError,
   planPlaybookSubgraph,
 } from '../services/playbookSubgraphPlannerService';
+import { getDefinitionStepTelemetry } from '../services/playbookStepTelemetryService';
 import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
@@ -1239,6 +1240,29 @@ router.get(
       res.json({
         overview: await getVersionOverview(project, req.params.definitionId, req.params.versionId),
       });
+    } catch (error) {
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+/**
+ * `GET /definitions/:definitionId/step-telemetry?project=&days=` — live and recent counts per step
+ * for the dashboard canvas. `days` is clamped to 1..90 and defaults to 14.
+ */
+router.get(
+  '/definitions/:definitionId/step-telemetry',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json(
+        await getDefinitionStepTelemetry({
+          project,
+          definitionId: req.params.definitionId,
+          days: Number.parseInt(String(req.query.days ?? ''), 10),
+        }),
+      );
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;
     }

@@ -57,6 +57,11 @@ jest.mock('../services/playbookSubgraphPlannerService', () => {
   };
 });
 
+const mockGetDefinitionStepTelemetry = jest.fn();
+jest.mock('../services/playbookStepTelemetryService', () => ({
+  getDefinitionStepTelemetry: (...args: unknown[]) => mockGetDefinitionStepTelemetry(...args),
+}));
+
 const replaceDraftVersionLayout = jest.fn();
 jest.mock('../services/playbookVersionLayoutService', () => ({
   getVersionLayout: jest.fn(),
@@ -592,6 +597,41 @@ describe('playbook project binding', () => {
       versionId: 'ver-1',
       positions,
     });
+  });
+});
+
+describe('Item #11 step telemetry route', () => {
+  const telemetry = { days: 14, windowStart: '2026-11-24T00:00:00.000Z', nodes: {} };
+
+  it('passes the project, definition, and parsed days to the service', async () => {
+    mockGetDefinitionStepTelemetry.mockResolvedValue(telemetry);
+
+    const res = await request(buildApp()).get('/api/playbooks/definitions/def-1/step-telemetry?project=Apex&days=7');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(telemetry);
+    expect(mockGetDefinitionStepTelemetry).toHaveBeenCalledWith({
+      project: PROJECT,
+      definitionId: 'def-1',
+      days: 7,
+    });
+  });
+
+  it('passes NaN when days is missing, so the service applies its default', async () => {
+    mockGetDefinitionStepTelemetry.mockResolvedValue(telemetry);
+
+    await request(buildApp()).get('/api/playbooks/definitions/def-1/step-telemetry?project=Apex');
+
+    expect(mockGetDefinitionStepTelemetry.mock.calls[0][0].days).toBeNaN();
+  });
+
+  it('returns 403 when the caller lacks playbooks:view', async () => {
+    grantIn(PROJECT);
+
+    const res = await request(buildApp()).get('/api/playbooks/definitions/def-1/step-telemetry?project=Apex');
+
+    expect(res.status).toBe(403);
+    expect(mockGetDefinitionStepTelemetry).not.toHaveBeenCalled();
   });
 });
 
