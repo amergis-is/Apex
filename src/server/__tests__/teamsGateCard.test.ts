@@ -47,7 +47,7 @@ const NOTICE = {
 } as unknown as AppNotification;
 
 /** Sends one card and returns the attachment content the bot would post. */
-async function sentCard(options?: { gateTokens?: typeof TOKENS }): Promise<{ body: unknown[]; actions: unknown[] }> {
+async function sentCard(options?: { gateTokens?: typeof TOKENS; summary?: string }): Promise<{ body: unknown[]; actions: unknown[] }> {
   mockContinueConversation.mockImplementation(
     async (_appId: string, _ref: unknown, callback: (ctx: { sendActivity: jest.Mock }) => Promise<void>) => {
       await callback({ sendActivity: mockSendActivity });
@@ -93,6 +93,19 @@ describe('approval card', () => {
     const { actions } = await sentCard({ gateTokens: TOKENS });
 
     expect(actions).toContainEqual(expect.objectContaining({ type: 'Action.OpenUrl', title: 'View' }));
+  });
+
+  it('shows the upstream summary under the body when one is given', async () => {
+    const { body } = await sentCard({ gateTokens: TOKENS, summary: 'Risk level: high' });
+
+    expect(body).toContainEqual(expect.objectContaining({ type: 'TextBlock', text: 'Summary' }));
+    expect(body).toContainEqual(expect.objectContaining({ type: 'TextBlock', text: 'Risk level: high' }));
+  });
+
+  it('leaves out the summary block when no summary is given', async () => {
+    const { body } = await sentCard({ gateTokens: TOKENS });
+
+    expect(body.some((element) => (element as { text?: string }).text === 'Summary')).toBe(false);
   });
 
   it('sends a plain notice with no buttons and no note field when there are no tokens', async () => {

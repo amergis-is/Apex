@@ -130,6 +130,8 @@ export interface TeamsSentActivity {
 export interface TeamsSendOptions {
   /** Approve and Reject tokens for a Playbook approval card. Omit for a plain notice. */
   gateTokens?: GateCardTokens;
+  /** Short preview of the gated step's output. Shown on an approval card only. */
+  summary?: string;
   /**
    * Called with the Teams activity id once the message is sent. Playbook uses it to match a
    * later reply to the step. An error here is logged, and the send still counts as sent.
@@ -167,7 +169,7 @@ export async function sendTeamsNotification(
 
     const ref = row.conversationReference as ConversationReference;
 
-    const card = buildAdaptiveCard(notification, options?.gateTokens);
+    const card = buildAdaptiveCard(notification, options?.gateTokens, options?.summary);
 
     await getAdapter().continueConversationAsync(
       process.env.TEAMS_BOT_APP_ID ?? '',
@@ -281,7 +283,11 @@ function buildProposalCard(text: string, tokens: GateCardTokens): object {
   };
 }
 
-function buildAdaptiveCard(notification: AppNotification, gateTokens?: GateCardTokens): object {
+function buildAdaptiveCard(
+  notification: AppNotification,
+  gateTokens?: GateCardTokens,
+  summary?: string,
+): object {
   const body: object[] = [
     {
       type: 'TextBlock',
@@ -297,6 +303,13 @@ function buildAdaptiveCard(notification: AppNotification, gateTokens?: GateCardT
       text: notification.body,
       wrap: true,
     });
+  }
+
+  if (summary) {
+    body.push(
+      { type: 'TextBlock', text: 'Summary', weight: 'Bolder', wrap: true },
+      { type: 'TextBlock', text: summary, wrap: true },
+    );
   }
 
   if (gateTokens) {

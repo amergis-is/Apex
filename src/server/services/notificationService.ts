@@ -54,11 +54,23 @@ function pushToUser(userId: string, event: NotificationSseEvent): void {
 
 /** The Teams options a caller asked for. Undefined keeps the plain connector call. */
 function teamsSendOptions(
-  options: { teamsGateTokens?: GateCardTokens; onTeamsSent?: TeamsSendOptions['onSent'] } | undefined,
+  options:
+    | {
+        teamsGateTokens?: GateCardTokens;
+        teamsSummary?: string;
+        onTeamsSent?: TeamsSendOptions['onSent'];
+      }
+    | undefined,
 ): TeamsSendOptions | undefined {
-  if (!options || (!options.teamsGateTokens && !options.onTeamsSent)) return undefined;
+  if (
+    !options ||
+    (!options.teamsGateTokens && !options.teamsSummary && !options.onTeamsSent)
+  ) {
+    return undefined;
+  }
   return {
     ...(options.teamsGateTokens ? { gateTokens: options.teamsGateTokens } : {}),
+    ...(options.teamsSummary ? { summary: options.teamsSummary } : {}),
     ...(options.onTeamsSent ? { onSent: options.onTeamsSent } : {}),
   };
 }
@@ -100,6 +112,8 @@ export async function createNotification(
     awaitTeams?: boolean;
     /** Approve and Reject tokens for a Playbook approval card. Teams only. */
     teamsGateTokens?: GateCardTokens;
+    /** Short preview of the gated step's output, shown on a Teams approval card. Teams only. */
+    teamsSummary?: string;
     /** Receives the Teams activity id once the card is sent. Teams only. */
     onTeamsSent?: TeamsSendOptions['onSent'];
   },
