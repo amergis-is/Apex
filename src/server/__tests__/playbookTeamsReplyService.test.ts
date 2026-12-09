@@ -5,6 +5,8 @@
  */
 const mockSelect = jest.fn();
 const mockSendInteractiveTurn = jest.fn();
+const mockDecideInteractiveProposal = jest.fn();
+const mockAdvanceRun = jest.fn();
 
 jest.mock('drizzle-orm', () => ({
   eq: (left: unknown, right: unknown) => ({ eq: [left, right] }),
@@ -33,12 +35,17 @@ jest.mock('../services/playbookSteps/agentTaskChat', () => {
   return {
     AgentTaskChatError,
     sendInteractiveTurn: (...args: unknown[]) => mockSendInteractiveTurn(...args),
+    decideInteractiveProposal: (...args: unknown[]) => mockDecideInteractiveProposal(...args),
   };
 });
+jest.mock('../services/playbookAdvanceService', () => ({
+  advanceRun: (...args: unknown[]) => mockAdvanceRun(...args),
+}));
 
 import type { TurnContext } from 'botbuilder';
 import { AgentTaskChatError } from '../services/playbookSteps/agentTaskChat';
-import { handleInteractiveTeamsReply } from '../services/playbookTeamsReplyService';
+import { buildGateCardTokens, buildProposalCardTokens } from '../services/playbookGateCardToken';
+import { handleInteractiveTeamsReply, handleProposalCardSubmit } from '../services/playbookTeamsReplyService';
 
 const USER = 'assignee-1';
 
@@ -69,6 +76,8 @@ function context() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockSendInteractiveTurn.mockResolvedValue(undefined);
+  mockDecideInteractiveProposal.mockResolvedValue({ outcome: 'recorded', stepId: 'review' });
+  mockAdvanceRun.mockResolvedValue({ kind: 'advanced' });
 });
 
 describe('handleInteractiveTeamsReply', () => {
@@ -167,5 +176,135 @@ describe('handleInteractiveTeamsReply', () => {
 
     expect(ctx.sendActivity).toHaveBeenCalledWith('Apex could not send that message. Try again in the run console.');
     errorSpy.mockRestore();
+  });
+});
+
+describe('handleProposalCardSubmit', () => {
+  const SECRET = 'reply-service-secret-0123456789';
+  const ORIGINAL_SECRET = process.env.PLAYBOOK_CARD_SIGNING_SECRET;
+  const scope = { project: 'Apex', runId: 'run-1', stepRunId: 'step-1' };
+
+  beforeAll(() => {
+    process.env.PLAYBOOK_CARD_SIGNING_SECRET = SECRET;
+  });
+  afterAll(() => {
+    if (ORIGINAL_SECRET === undefined) delete process.env.PLAYBOOK_CARD_SIGNING_SECRET;
+    else process.env.PLAYBOOK_CARD_SIGNING_SECRET = ORIGINAL_SECRET;
+  });
+
+  function proposalContext() {
+    return {
+      sendActivity: jest.fn().mockResolvedValue(undefined),
+      updateActivity: jest.fn().mockResolvedValue(undefined),
+    };
+  }
+
+  it('accepts the proposal, advances the run, and replaces the card with the outcome', async () => {
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: USER,
+      value: { verb: 'playbook_proposal_decide', token: buildProposalCardTokens(scope)!.approved },
+      replyToId: 'card-1',
+      displayName: 'Dana',
+    });
+
+    expect(mockDecideInteractiveProposal).toHaveBeenCalledWith({
+      runId: 'run-1',
+      stepRunId: 'step-1',
+      userId: USER,
+      decision: 'approved',
+    });
+    expect(mockAdvanceRun).toHaveBeenCalledWith('run-1', 'review');
+    expect(ctx.updateActivity).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'card-1',
+      text: expect.stringContaining('Accepted by Dana'),
+      attachments: [],
+    }));
+  });
+
+  it('sends the proposal back with the trimmed feedback and does not advance the run', async () => {
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: USER,
+      value: {
+        verb: 'playbook_proposal_decide',
+        token: buildProposalCardTokens(scope)!.rejected,
+        feedback: '  Shorter, please ',
+      },
+      replyToId: 'card-1',
+      displayName: 'Dana',
+    });
+
+    expect(mockDecideInteractiveProposal).toHaveBeenCalledWith({
+      runId: 'run-1',
+      stepRunId: 'step-1',
+      userId: USER,
+      decision: 'rejected',
+      feedback: 'Shorter, please',
+    });
+    expect(mockAdvanceRun).not.toHaveBeenCalled();
+    expect(ctx.updateActivity).toHaveBeenCalledWith(expect.objectContaining({
+      text: expect.stringContaining('Sent back to the agent by Dana'),
+    }));
+  });
+
+  it('tells the person why a send back was refused, and keeps the card', async () => {
+    mockDecideInteractiveProposal.mockRejectedValue(
+      new AgentTaskChatError('Say what to change before rejecting the proposal.'),
+    );
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: USER,
+      value: { verb: 'playbook_proposal_decide', token: buildProposalCardTokens(scope)!.rejected },
+      replyToId: 'card-1',
+    });
+
+    expect(ctx.sendActivity).toHaveBeenCalledWith('Say what to change before rejecting the proposal.');
+    expect(ctx.updateActivity).not.toHaveBeenCalled();
+  });
+
+  it('refuses an approval gate token and records nothing', async () => {
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: USER,
+      value: { verb: 'playbook_proposal_decide', token: buildGateCardTokens(scope)!.approved },
+    });
+
+    expect(mockDecideInteractiveProposal).not.toHaveBeenCalled();
+    expect(ctx.sendActivity).toHaveBeenCalledWith('This button is not valid.');
+  });
+
+  it('says so when the proposal was already decided, without advancing again', async () => {
+    mockDecideInteractiveProposal.mockResolvedValue({ outcome: 'already-decided' });
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: USER,
+      value: { verb: 'playbook_proposal_decide', token: buildProposalCardTokens(scope)!.approved },
+      replyToId: 'card-1',
+    });
+
+    expect(mockAdvanceRun).not.toHaveBeenCalled();
+    expect(ctx.updateActivity).toHaveBeenCalledWith(expect.objectContaining({
+      text: 'This proposal was already decided.',
+    }));
+  });
+
+  it('asks for the run console when the Teams account is not linked', async () => {
+    const ctx = proposalContext();
+
+    await handleProposalCardSubmit(ctx as unknown as TurnContext, {
+      userId: null,
+      value: { verb: 'playbook_proposal_decide', token: buildProposalCardTokens(scope)!.approved },
+    });
+
+    expect(mockDecideInteractiveProposal).not.toHaveBeenCalled();
+    expect(ctx.sendActivity).toHaveBeenCalledWith(
+      'Apex could not identify your Teams account. Use the run console instead.',
+    );
   });
 });

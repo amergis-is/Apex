@@ -62,7 +62,7 @@ describe('approval gate notifications', () => {
       {
         type: 'playbook-action',
         title: 'Approval needed: Approve the fix',
-        body: 'Check the fix',
+        body: 'Check the fix\n\nRespond by 2026-11-08 00:00 UTC',
         link: '/playbooks/runs/run-1',
       },
       { dedupeKey: 'playbook-gate:sr-1:owner' },

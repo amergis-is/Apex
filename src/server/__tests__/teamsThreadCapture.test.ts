@@ -29,7 +29,7 @@ jest.mock('../services/appSettingsService', () => ({
 }));
 
 import type { AppNotification } from '../../shared/types/notification';
-import { sendTeamsNotification, sendTeamsText } from '../services/teamsBotService';
+import { sendTeamsNotification, sendTeamsProposal, sendTeamsText } from '../services/teamsBotService';
 
 const NOTICE = {
   id: 'n-1',
@@ -111,5 +111,40 @@ describe('sendTeamsText', () => {
     await expect(sendTeamsText('assignee-1', 'hi')).resolves.toBe('failed');
 
     errorSpy.mockRestore();
+  });
+});
+
+describe('sendTeamsProposal', () => {
+  it('sends a card with Accept and Send back, each carrying its own token', async () => {
+    const tokens = { approved: 'accept.sig', rejected: 'send-back.sig' };
+
+    await expect(
+      sendTeamsProposal('assignee-1', { text: 'Draft ready', tokens }),
+    ).resolves.toBe('sent');
+
+    const activity = mockSendActivity.mock.calls[0][0] as {
+      attachments: Array<{ content: { body: unknown[]; actions: unknown[] } }>;
+    };
+    const card = activity.attachments[0].content;
+    expect(card.actions).toEqual([
+      expect.objectContaining({
+        title: 'Accept & continue',
+        data: { verb: 'playbook_proposal_decide', token: 'accept.sig', decision: 'approved' },
+      }),
+      expect.objectContaining({
+        title: 'Send back',
+        data: { verb: 'playbook_proposal_decide', token: 'send-back.sig', decision: 'rejected' },
+      }),
+    ]);
+    expect(card.body).toContainEqual(expect.objectContaining({ type: 'Input.Text', id: 'feedback' }));
+  });
+
+  it('follows the user-action Teams setting', async () => {
+    mockGetAppSetting.mockResolvedValue(JSON.stringify(['system']));
+
+    await expect(
+      sendTeamsProposal('assignee-1', { text: 'Draft ready', tokens: { approved: 'a.b', rejected: 'c.d' } }),
+    ).resolves.toBe('type_disabled');
+    expect(mockContinueConversation).not.toHaveBeenCalled();
   });
 });

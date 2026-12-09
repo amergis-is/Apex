@@ -20,7 +20,8 @@ import { getDefaultModel } from '../appSettingsService';
 import { cancelRun, closeThread, createThread, getThread, prepareBackgroundWorkflowTurn } from '../chatAgentService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { createNotification } from '../notificationService';
-import { sendTeamsText } from '../teamsBotService';
+import { sendTeamsProposal, sendTeamsText } from '../teamsBotService';
+import { buildProposalCardTokens } from '../playbookGateCardToken';
 import {
   loadPlaybookSkillCompanions,
   loadPlaybookSkillContent,
@@ -524,7 +525,7 @@ export async function recordInteractiveTurnFinished(input: {
       eq(playbookStepRuns.agentRunId, input.agentRunId),
     ))
     .returning({ id: playbookStepRuns.id });
-  if (updated.length > 0) postTurnToTeams(next, reply?.text ?? null, failedReason);
+  if (updated.length > 0) void postTurnToTeams(input.stepRunId, next, reply?.text ?? null, failedReason);
   return updated.length > 0;
 }
 
@@ -534,17 +535,43 @@ const TEAMS_REPLY_MAX_CHARS = 1500;
  * Posts one finished turn into the assignee's Teams chat. A failed turn sends its reason. A
  * proposal sends its text without the marker line. Fire and forget: sendTeamsText never rejects.
  */
-function postTurnToTeams(next: InteractiveStepDraft, replyText: string | null, failedReason: string | undefined): void {
-  const body = failedReason ?? next.proposalText ?? replyText;
-  if (!body) return;
-  const clipped = body.length > TEAMS_REPLY_MAX_CHARS
-    ? `${body.slice(0, TEAMS_REPLY_MAX_CHARS - 1).trimEnd()}…`
-    : body;
-  const lines = [clipped];
-  if (!failedReason && next.proposalText && next.proposalOk) {
-    lines.push('The agent proposed a result. Approve or reject it in the run console.');
+async function postTurnToTeams(
+  stepRunId: string,
+  next: InteractiveStepDraft,
+  replyText: string | null,
+  failedReason: string | undefined,
+): Promise<void> {
+  try {
+    const body = failedReason ?? next.proposalText ?? replyText;
+    if (!body) return;
+    const clipped = body.length > TEAMS_REPLY_MAX_CHARS
+      ? `${body.slice(0, TEAMS_REPLY_MAX_CHARS - 1).trimEnd()}…`
+      : body;
+    if (!failedReason && next.proposalText && next.proposalOk) {
+      const [scope] = await db
+        .select({ runId: playbookStepRuns.runId, project: playbookRuns.project })
+        .from(playbookStepRuns)
+        .innerJoin(playbookRuns, eq(playbookRuns.id, playbookStepRuns.runId))
+        .where(eq(playbookStepRuns.id, stepRunId))
+        .limit(1);
+      const tokens = scope
+        ? buildProposalCardTokens({ project: scope.project, runId: scope.runId, stepRunId })
+        : null;
+      if (tokens) {
+        await sendTeamsProposal(next.assigneeUserId, { text: clipped, tokens });
+        return;
+      }
+      // No signing secret: the card cannot carry working buttons, so the text points to the run console.
+      await sendTeamsText(
+        next.assigneeUserId,
+        `${clipped}\n\nThe agent proposed a result. Approve or reject it in the run console.`,
+      );
+      return;
+    }
+    await sendTeamsText(next.assigneeUserId, clipped);
+  } catch (error) {
+    console.warn(`[playbook] could not post the turn of step ${stepRunId} to Teams:`, error);
   }
-  void sendTeamsText(next.assigneeUserId, lines.join('\n\n'));
 }
 
 /**

@@ -119,7 +119,7 @@ export async function executeApprovalGateStep(
   }
 
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });
-  if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds);
+  if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds, expiresAt);
   await dispatchPlaybookLifecycleNotifications({
     eventKind: 'gate_waiting',
     runId: context.runId,
@@ -131,10 +131,16 @@ export async function executeApprovalGateStep(
 }
 
 /** A failed notification is logged and does not stop the gate from waiting. */
+/** The deadline as UTC text. The server runs in UTC, so the text needs no locale. */
+function formatDeadlineUtc(isoTime: string): string {
+  return `${isoTime.replace('T', ' ').slice(0, 16)} UTC`;
+}
+
 async function notifyApprovers(
   context: PlaybookStepExecutionContext,
   config: ApprovalGateStepConfig,
   approverUserIds: readonly string[],
+  expiresAt: string,
 ): Promise<void> {
   const node = context.graph?.nodes.find((candidate) => candidate.id === context.stepId);
   const stepName = node?.title?.trim() || 'A Playbook approval';
@@ -151,7 +157,7 @@ async function notifyApprovers(
         {
           type: 'playbook-action',
           title: `Approval needed: ${stepName}`,
-          body: config.subject?.trim() || 'A Playbook run is waiting for your decision.',
+          body: `${config.subject?.trim() || 'A Playbook run is waiting for your decision.'}\n\nRespond by ${formatDeadlineUtc(expiresAt)}`,
           link: `/playbooks/runs/${context.runId}`,
         },
         {

@@ -13,7 +13,11 @@ import { getAppSetting } from './appSettingsService';
 import type { AppNotification, NotificationType } from '../../shared/types/notification';
 import { TEAMS_GOVERNING_TYPE } from '../../shared/types/notification';
 import type { NotifyTeamsResult } from '../../shared/types/playbook';
-import { isGateCardSubmitValue, type GateCardTokens } from './playbookGateCardToken';
+import {
+  isGateCardSubmitValue,
+  isProposalCardSubmitValue,
+  type GateCardTokens,
+} from './playbookGateCardToken';
 
 function createBotAdapter(): CloudAdapter {
   const credentialsFactory = new ConfigurationServiceClientCredentialFactory({
@@ -68,6 +72,15 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
       // imports this module's notification path. A load-time import would make a cycle.
       const { handleGateCardSubmit } = await import('./playbookGateCardService');
       await handleGateCardSubmit(context, {
+        userId: userOid ?? null,
+        value: activity.value,
+        ...(activity.replyToId ? { replyToId: activity.replyToId } : {}),
+        ...(activity.from?.name ? { displayName: activity.from.name } : {}),
+      });
+    } else if (activity.type === 'message' && isProposalCardSubmitValue(activity.value)) {
+      // Lazy, as for the gate card: the reply service imports the Agent task engine.
+      const { handleProposalCardSubmit } = await import('./playbookTeamsReplyService');
+      await handleProposalCardSubmit(context, {
         userId: userOid ?? null,
         value: activity.value,
         ...(activity.replyToId ? { replyToId: activity.replyToId } : {}),
@@ -189,6 +202,30 @@ export async function sendTeamsNotification(
  * `user-action` Teams setting, because it carries the reply to a step the user is working on.
  */
 export async function sendTeamsText(userOid: string, text: string): Promise<NotifyTeamsResult> {
+  return sendUserChatActivity(userOid, 'Teams text', (context) => context.sendActivity(text));
+}
+
+/**
+ * Sends the card for an interactive Agent task proposal. Accept and Send back carry signed tokens.
+ * Like the text send, it follows the `user-action` Teams setting and never rejects.
+ */
+export async function sendTeamsProposal(
+  userOid: string,
+  input: { text: string; tokens: GateCardTokens },
+): Promise<NotifyTeamsResult> {
+  const card = buildProposalCard(input.text, input.tokens);
+  return sendUserChatActivity(userOid, 'Teams proposal card', (context) =>
+    context.sendActivity({
+      attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }],
+    }),
+  );
+}
+
+async function sendUserChatActivity(
+  userOid: string,
+  label: string,
+  send: (context: TurnContext) => Promise<unknown>,
+): Promise<NotifyTeamsResult> {
   try {
     const row = await db.query.teamsConversationReferences.findFirst({
       where: eq(teamsConversationReferences.userOid, userOid),
@@ -201,14 +238,47 @@ export async function sendTeamsText(userOid: string, text: string): Promise<Noti
       process.env.TEAMS_BOT_APP_ID ?? '',
       ref,
       async (context: TurnContext) => {
-        await context.sendActivity(text);
+        await send(context);
       },
     );
     return 'sent';
   } catch (err) {
-    console.error('[teamsBotService] Failed to send Teams text:', err);
+    console.error(`[teamsBotService] Failed to send ${label}:`, err);
     return 'failed';
   }
+}
+
+function buildProposalCard(text: string, tokens: GateCardTokens): object {
+  return {
+    type: 'AdaptiveCard',
+    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+    version: '1.4',
+    body: [
+      { type: 'TextBlock', text: 'The agent proposed a result', weight: 'Bolder', size: 'Medium' },
+      { type: 'TextBlock', text, wrap: true },
+      {
+        type: 'Input.Text',
+        id: 'feedback',
+        placeholder: 'To send back, say what should change…',
+        isMultiline: true,
+        maxLength: 1000,
+      },
+    ],
+    actions: [
+      {
+        type: 'Action.Submit',
+        title: 'Accept & continue',
+        style: 'positive',
+        data: { verb: 'playbook_proposal_decide', token: tokens.approved, decision: 'approved' },
+      },
+      {
+        type: 'Action.Submit',
+        title: 'Send back',
+        style: 'destructive',
+        data: { verb: 'playbook_proposal_decide', token: tokens.rejected, decision: 'rejected' },
+      },
+    ],
+  };
 }
 
 function buildAdaptiveCard(notification: AppNotification, gateTokens?: GateCardTokens): object {
