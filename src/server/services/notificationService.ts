@@ -61,6 +61,8 @@ function toAppNotification(row: typeof notifications.$inferSelect): AppNotificat
     link: row.link,
     read: row.read,
     createdAt: row.createdAt,
+    // Only the prefix is checked here. The decision endpoint checks that the key belongs to the caller.
+    ...(row.dedupeKey?.startsWith('playbook-gate:') ? { canDecideInline: true } : {}),
   };
 }
 

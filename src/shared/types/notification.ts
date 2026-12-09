@@ -43,6 +43,8 @@ export interface AppNotification {
   link: string | null;
   read: boolean;
   createdAt: string;
+  /** Set on a Playbook approval row. The bell may decide it in place. */
+  canDecideInline?: boolean;
 }
 
 export interface NotificationPreference {
