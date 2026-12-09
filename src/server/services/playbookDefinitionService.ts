@@ -19,6 +19,7 @@ import {
   interviews,
   playbookDefinitions,
   playbookDefinitionVersions,
+  playbookNotificationRules,
   playbookRuns,
   playbookTriggerSubscriptions,
 } from '../db/schema';
@@ -45,6 +46,7 @@ import type {
   PlaybookPublishedVersionSummary,
   PlaybookPublishResponse,
   PlaybookVersionStatus,
+  PlaybookNotificationRuleInput,
 } from '../../shared/types/playbook';
 import type { PlaybookAgentRunPolicy } from '../../shared/types/playbookExecutionCapability';
 import type { SkillProvider } from '../../shared/types/projectSettings';
@@ -443,6 +445,20 @@ function assertExpectedRevision(
 }
 
 /**
+ * Notification rules every new Playbook starts with (Part 4 item #5). The owner gets a Teams and
+ * in-app notice when a gate waits. Authors can change or remove the rule.
+ */
+const DEFAULT_NOTIFICATION_RULES: PlaybookNotificationRuleInput[] = [
+  {
+    eventKind: 'gate_waiting',
+    recipientKind: 'owner',
+    recipientTarget: null,
+    channels: ['in_app', 'teams'],
+    enabled: true,
+  },
+];
+
+/**
  * Creates definition identity and its sole retained draft atomically. No published history exists
  * until the first successful copy-on-publish.
  */
@@ -471,6 +487,10 @@ export async function createDefinition(
         status: 'draft',
       })
       .returning();
+
+    await tx.insert(playbookNotificationRules).values(
+      DEFAULT_NOTIFICATION_RULES.map((rule) => ({ ...rule, definitionId: definition.id })),
+    );
 
     return {
       definition: toDefinition(definition),
