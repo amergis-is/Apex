@@ -13,13 +13,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
-import { playbookRuns, playbookStepRuns } from '../../db/schema';
+import { playbookRuns, playbookStepRuns, playbookTeamsThreads } from '../../db/schema';
 import { enqueue } from '../agentRunLifecycleService';
 import { routeBackgroundWorkflow } from '../backgroundWorkflowRouter';
 import { getDefaultModel } from '../appSettingsService';
 import { cancelRun, closeThread, createThread, getThread, prepareBackgroundWorkflowTurn } from '../chatAgentService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { createNotification } from '../notificationService';
+import { sendTeamsText } from '../teamsBotService';
 import {
   loadPlaybookSkillCompanions,
   loadPlaybookSkillContent,
@@ -300,7 +301,20 @@ export async function startAgentTaskChat(input: {
       body: 'A Playbook run is waiting for you to chat with an agent and approve its result.',
       link: `/playbooks/runs/${context.runId}`,
     },
-    { dedupeKey: `playbook-interactive-open:${context.stepRunId}` },
+    {
+      dedupeKey: `playbook-interactive-open:${context.stepRunId}`,
+      // Records which Teams message asked for the chat, so a text reply can find this step.
+      onTeamsSent: async ({ activityId, conversationId }) => {
+        await db.insert(playbookTeamsThreads).values({
+          teamsActivityId: activityId,
+          conversationId,
+          userOid: assigneeUserId,
+          runId: context.runId,
+          stepRunId: context.stepRunId,
+          chatThreadId: thread.id,
+        }).onConflictDoNothing();
+      },
+    },
   ).catch((error: unknown) => {
     console.warn(`[playbook] interactive open notice failed for ${context.stepRunId}:`, error);
   });
@@ -510,7 +524,27 @@ export async function recordInteractiveTurnFinished(input: {
       eq(playbookStepRuns.agentRunId, input.agentRunId),
     ))
     .returning({ id: playbookStepRuns.id });
+  if (updated.length > 0) postTurnToTeams(next, reply?.text ?? null, failedReason);
   return updated.length > 0;
+}
+
+const TEAMS_REPLY_MAX_CHARS = 1500;
+
+/**
+ * Posts one finished turn into the assignee's Teams chat. A failed turn sends its reason. A
+ * proposal sends its text without the marker line. Fire and forget: sendTeamsText never rejects.
+ */
+function postTurnToTeams(next: InteractiveStepDraft, replyText: string | null, failedReason: string | undefined): void {
+  const body = failedReason ?? next.proposalText ?? replyText;
+  if (!body) return;
+  const clipped = body.length > TEAMS_REPLY_MAX_CHARS
+    ? `${body.slice(0, TEAMS_REPLY_MAX_CHARS - 1).trimEnd()}…`
+    : body;
+  const lines = [clipped];
+  if (!failedReason && next.proposalText && next.proposalOk) {
+    lines.push('The agent proposed a result. Approve or reject it in the run console.');
+  }
+  void sendTeamsText(next.assigneeUserId, lines.join('\n\n'));
 }
 
 /**

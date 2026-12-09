@@ -86,6 +86,15 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
           target: teamsConversationReferences.userOid,
           set: { conversationReference: ref },
         });
+      if (activity.text?.trim()) {
+        // Loaded lazily, as for the gate card. The reply service imports the playbook engine.
+        const { handleInteractiveTeamsReply } = await import('./playbookTeamsReplyService');
+        await handleInteractiveTeamsReply(context, {
+          userOid,
+          text: activity.text,
+          ...(activity.replyToId ? { replyToId: activity.replyToId } : {}),
+        });
+      }
     }
   });
   } catch (err) {
@@ -100,9 +109,32 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
  * Sends one Teams direct message. Never rejects. The result says what happened, so a caller such as
  * the notify step can report a recipient who has no bot installed.
  */
+export interface TeamsSentActivity {
+  activityId: string;
+  conversationId: string;
+}
+
 export interface TeamsSendOptions {
   /** Approve and Reject tokens for a Playbook approval card. Omit for a plain notice. */
   gateTokens?: GateCardTokens;
+  /**
+   * Called with the Teams activity id once the message is sent. Playbook uses it to match a
+   * later reply to the step. An error here is logged, and the send still counts as sent.
+   */
+  onSent?: (sent: TeamsSentActivity) => Promise<void>;
+}
+
+/** True when the user's Teams setting allows this governing type. An unset setting allows all. */
+async function isTeamsTypeEnabled(governingType: NotificationType): Promise<boolean> {
+  const enabledTypesSetting = await getAppSetting('teams_notification_enabled_types');
+  if (enabledTypesSetting === null) return true;
+  let enabledTypes: NotificationType[];
+  try {
+    enabledTypes = JSON.parse(enabledTypesSetting) as NotificationType[];
+  } catch {
+    enabledTypes = ['system', 'ai', 'user-action', 'background'];
+  }
+  return enabledTypes.includes(governingType);
 }
 
 export async function sendTeamsNotification(
@@ -117,17 +149,8 @@ export async function sendTeamsNotification(
 
     if (!row) return 'not_installed';
 
-    const enabledTypesSetting = await getAppSetting('teams_notification_enabled_types');
-    if (enabledTypesSetting !== null) {
-      let enabledTypes: NotificationType[];
-      try {
-        enabledTypes = JSON.parse(enabledTypesSetting) as NotificationType[];
-      } catch {
-        enabledTypes = ['system', 'ai', 'user-action', 'background'];
-      }
-      const governingType = TEAMS_GOVERNING_TYPE[notification.type] ?? notification.type;
-      if (!enabledTypes.includes(governingType)) return 'type_disabled';
-    }
+    const governingType = TEAMS_GOVERNING_TYPE[notification.type] ?? notification.type;
+    if (!(await isTeamsTypeEnabled(governingType))) return 'type_disabled';
 
     const ref = row.conversationReference as ConversationReference;
 
@@ -137,7 +160,7 @@ export async function sendTeamsNotification(
       process.env.TEAMS_BOT_APP_ID ?? '',
       ref,
       async (context: TurnContext) => {
-        await context.sendActivity({
+        const response = await context.sendActivity({
           attachments: [
             {
               contentType: 'application/vnd.microsoft.card.adaptive',
@@ -145,11 +168,45 @@ export async function sendTeamsNotification(
             },
           ],
         });
+        if (response?.id && options?.onSent) {
+          try {
+            await options.onSent({ activityId: response.id, conversationId: ref.conversation?.id ?? '' });
+          } catch (err) {
+            console.error('[teamsBotService] onSent handler failed:', err);
+          }
+        }
       },
     );
     return 'sent';
   } catch (err) {
     console.error('[teamsBotService] Failed to send Teams notification:', err);
+    return 'failed';
+  }
+}
+
+/**
+ * Sends a plain text message to one user's Teams chat with Apex. Never rejects. It follows the
+ * `user-action` Teams setting, because it carries the reply to a step the user is working on.
+ */
+export async function sendTeamsText(userOid: string, text: string): Promise<NotifyTeamsResult> {
+  try {
+    const row = await db.query.teamsConversationReferences.findFirst({
+      where: eq(teamsConversationReferences.userOid, userOid),
+    });
+    if (!row) return 'not_installed';
+    if (!(await isTeamsTypeEnabled('user-action'))) return 'type_disabled';
+
+    const ref = row.conversationReference as ConversationReference;
+    await getAdapter().continueConversationAsync(
+      process.env.TEAMS_BOT_APP_ID ?? '',
+      ref,
+      async (context: TurnContext) => {
+        await context.sendActivity(text);
+      },
+    );
+    return 'sent';
+  } catch (err) {
+    console.error('[teamsBotService] Failed to send Teams text:', err);
     return 'failed';
   }
 }

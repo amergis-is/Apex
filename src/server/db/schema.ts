@@ -4130,6 +4130,23 @@ export const playbookStepRunsRelations = relations(playbookStepRuns, ({ one, man
   interviews: many(interviews),
 }));
 
+/**
+ * The Teams message that asked a person to chat with an interactive Agent task (Part 4 item #4).
+ * A text reply to that message, or the person's only open chat, goes to the step's agent thread.
+ */
+export const playbookTeamsThreads = pgTable('playbook_teams_threads', {
+  teamsActivityId: text('teams_activity_id').primaryKey(),
+  conversationId: text('conversation_id').notNull(),
+  userOid: text('user_oid').notNull(),
+  runId: uuid('run_id').notNull().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  stepRunId: uuid('step_run_id').notNull().references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
+  chatThreadId: text('chat_thread_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  userIdx: index('idx_playbook_teams_threads_user').on(t.userOid),
+  stepIdx: index('idx_playbook_teams_threads_step').on(t.stepRunId),
+}));
+
 export const playbookGateApproversRelations = relations(playbookGateApprovers, ({ one }) => ({
   stepRun: one(playbookStepRuns, {
     fields: [playbookGateApprovers.stepRunId],

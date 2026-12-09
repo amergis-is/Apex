@@ -72,7 +72,7 @@ describe('playbook part 2', () => {
       link: null,
       read: false,
       createdAt: '2026-10-26T00:00:00.000Z',
-    })).resolves.toBeUndefined();
+    })).resolves.toBe('failed');
   });
 
   it('fails an all join when one arm fails and keeps an atLeast join', () => {

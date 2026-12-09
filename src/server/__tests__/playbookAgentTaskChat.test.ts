@@ -80,6 +80,10 @@ const createNotification = jest.fn();
 jest.mock('../services/notificationService', () => ({
   createNotification: (...a: unknown[]) => createNotification(...a),
 }));
+// Each finished turn is posted to the assignee's Teams chat. Only the call is checked here.
+jest.mock('../services/teamsBotService', () => ({
+  sendTeamsText: jest.fn().mockResolvedValue('sent'),
+}));
 
 const SKILL_PATH = 'foundation-skills/foundation/review-with-me/SKILL.md';
 const SKILL_TEXT =
@@ -226,7 +230,7 @@ describe('opening the chat', () => {
     expect(createNotification).toHaveBeenCalledWith(
       ASSIGNEE,
       expect.objectContaining({ title: 'Chat needed: Review the incident', link: '/playbooks/runs/run-1' }),
-      { dedupeKey: 'playbook-interactive-open:step-run-1' },
+      { dedupeKey: 'playbook-interactive-open:step-run-1', onTeamsSent: expect.any(Function) },
     );
   });
 

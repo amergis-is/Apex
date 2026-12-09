@@ -12,6 +12,7 @@ import type { NotifyChannel, NotifyTeamsResult } from '../../shared/types/playbo
 import { TOAST_OFF_BY_DEFAULT } from '../../shared/types/notification';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
 import type { GateCardTokens } from './playbookGateCardToken';
+import type { TeamsSendOptions } from './teamsBotService';
 import { writeSseEvent } from '../utils/sseResponse';
 
 // ── SSE Connection Manager ────────────────────────────────────────────────────
@@ -51,6 +52,17 @@ function pushToUser(userId: string, event: NotificationSseEvent): void {
 
 // ── Row → shared type mapper ──────────────────────────────────────────────────
 
+/** The Teams options a caller asked for. Undefined keeps the plain connector call. */
+function teamsSendOptions(
+  options: { teamsGateTokens?: GateCardTokens; onTeamsSent?: TeamsSendOptions['onSent'] } | undefined,
+): TeamsSendOptions | undefined {
+  if (!options || (!options.teamsGateTokens && !options.onTeamsSent)) return undefined;
+  return {
+    ...(options.teamsGateTokens ? { gateTokens: options.teamsGateTokens } : {}),
+    ...(options.onTeamsSent ? { onSent: options.onTeamsSent } : {}),
+  };
+}
+
 function toAppNotification(row: typeof notifications.$inferSelect): AppNotification {
   return {
     id: row.id,
@@ -88,6 +100,8 @@ export async function createNotification(
     awaitTeams?: boolean;
     /** Approve and Reject tokens for a Playbook approval card. Teams only. */
     teamsGateTokens?: GateCardTokens;
+    /** Receives the Teams activity id once the card is sent. Teams only. */
+    onTeamsSent?: TeamsSendOptions['onSent'];
   },
 ): Promise<AppNotification & { teamsResult?: NotifyTeamsResult }> {
   const dedupeKey = options?.dedupeKey ?? null;
@@ -150,13 +164,14 @@ export async function createNotification(
     });
   }
 
+  const teamsOptions = teamsSendOptions(options);
   if (sendTeams && options?.awaitTeams) {
     // The caller wants the outcome, so the Teams send finishes before this returns.
-    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification, options.teamsGateTokens);
+    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification, teamsOptions);
     return { ...notification, teamsResult };
   }
   if (sendTeams) {
-    void deliverPlaybookTeamsMessage(userId, notification, options?.teamsGateTokens);
+    void deliverPlaybookTeamsMessage(userId, notification, teamsOptions);
   }
 
   return notification;
