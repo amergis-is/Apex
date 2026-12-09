@@ -24,6 +24,7 @@ import {
 import {
   admitRunStart,
   hasFreeRunCapacity,
+  loadProjectRunLimits,
   loadRunCapacityCounts,
   lockProjectAdmission,
 } from './playbookGuardService';
@@ -372,8 +373,9 @@ async function claimNextQueuedRun(project: string): Promise<ClaimedQueuedRun | n
         )
       );
 
+    const limits = await loadProjectRunLimits(tx, project);
     const counts = await loadRunCapacityCounts(tx, project);
-    if (!hasFreeRunCapacity(counts)) return null;
+    if (!hasFreeRunCapacity(counts, limits)) return null;
 
     const [next] = await tx
       .select({

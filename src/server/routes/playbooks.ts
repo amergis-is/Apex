@@ -139,6 +139,11 @@ import {
   playbookSpendPolicyService,
 } from '../services/playbookSpendPolicyService';
 import {
+  getPlaybookRunLimits,
+  PlaybookRunLimitsError,
+  updatePlaybookRunLimits,
+} from '../services/playbookRunLimitsService';
+import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
   PlaybookRunActionNotFoundError,
@@ -346,6 +351,39 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req)!;
     res.json(await playbookSpendPolicyService.getPolicy(project));
+  },
+);
+
+/** Concurrency limits for this project: effective values, built-in defaults, and current usage. */
+router.get(
+  '/limits',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    res.json(await getPlaybookRunLimits(project));
+  },
+);
+
+/** Replaces this project's limit overrides. A missing field takes the built-in value. */
+router.put(
+  '/limits',
+  requirePermission('playbooks:admin'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const actorUserId = getUserId(req);
+    if (!actorUserId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    try {
+      res.json(await updatePlaybookRunLimits({ project, actorUserId, body: req.body }));
+    } catch (error) {
+      if (error instanceof PlaybookRunLimitsError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
   },
 );
 

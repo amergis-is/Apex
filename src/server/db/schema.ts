@@ -3642,6 +3642,16 @@ export const artifactDoneEvents = pgTable('artifact_done_events', {
 
 // ── Playbook orchestration (Apex-owned run truth) ─────────────────────────────
 
+/** Per-project Playbook concurrency overrides (Part 4 item #12). No row means the built-in limits. */
+export const projectPlaybookLimits = pgTable('project_playbook_limits', {
+  project: text('project').primaryKey(),
+  maxActiveExecutionRuns: integer('max_active_execution_runs').notNull().default(20),
+  maxHumanWaitingRuns: integer('max_human_waiting_runs').notNull().default(100),
+  maxQueuedRuns: integer('max_queued_runs').notNull().default(50),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
 export const playbookSpendPolicies = pgTable('playbook_spend_policies', {
   project: text('project').primaryKey(),
   enabled: boolean('enabled').notNull().default(false),

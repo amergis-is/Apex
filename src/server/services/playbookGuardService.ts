@@ -18,7 +18,7 @@
 import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z, type ZodError } from 'zod';
 import { db } from '../db/drizzle';
-import { playbookRuns, playbookStepRuns } from '../db/schema';
+import { playbookRuns, playbookStepRuns, projectPlaybookLimits } from '../db/schema';
 import { collectStepBindingReferences } from './playbookBindingResolver';
 import { PlaybookStepSchemaError } from './playbookSteps/descriptorValidation';
 import {
@@ -818,6 +818,12 @@ export interface RunCapacityCounts {
   queued: number;
 }
 
+/**
+ * The capacity numbers that apply to one project. Built-in limits, with any Platform Admin override
+ * on top. Plain numbers, so an override does not have to match a literal type.
+ */
+export type PlaybookRunLimitValues = { readonly [K in keyof PlaybookGuardLimits]: number };
+
 /** Which bucket a parked step counts toward. Asked of the step's reason, not of the run. */
 export function parkedClassOf(reason: PlaybookSuspendReason): RunCapacityClass {
   return reason === 'agent_run' || reason === 'build' ? 'ai' : 'human';
@@ -826,7 +832,7 @@ export function parkedClassOf(reason: PlaybookSuspendReason): RunCapacityClass {
 /** True when one more run could start without going over either AI-side cap. */
 export function hasFreeRunCapacity(
   counts: RunCapacityCounts,
-  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+  limits: PlaybookRunLimitValues = PLAYBOOK_GUARD_LIMITS
 ): boolean {
   if (counts.transitioning >= limits.maxTransitioningRunsPerProject) return false;
   return counts.transitioning + counts.aiParked < limits.maxActiveExecutionRunsPerProject;
@@ -838,7 +844,7 @@ export function hasFreeRunCapacity(
  */
 export function admissionFor(
   counts: RunCapacityCounts,
-  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+  limits: PlaybookRunLimitValues = PLAYBOOK_GUARD_LIMITS
 ): RunAdmission {
   if (counts.queued > 0) return 'queued';
   return hasFreeRunCapacity(counts, limits) ? 'running' : 'queued';
@@ -847,7 +853,7 @@ export function admissionFor(
 /** Whether one more human park is refused. The caller passes its own run id to exclude it. */
 export function humanParkRefused(
   counts: RunCapacityCounts,
-  limits: PlaybookGuardLimits = PLAYBOOK_GUARD_LIMITS
+  limits: PlaybookRunLimitValues = PLAYBOOK_GUARD_LIMITS
 ): boolean {
   return counts.humanParked >= limits.maxHumanWaitingRunsPerProject;
 }
@@ -909,6 +915,34 @@ export async function loadRunCapacityCounts(
 }
 
 /**
+ * The limits for one project: the built-in values, with any Platform Admin override from
+ * `project_playbook_limits` on top. The per-project transitioning cap is not overridable, so
+ * database connection use stays at the engine pool budget.
+ */
+export async function loadProjectRunLimits(
+  reader: RunCapacityReader,
+  project: string
+): Promise<PlaybookRunLimitValues> {
+  const [row] = await reader
+    .select({
+      maxActiveExecutionRuns: projectPlaybookLimits.maxActiveExecutionRuns,
+      maxHumanWaitingRuns: projectPlaybookLimits.maxHumanWaitingRuns,
+      maxQueuedRuns: projectPlaybookLimits.maxQueuedRuns,
+    })
+    .from(projectPlaybookLimits)
+    .where(eq(projectPlaybookLimits.project, project))
+    .limit(1);
+
+  if (!row) return PLAYBOOK_GUARD_LIMITS;
+  return {
+    ...PLAYBOOK_GUARD_LIMITS,
+    maxActiveExecutionRunsPerProject: row.maxActiveExecutionRuns,
+    maxHumanWaitingRunsPerProject: row.maxHumanWaitingRuns,
+    maxQueuedRunsPerProject: row.maxQueuedRuns,
+  };
+}
+
+/**
  * Serialises admission and promotion for one project. Transaction-scoped, so it is released when
  * the transaction ends, including on error.
  */
@@ -930,9 +964,10 @@ export async function admitRunStart(
   project: string
 ): Promise<RunAdmission> {
   await lockProjectAdmission(executor, project);
+  const limits = await loadProjectRunLimits(executor, project);
   const counts = await loadRunCapacityCounts(executor, project);
-  const admission = admissionFor(counts);
-  const cap = PLAYBOOK_GUARD_LIMITS.maxQueuedRunsPerProject;
+  const admission = admissionFor(counts, limits);
+  const cap = limits.maxQueuedRunsPerProject;
 
   if (admission === 'queued' && counts.queued >= cap) {
     throw new PlaybookGuardViolationError(
@@ -952,10 +987,11 @@ export async function assertHumanParkCapacity(
   project: string,
   excludeRunId?: string
 ): Promise<void> {
+  const limits = await loadProjectRunLimits(db, project);
   const counts = await loadRunCapacityCounts(db, project, excludeRunId);
 
-  if (humanParkRefused(counts)) {
-    const ceiling = PLAYBOOK_GUARD_LIMITS.maxHumanWaitingRunsPerProject;
+  if (humanParkRefused(counts, limits)) {
+    const ceiling = limits.maxHumanWaitingRunsPerProject;
     throw new PlaybookGuardViolationError(
       'suspended-run-ceiling',
       `Project "${project}" already has ${counts.humanParked} Playbooks waiting on people, at its ` +
