@@ -5,6 +5,7 @@
 import type { AppNotification } from '../../shared/types/notification';
 import { sendTeamsNotification } from './teamsBotService';
 import type { NotifyTeamsResult } from '../../shared/types/playbook';
+import type { GateCardTokens } from './playbookGateCardToken';
 
 export interface PlaybookConnector {
   id: string;
@@ -32,9 +33,11 @@ export const playbookConnectors: readonly PlaybookConnector[] = [teamsConnector]
 export async function deliverPlaybookTeamsMessage(
   userId: string,
   notification: AppNotification,
+  gateTokens?: GateCardTokens,
 ): Promise<NotifyTeamsResult> {
   try {
-    return await sendTeamsNotification(userId, notification);
+    if (!gateTokens) return await sendTeamsNotification(userId, notification);
+    return await sendTeamsNotification(userId, notification, { gateTokens });
   } catch {
     // The connector is best-effort. Callers already wrote the durable row.
     return 'failed';

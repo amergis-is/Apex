@@ -31,6 +31,7 @@ import { snapshotGateAtSuspend } from '../playbookGateService';
 import { createNotification } from '../notificationService';
 import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
 import { resolveRunStepConfig } from '../playbookStepBindings';
+import { buildGateCardTokens } from '../playbookGateCardToken';
 
 const STEP_TYPE = 'approval-gate';
 
@@ -137,6 +138,12 @@ async function notifyApprovers(
 ): Promise<void> {
   const node = context.graph?.nodes.find((candidate) => candidate.id === context.stepId);
   const stepName = node?.title?.trim() || 'A Playbook approval';
+  // Null when PLAYBOOK_CARD_SIGNING_SECRET is unset. The Teams card then has no buttons.
+  const teamsGateTokens = buildGateCardTokens({
+    project: context.project,
+    runId: context.runId,
+    stepRunId: context.stepRunId,
+  }) ?? undefined;
   const results = await Promise.allSettled(
     approverUserIds.map((userId) =>
       createNotification(
@@ -147,7 +154,10 @@ async function notifyApprovers(
           body: config.subject?.trim() || 'A Playbook run is waiting for your decision.',
           link: `/playbooks/runs/${context.runId}`,
         },
-        { dedupeKey: `playbook-gate:${context.stepRunId}:${userId}` },
+        {
+          dedupeKey: `playbook-gate:${context.stepRunId}:${userId}`,
+          ...(teamsGateTokens ? { teamsGateTokens } : {}),
+        },
       ),
     ),
   );

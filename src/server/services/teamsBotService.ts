@@ -13,6 +13,7 @@ import { getAppSetting } from './appSettingsService';
 import type { AppNotification, NotificationType } from '../../shared/types/notification';
 import { TEAMS_GOVERNING_TYPE } from '../../shared/types/notification';
 import type { NotifyTeamsResult } from '../../shared/types/playbook';
+import { isGateCardSubmitValue, type GateCardTokens } from './playbookGateCardToken';
 
 function createBotAdapter(): CloudAdapter {
   const credentialsFactory = new ConfigurationServiceClientCredentialFactory({
@@ -62,6 +63,16 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
           .delete(teamsConversationReferences)
           .where(eq(teamsConversationReferences.userOid, userOid));
       }
+    } else if (activity.type === 'message' && isGateCardSubmitValue(activity.value)) {
+      // Loaded here, not at the top: the decision service imports the playbook engine, which
+      // imports this module's notification path. A load-time import would make a cycle.
+      const { handleGateCardSubmit } = await import('./playbookGateCardService');
+      await handleGateCardSubmit(context, {
+        userId: userOid ?? null,
+        value: activity.value,
+        ...(activity.replyToId ? { replyToId: activity.replyToId } : {}),
+        ...(activity.from?.name ? { displayName: activity.from.name } : {}),
+      });
     } else if (activity.type === 'message') {
       if (!userOid) return;
       const ref = TurnContext.getConversationReference(activity) as ConversationReference;
@@ -89,9 +100,15 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
  * Sends one Teams direct message. Never rejects. The result says what happened, so a caller such as
  * the notify step can report a recipient who has no bot installed.
  */
+export interface TeamsSendOptions {
+  /** Approve and Reject tokens for a Playbook approval card. Omit for a plain notice. */
+  gateTokens?: GateCardTokens;
+}
+
 export async function sendTeamsNotification(
   userOid: string,
   notification: AppNotification,
+  options?: TeamsSendOptions,
 ): Promise<NotifyTeamsResult> {
   try {
     const row = await db.query.teamsConversationReferences.findFirst({
@@ -114,7 +131,7 @@ export async function sendTeamsNotification(
 
     const ref = row.conversationReference as ConversationReference;
 
-    const card = buildAdaptiveCard(notification);
+    const card = buildAdaptiveCard(notification, options?.gateTokens);
 
     await getAdapter().continueConversationAsync(
       process.env.TEAMS_BOT_APP_ID ?? '',
@@ -137,7 +154,7 @@ export async function sendTeamsNotification(
   }
 }
 
-function buildAdaptiveCard(notification: AppNotification): object {
+function buildAdaptiveCard(notification: AppNotification, gateTokens?: GateCardTokens): object {
   const body: object[] = [
     {
       type: 'TextBlock',
@@ -155,7 +172,33 @@ function buildAdaptiveCard(notification: AppNotification): object {
     });
   }
 
+  if (gateTokens) {
+    // The decision note goes with the button press as `activity.value.decisionNote`.
+    body.push({
+      type: 'Input.Text',
+      id: 'decisionNote',
+      placeholder: 'Optional approval or rejection note…',
+      maxLength: 500,
+    });
+  }
+
   const actions: object[] = [];
+  if (gateTokens) {
+    actions.push(
+      {
+        type: 'Action.Submit',
+        title: 'Approve',
+        style: 'positive',
+        data: { verb: 'playbook_gate_decide', token: gateTokens.approved, decision: 'approved' },
+      },
+      {
+        type: 'Action.Submit',
+        title: 'Reject',
+        style: 'destructive',
+        data: { verb: 'playbook_gate_decide', token: gateTokens.rejected, decision: 'rejected' },
+      },
+    );
+  }
   if (notification.link) {
     const baseUrl = process.env.AZURE_REDIRECT_URL?.replace('/auth/callback', '') || 'https://app-scrum-dev.azurewebsites.net';
     const fullUrl = notification.link.startsWith('http') ? notification.link : `${baseUrl}${notification.link}`;

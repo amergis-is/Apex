@@ -11,6 +11,7 @@ import type {
 import type { NotifyChannel, NotifyTeamsResult } from '../../shared/types/playbook';
 import { TOAST_OFF_BY_DEFAULT } from '../../shared/types/notification';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
+import type { GateCardTokens } from './playbookGateCardToken';
 import { writeSseEvent } from '../utils/sseResponse';
 
 // ── SSE Connection Manager ────────────────────────────────────────────────────
@@ -79,7 +80,13 @@ function toNotificationPreference(row: typeof notificationPreferences.$inferSele
 export async function createNotification(
   userId: string,
   payload: { type: NotificationType; title: string; body?: string; link?: string },
-  options?: { dedupeKey?: string; channels?: NotifyChannel[]; awaitTeams?: boolean },
+  options?: {
+    dedupeKey?: string;
+    channels?: NotifyChannel[];
+    awaitTeams?: boolean;
+    /** Approve and Reject tokens for a Playbook approval card. Teams only. */
+    teamsGateTokens?: GateCardTokens;
+  },
 ): Promise<AppNotification & { teamsResult?: NotifyTeamsResult }> {
   const dedupeKey = options?.dedupeKey ?? null;
   // Omitted means every channel, which is the behavior every existing caller relies on.
@@ -143,11 +150,11 @@ export async function createNotification(
 
   if (sendTeams && options?.awaitTeams) {
     // The caller wants the outcome, so the Teams send finishes before this returns.
-    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification);
+    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification, options.teamsGateTokens);
     return { ...notification, teamsResult };
   }
   if (sendTeams) {
-    void deliverPlaybookTeamsMessage(userId, notification);
+    void deliverPlaybookTeamsMessage(userId, notification, options?.teamsGateTokens);
   }
 
   return notification;
