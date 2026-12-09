@@ -12,6 +12,7 @@ import { teamsConversationReferences } from '../db/schema';
 import { getAppSetting } from './appSettingsService';
 import type { AppNotification, NotificationType } from '../../shared/types/notification';
 import { TEAMS_GOVERNING_TYPE } from '../../shared/types/notification';
+import type { NotifyTeamsResult } from '../../shared/types/playbook';
 
 function createBotAdapter(): CloudAdapter {
   const credentialsFactory = new ConfigurationServiceClientCredentialFactory({
@@ -84,16 +85,20 @@ export async function handleIncoming(req: Request, res: Response): Promise<void>
   }
 }
 
+/**
+ * Sends one Teams direct message. Never rejects. The result says what happened, so a caller such as
+ * the notify step can report a recipient who has no bot installed.
+ */
 export async function sendTeamsNotification(
   userOid: string,
   notification: AppNotification,
-): Promise<void> {
+): Promise<NotifyTeamsResult> {
   try {
     const row = await db.query.teamsConversationReferences.findFirst({
       where: eq(teamsConversationReferences.userOid, userOid),
     });
 
-    if (!row) return;
+    if (!row) return 'not_installed';
 
     const enabledTypesSetting = await getAppSetting('teams_notification_enabled_types');
     if (enabledTypesSetting !== null) {
@@ -104,7 +109,7 @@ export async function sendTeamsNotification(
         enabledTypes = ['system', 'ai', 'user-action', 'background'];
       }
       const governingType = TEAMS_GOVERNING_TYPE[notification.type] ?? notification.type;
-      if (!enabledTypes.includes(governingType)) return;
+      if (!enabledTypes.includes(governingType)) return 'type_disabled';
     }
 
     const ref = row.conversationReference as ConversationReference;
@@ -125,8 +130,10 @@ export async function sendTeamsNotification(
         });
       },
     );
+    return 'sent';
   } catch (err) {
     console.error('[teamsBotService] Failed to send Teams notification:', err);
+    return 'failed';
   }
 }
 

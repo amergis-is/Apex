@@ -25,6 +25,7 @@ import {
   PLAYBOOK_GATE_NOTE_MAX,
   PLAYBOOK_MAX_OUTCOMES,
   PLAYBOOK_OUTCOME_PATTERN,
+  NOTIFY_TEAMS_RESULTS,
   PLAYBOOK_STEP_SIDE_EFFECTS,
 } from '../../../shared/types/playbook';
 import type {
@@ -188,6 +189,7 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
         recipientUserId: z.string(),
         notificationId: z.string(),
         teamsRequested: z.boolean(),
+        teamsResult: z.enum(NOTIFY_TEAMS_RESULTS).optional(),
       })
     )
     .optional(),

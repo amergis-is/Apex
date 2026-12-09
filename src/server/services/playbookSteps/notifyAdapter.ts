@@ -6,8 +6,9 @@
  * healthy step appear to have failed, and `writes-apex` in the taxonomy FEAT-008 builds means
  * exactly this — the row is the artifact, the push is a courtesy.
  *
- * `createNotification` already draws that line for us. It writes the row, fires
- * `sendTeamsNotification(...).catch(() => {})`, and pushes over SSE through a function that prunes
+ * `createNotification` already draws that line for us. It writes the row, waits for the Teams send
+ * when the step asks for it (the send never rejects, and reports `not_installed` or `failed`
+ * instead), and pushes over SSE through a function that prunes
  * dead connections rather than throwing. So the adapter deliberately adds no error handling of its
  * own: if `createNotification` rejects, the row write genuinely failed and the step genuinely
  * failed. Wrapping it in a catch here would hide a real database error behind a "delivery is
@@ -96,13 +97,15 @@ export async function executeNotifyStep(
         body: config.body,
         link: config.link,
       },
-      { channels }
+      // Wait for the Teams send so each delivery can say whether the person got it.
+      { channels, awaitTeams: channels.includes('teams') }
     );
 
     deliveries.push({
       recipientUserId,
       notificationId: notification.id,
       teamsRequested: channels.includes('teams'),
+      ...(notification.teamsResult ? { teamsResult: notification.teamsResult } : {}),
     });
   }
 

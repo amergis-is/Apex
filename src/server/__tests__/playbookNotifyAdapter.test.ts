@@ -119,6 +119,28 @@ describe('VT-18 — delivery failure is not step failure', () => {
     expect(completeStepRun).toHaveBeenCalledTimes(1);
   });
 
+  it('records a skipped Teams recipient on the delivery and still completes', async () => {
+    // The person has no bot installed. Only the in-app row reached them, and the step says so.
+    sendTeamsNotification.mockResolvedValue('not_installed');
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Draft ready' }));
+
+    expect(outcome.kind).toBe('completed');
+    expect(outcome).toMatchObject({
+      output: { deliveries: [{ teamsRequested: true, teamsResult: 'not_installed' }] },
+    });
+  });
+
+  it('records failed on the delivery when the Teams send rejects', async () => {
+    sendTeamsNotification.mockRejectedValue(new Error('TEAMS_WEBHOOK_URL is not configured'));
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Draft ready' }));
+
+    expect(outcome).toMatchObject({
+      output: { deliveries: [{ teamsRequested: true, teamsResult: 'failed' }] },
+    });
+  });
+
   it('depends on delivery failing as a rejection, so it checks that it does', () => {
     /*
      * `createNotification` isolates Teams with `sendTeamsNotification(...).catch(() => {})`. That

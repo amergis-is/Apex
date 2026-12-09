@@ -175,6 +175,27 @@ describe('createNotification', () => {
     expect(sendTeamsNotification).not.toHaveBeenCalled();
   });
 
+  it('waits for the Teams result when the caller asks, and returns it', async () => {
+    const { sendTeamsNotification } = jest.requireMock('../services/teamsBotService') as {
+      sendTeamsNotification: jest.Mock;
+    };
+    sendTeamsNotification.mockResolvedValueOnce('not_installed');
+    const row = makeNotificationRow();
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    const valuesMock = jest.fn().mockReturnValue({ returning: returningMock });
+    mockDb.insert.mockReturnValue({ values: valuesMock });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    const created = await createNotification(
+      'user-1',
+      { type: 'background', title: 'Awaited' },
+      { channels: ['in_app', 'teams'], awaitTeams: true },
+    );
+
+    expect(sendTeamsNotification).toHaveBeenCalledTimes(1);
+    expect(created).toMatchObject({ id: 'notif-1', teamsResult: 'not_installed' });
+  });
+
   it('does not push SSE when preference enabled=false', async () => {
     const row = makeNotificationRow();
     const returningMock = jest.fn().mockResolvedValue([row]);

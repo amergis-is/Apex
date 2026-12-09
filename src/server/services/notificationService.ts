@@ -8,7 +8,7 @@ import type {
   NotificationType,
   NotificationSseEvent,
 } from '../../shared/types/notification';
-import type { NotifyChannel } from '../../shared/types/playbook';
+import type { NotifyChannel, NotifyTeamsResult } from '../../shared/types/playbook';
 import { TOAST_OFF_BY_DEFAULT } from '../../shared/types/notification';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
 import { writeSseEvent } from '../utils/sseResponse';
@@ -79,8 +79,8 @@ function toNotificationPreference(row: typeof notificationPreferences.$inferSele
 export async function createNotification(
   userId: string,
   payload: { type: NotificationType; title: string; body?: string; link?: string },
-  options?: { dedupeKey?: string; channels?: NotifyChannel[] },
-): Promise<AppNotification> {
+  options?: { dedupeKey?: string; channels?: NotifyChannel[]; awaitTeams?: boolean },
+): Promise<AppNotification & { teamsResult?: NotifyTeamsResult }> {
   const dedupeKey = options?.dedupeKey ?? null;
   // Omitted means every channel, which is the behavior every existing caller relies on.
   const sendTeams = options?.channels ? options.channels.includes('teams') : true;
@@ -141,6 +141,11 @@ export async function createNotification(
     });
   }
 
+  if (sendTeams && options?.awaitTeams) {
+    // The caller wants the outcome, so the Teams send finishes before this returns.
+    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification);
+    return { ...notification, teamsResult };
+  }
   if (sendTeams) {
     void deliverPlaybookTeamsMessage(userId, notification);
   }

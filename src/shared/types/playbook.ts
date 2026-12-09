@@ -615,11 +615,20 @@ export interface NotifyStepConfig {
   channels?: NotifyChannel[];
 }
 
+/**
+ * What happened to a Teams direct message. `not_installed` means the recipient has not installed the
+ * bot, so only the in-app notice reached them. The step still completes.
+ */
+export const NOTIFY_TEAMS_RESULTS = ['sent', 'not_installed', 'type_disabled', 'failed'] as const;
+export type NotifyTeamsResult = (typeof NOTIFY_TEAMS_RESULTS)[number];
+
 export interface NotifyStepDelivery {
   recipientUserId: string;
   notificationId: string;
-  /** True when the step asked for a Teams direct message. Bot installation is not checked here. */
+  /** True when the step asked for a Teams direct message. */
   teamsRequested: boolean;
+  /** Set only when Teams was requested. Missing when the in-app row was reused from an earlier send. */
+  teamsResult?: NotifyTeamsResult;
 }
 
 export const PLAYBOOK_NOTIFICATION_EVENT_KINDS = [
