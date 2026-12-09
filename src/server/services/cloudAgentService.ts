@@ -7,6 +7,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { agentRuns, appUsers, devSessions } from '../db/schema';
+import { provenanceMarkdownForAgentRun } from './playbookProvenance';
 import { MY_WORK_CLOUD_AGENT_FLAG } from '../../shared/types/featureFlags';
 import {
   buildGuidedCloudAgentPrompt,
@@ -488,6 +489,8 @@ async function openPullRequestAsPlaybookAuthor(
       ...pullRequestAuthorFallbackNotice(cloud.delivery),
     }, { dedupeKey: `pr-author-fallback:${run.id}` }).catch(() => undefined);
   }
+  // Empty unless this agent run belongs to a Playbook step.
+  const footerMarkdown = await provenanceMarkdownForAgentRun(run.id);
   try {
     const openedPrUrl = await deps.openCloudAgentPullRequest({
       project: run.projectId,
@@ -502,6 +505,7 @@ async function openPullRequestAsPlaybookAuthor(
       adoUserToken,
       allowServiceAccount: true,
       requiredReviewers: Array.from(new Set([...delivery.requiredReviewers, ...(cloud.requiredReviewers ?? [])])),
+      ...(footerMarkdown ? { footerMarkdown } : {}),
     });
     return openedPrUrl;
   } catch (err) {
