@@ -20,6 +20,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type {
+  NotifyStepDelivery,
+  NotifyTeamsResult,
   PlaybookStepActivityEntry,
   PlaybookStepActivityKind,
   PlaybookStepRun,
@@ -426,6 +428,40 @@ export const StepLog: React.FC<{
   );
 };
 
+const TEAMS_RESULT_LABELS: Record<NotifyTeamsResult | 'not_requested' | 'unknown', string> = {
+  sent: 'Sent in Teams',
+  not_installed: 'Not sent in Teams: no Apex bot for this person. In-app only.',
+  type_disabled: 'Not sent in Teams: Teams is off for this kind of notice.',
+  failed: 'Not sent in Teams: the send failed. The in-app notice was still written.',
+  not_requested: 'In app only',
+  // Runs from before the result was recorded have no value to show.
+  unknown: 'Teams result not recorded',
+};
+
+/** Who a notify step told, and whether each person also got a Teams message. */
+export const NotifyDeliveries: React.FC<{ output: Record<string, unknown> | null }> = ({ output }) => {
+  const deliveries = Array.isArray(output?.deliveries) ? (output.deliveries as NotifyStepDelivery[]) : [];
+  if (deliveries.length === 0) return null;
+  return (
+    <section className={styles.section} {...{ 'data-testid': 'playbook-step-deliveries' }}>
+      <h3>Who was told</h3>
+      <ul className={styles.deliveryList}>
+        {deliveries.map((delivery, index) => {
+          const result = delivery.teamsRequested ? (delivery.teamsResult ?? 'unknown') : 'not_requested';
+          return (
+            <li key={`${delivery.recipientUserId}-${index}`} {...{ 'data-testid': `playbook-step-delivery-${index}` }}>
+              <span className={styles.deliveryRecipient} title={delivery.recipientUserId}>
+                {delivery.recipientUserId}
+              </span>
+              <span className={styles.muted}>{TEAMS_RESULT_LABELS[result]}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+};
+
 /** A Skill's report, else what the agent replied. */
 function stepOutputText(output: Record<string, unknown> | null | undefined): string | null {
   for (const key of ['reportMd', 'output']) {
@@ -485,6 +521,8 @@ export const StepDetails: React.FC<{
           </div>
         </section>
       ) : null}
+
+      {step.stepType === 'notify' ? <NotifyDeliveries output={step.outputInline} /> : null}
 
       <section className={styles.section}>
         <h3>Output summary</h3>
