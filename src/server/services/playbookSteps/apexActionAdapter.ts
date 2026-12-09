@@ -94,10 +94,12 @@ async function runApexAction(
       features: Array<{ id: string; title: string }>;
       pbis: Array<{ id: string; parentId: string; title: string }>;
     };
+    const footer = await provenanceHtmlForRun(context.runId);
     const created = await new AzureDevOpsService(context.project).createBacklogItemsInADO(
       body.epic,
       body.features,
       body.pbis,
+      footer,
     );
     return { summary: `Created Azure DevOps epic ${created.epicAdoId}.` };
   }

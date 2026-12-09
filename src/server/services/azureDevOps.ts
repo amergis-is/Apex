@@ -6520,7 +6520,9 @@ export class AzureDevOpsService {
   async createBacklogItemsInADO(
     epic: { id: string; title: string; description?: string; priority?: string; tags?: string[] },
     acceptedFeatures: Array<{ id: string; title: string; description?: string; priority?: string; tags?: string[]; figmaUrl?: string }>,
-    acceptedPBIs: Array<{ id: string; parentId: string; title: string; description?: string; acceptanceCriteria?: string[]; figmaUrl?: string }>
+    acceptedPBIs: Array<{ id: string; parentId: string; title: string; description?: string; acceptanceCriteria?: string[]; figmaUrl?: string }>,
+    /** HTML appended to every created item's description, for example the Playbook provenance footer. */
+    footerHtml = ''
   ): Promise<{ epicAdoId: number; epicAdoUrl: string; featureMap: Record<string, number>; pbiMap: Record<string, number> }> {
     return retryWithBackoff(async () => {
       const witApi = await (await this.api()).getWorkItemTrackingApi();
@@ -6577,16 +6579,16 @@ export class AzureDevOpsService {
         return html;
       };
 
-      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string): any[] => {
+      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string, footer = ''): any[] => {
         const fields: any[] = [
           { op: 'add', path: '/fields/System.Title', value: title },
         ];
-        if (description || figmaUrl) {
+        if (description || figmaUrl || footer) {
           const descHtml = description ? toHtml(description) : '';
           const figmaHtml = figmaUrl
             ? `<p><strong>Figma Design:</strong> <a href="${figmaUrl}" target="_blank">View in Figma ↗</a></p>`
             : '';
-          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml });
+          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml + footer });
         }
         if (priority) {
           const priorityMap: Record<string, number> = { Critical: 1, High: 2, Medium: 3, Low: 4 };
@@ -6615,7 +6617,7 @@ export class AzureDevOpsService {
       });
 
       // 1. Create the Epic
-      const epicFields = buildBaseFields(epic.title, epic.description, epic.priority, epic.tags);
+      const epicFields = buildBaseFields(epic.title, epic.description, epic.priority, epic.tags, undefined, footerHtml);
       const epicItem = await witApi.createWorkItem({}, epicFields, this.project, 'Epic');
       if (!epicItem?.id) throw new Error('Failed to create Epic in ADO');
       const epicAdoId = epicItem.id;
@@ -6627,7 +6629,7 @@ export class AzureDevOpsService {
       const featureMap: Record<string, number> = {};
       for (const feature of acceptedFeatures) {
         const featureFields = [
-          ...buildBaseFields(feature.title, feature.description, feature.priority, withApexOriginTag(feature.tags), feature.figmaUrl),
+          ...buildBaseFields(feature.title, feature.description, feature.priority, withApexOriginTag(feature.tags), feature.figmaUrl, footerHtml),
           buildParentRelation(epicAdoId),
         ];
         const featureItem = await witApi.createWorkItem({}, featureFields, this.project, 'Feature');
@@ -6656,7 +6658,7 @@ export class AzureDevOpsService {
             }).join('')}</ul>`
           : undefined;
         const pbiFields = [
-          ...buildBaseFields(pbi.title, pbi.description, undefined, undefined, pbi.figmaUrl),
+          ...buildBaseFields(pbi.title, pbi.description, undefined, undefined, pbi.figmaUrl, footerHtml),
           buildParentRelation(parentAdoId),
         ];
         if (acHtml) {
@@ -6714,14 +6716,14 @@ export class AzureDevOpsService {
         return html;
       };
 
-      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string): any[] => {
+      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string, footer = ''): any[] => {
         const fields: any[] = [{ op: 'add', path: '/fields/System.Title', value: title }];
-        if (description || figmaUrl) {
+        if (description || figmaUrl || footer) {
           const descHtml = description ? toHtml(description) : '';
           const figmaHtml = figmaUrl
             ? `<p><strong>Figma Design:</strong> <a href="${figmaUrl}" target="_blank">View in Figma ↗</a></p>`
             : '';
-          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml });
+          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml + footer });
         }
         if (priority) {
           const priorityMap: Record<string, number> = { Critical: 1, High: 2, Medium: 3, Low: 4 };
