@@ -5,38 +5,13 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { projectPlaybookLimits } from '../db/schema';
-import { PLAYBOOK_GUARD_LIMITS } from '../../shared/types/playbook';
 import {
-  loadRunCapacityCounts,
-  type RunCapacityCounts,
-} from './playbookGuardService';
-
-export interface PlaybookRunLimits {
-  maxActiveExecutionRuns: number;
-  maxHumanWaitingRuns: number;
-  maxQueuedRuns: number;
-}
-
-/** Allowed values for each override. The database check constraints use the same ranges. */
-export const PLAYBOOK_RUN_LIMIT_RANGES: Record<keyof PlaybookRunLimits, { min: number; max: number }> = {
-  maxActiveExecutionRuns: { min: 1, max: 100 },
-  maxHumanWaitingRuns: { min: 5, max: 500 },
-  maxQueuedRuns: { min: 1, max: 500 },
-};
-
-export interface PlaybookRunLimitsView {
-  project: string;
-  /** The limits the engine uses now. */
-  limits: PlaybookRunLimits;
-  /** The built-in values, for comparison in the admin UI. */
-  defaults: PlaybookRunLimits;
-  /** True when a Platform Admin has saved an override for this project. */
-  overridden: boolean;
-  /** Runs counted against the limits right now. */
-  usage: RunCapacityCounts;
-  updatedBy: string | null;
-  updatedAt: string | null;
-}
+  PLAYBOOK_GUARD_LIMITS,
+  PLAYBOOK_RUN_LIMIT_RANGES,
+  type PlaybookRunLimits,
+  type PlaybookRunLimitsView,
+} from '../../shared/types/playbook';
+import { loadRunCapacityCounts } from './playbookGuardService';
 
 /** A limits body that cannot be saved. The route answers with HTTP 400. */
 export class PlaybookRunLimitsError extends Error {

@@ -6,6 +6,8 @@ import type {
   PlaybookLayoutPositions,
   PlaybookNotificationRule,
   PlaybookNotificationRuleInput,
+  PlaybookRunLimits,
+  PlaybookRunLimitsView,
   PlaybookSkillOption,
   PlaybookSubscriptionMode,
   PlaybookStepTypePaletteItem,
@@ -170,6 +172,33 @@ export function useSavePlaybookNotificationRules(project: string, definitionId: 
         },
       ),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationRulesQueryKey(project, definitionId) }),
+  });
+}
+
+function runLimitsQueryKey(project: string | undefined) {
+  return ['playbook-run-limits', project] as const;
+}
+
+/** Project-wide Playbook concurrency limits: the values in use, the built-in values, and usage. */
+export function usePlaybookRunLimits(project: string | undefined) {
+  return useQuery<PlaybookRunLimitsView>({
+    queryKey: runLimitsQueryKey(project),
+    queryFn: () => apiRequest(`/api/playbooks/limits?project=${encodeURIComponent(project!)}`),
+    enabled: Boolean(project),
+  });
+}
+
+/** Saves the project's limit overrides. A field left out of the body takes its built-in value. */
+export function useSavePlaybookRunLimits(project: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PlaybookRunLimitsView, PlaybookApiError, PlaybookRunLimits>({
+    mutationFn: (limits) =>
+      apiRequest(`/api/playbooks/limits?project=${encodeURIComponent(project)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(limits),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: runLimitsQueryKey(project) }),
   });
 }
 

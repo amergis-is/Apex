@@ -1074,3 +1074,30 @@ export interface StartRunResult {
   status: PlaybookRunStatus;
   definitionVersionId: string;
 }
+
+/** Per-project Playbook concurrency limits (Part 4 item #12). Each override must sit in its range. */
+export const PLAYBOOK_RUN_LIMIT_RANGES = {
+  maxActiveExecutionRuns: { min: 1, max: 100 },
+  maxHumanWaitingRuns: { min: 5, max: 500 },
+  maxQueuedRuns: { min: 1, max: 500 },
+} as const;
+
+export interface PlaybookRunLimits {
+  maxActiveExecutionRuns: number;
+  maxHumanWaitingRuns: number;
+  maxQueuedRuns: number;
+}
+
+export interface PlaybookRunLimitsView {
+  project: string;
+  /** The limits the engine uses now. */
+  limits: PlaybookRunLimits;
+  /** The built-in values, for comparison. */
+  defaults: PlaybookRunLimits;
+  /** True when a Platform Admin has saved an override for this project. */
+  overridden: boolean;
+  /** Runs counted against the limits right now. */
+  usage: { transitioning: number; aiParked: number; humanParked: number; queued: number };
+  updatedBy: string | null;
+  updatedAt: string | null;
+}

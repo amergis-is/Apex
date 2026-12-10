@@ -6,6 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Bell, BellOff, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
 import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
+import { PlaybookRunLimitsPanel } from './PlaybookRunLimitsPanel';
 import type { PlaybookDefinitionDetail } from '../../shared/types/playbook';
 import { playbookAuthorGraphsMatch } from '../../shared/utils/playbookGraph';
 import { useAppShell } from '../hooks/useAppShell';
@@ -137,6 +138,8 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const navigate = useNavigate();
   const { can, isSuperAdmin } = useAppShell();
   const canAuthor = can('playbooks:author');
+  // Concurrency limits are project-wide, so they need the admin permission, not author.
+  const canAdmin = can('playbooks:admin');
   const canRun = can('playbooks:run');
   const detail = usePlaybookDefinition(project, definitionId);
   const runs = usePlaybookRuns(project);
@@ -152,6 +155,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sharingTemplate, setSharingTemplate] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
 
   const definitionRuns = useMemo(
@@ -316,6 +320,17 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
                   <Bell size={15} aria-hidden /> Notify
                 </button>
               ) : null}
+              {canAdmin ? (
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${limitsOpen ? styles.secondaryButtonActive : ''}`}
+                  aria-pressed={limitsOpen}
+                  onClick={() => setLimitsOpen((open) => !open)}
+                  {...{ 'data-testid': 'playbook-dashboard-limits' }}
+                >
+                  Limits
+                </button>
+              ) : null}
               <button
                 type="button"
                 className={styles.secondaryButton}
@@ -381,6 +396,30 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
             canManage={canAuthor}
             showHeading={false}
             {...{ 'data-testid': 'playbook-dashboard-notification-rules' }}
+          />
+        </section>
+      ) : null}
+      {limitsOpen && canAdmin ? (
+        <section
+          className={styles.notificationsPanel}
+          aria-label="Concurrency limits"
+          {...{ 'data-testid': 'playbook-dashboard-limits-section' }}
+        >
+          <div className={styles.notificationsHeader}>
+            <h2 className={styles.notificationsTitle}>Concurrency limits</h2>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setLimitsOpen(false)}
+              {...{ 'data-testid': 'playbook-dashboard-limits-close' }}
+            >
+              Close
+            </button>
+          </div>
+          <PlaybookRunLimitsPanel
+            project={project}
+            canManage={canAdmin}
+            {...{ 'data-testid': 'playbook-dashboard-run-limits' }}
           />
         </section>
       ) : null}
