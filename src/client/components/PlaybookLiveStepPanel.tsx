@@ -30,6 +30,7 @@ import {
   stepFailureReason,
   useNow,
 } from './PlaybookStepDetailDrawer';
+import { PlaybookStepInputsView } from './PlaybookStepInputsView';
 import styles from './PlaybookLiveStepPanel.module.css';
 
 interface PlaybookLiveStepPanelProps {
@@ -48,6 +49,8 @@ interface PlaybookLiveStepPanelProps {
    * Fills its parent pane instead of floating over the run graph. Always expanded, with no close or
    * fill-page control. The Run Console uses this for its workspace.
    */
+  /** Raw node config from the version graph, used to display `${...}` bindings next to resolved inputs. */
+  stepConfig?: Record<string, unknown> | null;
   inline?: boolean;
   'data-testid'?: string;
 }
@@ -62,10 +65,11 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   expanded,
   onExpandedChange,
   onClose,
+  stepConfig = null,
   inline = false,
   'data-testid': testId = 'playbook-live-step-panel',
 }) => {
-  const [tab, setTab] = useState<'log' | 'details'>('log');
+  const [tab, setTab] = useState<'log' | 'inputs' | 'details'>('log');
   // A chat keeps the log and the input and output out of the way until the assignee asks for them.
   const [detailOpen, setDetailOpen] = useState(false);
   const live = LIVE_STATUSES.includes(step.status);
@@ -145,7 +149,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     return () => window.removeEventListener('keydown', shrink);
   }, [expanded, inline, maximized, onExpandedChange]);
 
-  const toggleDetail = (value: 'log' | 'details') => {
+  const toggleDetail = (value: 'log' | 'inputs' | 'details') => {
     if (detailOpen && tab === value) {
       setDetailOpen(false);
       return;
@@ -255,7 +259,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       Chat with the agent, then approve a result that passes its checks.
                     </p>
                     <div className={styles.detailToggles} role="group" aria-label="Show step detail">
-                      {([['log', 'Log'], ['details', 'Input and output']] as const).map(([value, label]) => (
+                      {([['log', 'Log'], ['inputs', 'Inputs & bindings'], ['details', 'Input and output']] as const).map(([value, label]) => (
                         <button
                           key={value}
                           type="button"
@@ -430,7 +434,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
             <div className={styles.main}>
               {chatting ? null : (
                 <div className={styles.tabs} role="tablist" aria-label="Step detail">
-                  {([['log', 'Log'], ['details', 'Input and output']] as const).map(([value, label]) => (
+                  {([['log', 'Log'], ['inputs', 'Inputs & bindings'], ['details', 'Input and output']] as const).map(([value, label]) => (
                     <button
                       key={value}
                       type="button"
@@ -448,6 +452,8 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
               <div className={styles.body}>
                 {tab === 'log' ? (
                   <StepLog key={step.id} project={project} runId={runId} step={step} suspension={suspension} />
+                ) : tab === 'inputs' ? (
+                  <PlaybookStepInputsView inputInline={step.inputInline} stepConfig={stepConfig} />
                 ) : (
                   <StepDetails key={step.id} project={project} runId={runId} step={step} suspension={suspension} />
                 )}

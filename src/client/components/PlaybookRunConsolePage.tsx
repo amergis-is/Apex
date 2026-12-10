@@ -270,6 +270,7 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
               suspension={suspension}
               report={report.report}
               reportStatus={reportStatus}
+              stepConfig={graph.nodes.find((node) => node.id === focus.stepId)?.config ?? null}
               expanded
               inline
               onExpandedChange={noop}
