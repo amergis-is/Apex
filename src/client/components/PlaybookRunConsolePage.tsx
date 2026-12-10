@@ -202,6 +202,29 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
               }}
             />
           )}
+          {focus ? (
+            <div
+              className={styles.banner}
+              role="region"
+              aria-label="Selected step summary"
+              {...{ 'data-testid': 'playbook-run-console-map-summary' }}
+            >
+              <span>
+                <strong>{focus.title ?? stepMeta(focus.stepType).title}</strong>
+                {' · '}
+                {stepStatusLabel(focus.status)}
+                {focus.startedAt ? ` · ${duration(focus.startedAt, focus.completedAt, now)}` : ''}
+              </span>
+              <button
+                type="button"
+                className={styles.toolbarButton}
+                onClick={() => setShowMap(false)}
+                {...{ 'data-testid': 'playbook-run-console-map-focus' }}
+              >
+                Focus workspace
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
