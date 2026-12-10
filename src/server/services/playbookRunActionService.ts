@@ -6,6 +6,7 @@ import {
   playbookStepRuns,
 } from '../db/schema';
 import { closeInteractiveThreads } from './playbookSteps/agentTaskChat';
+import { drainQueuedRunsAfterTerminal } from './playbookRunService';
 import { getUserPermissions } from './rbacService';
 import * as playbookEngine from './playbookEngine';
 import type {
@@ -62,6 +63,7 @@ interface ActionDependencies {
   getUserPermissions(userId: string, project: string): Promise<Set<string>>;
   cancelEngine(input: PlaybookCancelInput): Promise<void>;
   cancelRows(runId: string): Promise<boolean>;
+  drainAfterTerminal(project: string): void;
   prepareRetry(runId: string, stepRunId: string): Promise<boolean>;
   retryEngine(input: PlaybookRetryInput): Promise<playbookEngine.EngineOutcome>;
   restoreRetryable(runId: string, stepRunId: string, reason: string): Promise<void>;
@@ -233,6 +235,7 @@ const productionDependencies: ActionDependencies = {
   getUserPermissions,
   cancelEngine: playbookEngine.cancel,
   cancelRows,
+  drainAfterTerminal: drainQueuedRunsAfterTerminal,
   prepareRetry,
   retryEngine: playbookEngine.retry,
   restoreRetryable,
@@ -279,6 +282,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
       if (!(await dependencies.cancelRows(context.runId))) {
         throw new PlaybookRunActionConflictError('The run changed before cancellation completed.');
       }
+      dependencies.drainAfterTerminal(context.project);
       await closeInteractiveThreads(context.steps);
 
       console.info('playbook.run.cancelled', {

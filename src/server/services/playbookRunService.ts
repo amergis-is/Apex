@@ -330,6 +330,24 @@ export async function drainQueuedRuns(project: string): Promise<DrainedRun[]> {
   }
 }
 
+/**
+ * Called when a run leaves a capacity slot (completed, failed, or cancelled). Starts the oldest
+ * queued run for the project without making the caller wait. The reconciliation sweep stays the
+ * backstop if this call is lost.
+ */
+export function drainQueuedRunsAfterTerminal(project: string): void {
+  void (async () => {
+    const [queued] = await db
+      .select({ id: playbookRuns.id })
+      .from(playbookRuns)
+      .where(and(eq(playbookRuns.project, project), eq(playbookRuns.status, 'queued')))
+      .limit(1);
+    if (queued) await drainQueuedRunsSafely(project);
+  })().catch((error) => {
+    console.error(`Checking queued Playbook runs for ${project} failed.`, error);
+  });
+}
+
 /** Drains every project that has queued runs. Called from the reconciliation sweep. */
 export async function drainAllQueuedRuns(): Promise<void> {
   const rows = await db

@@ -153,7 +153,7 @@ On `PlaybookDashboardPage`, replace the static numbered `FlowOutline` list with 
 * Cancel works from `queued`. Cancelling clears `queued_at`, which the check constraint needs.
 * `startedAt` is set when the run starts, so queue wait does not count toward run duration.
 * Built: per-project overrides (`project_playbook_limits`, migration `20261209110000`, not run yet). `GET` and `PUT /api/playbooks/limits` read and set them. Overrides apply to the active cap, the human ceiling, and the queue cap. The transitioning cap stays global.
-* Not built, deferred: a promotion hook on every terminal transition (the sweep covers it within about a minute).
+* Built: a run that completes, fails, or is cancelled starts the oldest queued run for its project at once (fire-and-forget; one check query when nothing is queued). Expiry stays on the sweep, which is the backstop for every path.
 * Accepted gap: a run that resumes after a park is not admission-checked, so it can briefly push `running` over `5`. The resume is one engine tick, so the pool impact is small. `build.promoted` still fires at queue time. `active-run-cap` is no longer raised; the kind stays in the union so existing branches still compile.
 
 **Implementation findings (added before coding, from reading the start path):**
