@@ -3774,6 +3774,8 @@ export const playbookSharedTemplates = pgTable('playbook_shared_templates', {
   sourceProject: text('source_project').notNull(),
   sourceDefinitionId: uuid('source_definition_id'),
   sourceVersionNumber: integer('source_version_number'),
+  moduleTags: text('module_tags').array().notNull().default(sql`'{}'::text[]`),
+  showcaseOptIn: boolean('showcase_opt_in').notNull().default(true),
   createdBy: text('created_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),

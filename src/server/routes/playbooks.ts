@@ -143,6 +143,7 @@ import {
   PlaybookRunLimitsError,
   updatePlaybookRunLimits,
 } from '../services/playbookRunLimitsService';
+import { listPlaybookShowcase } from '../services/playbookShowcaseService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -351,6 +352,19 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req)!;
     res.json(await playbookSpendPolicyService.getPolicy(project));
+  },
+);
+
+/** Cross-team Playbook showcase with sanitized metadata and aggregated 30-day metrics. */
+router.get(
+  '/showcase',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const moduleFilter = typeof req.query.module === 'string' ? req.query.module : undefined;
+    const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : undefined;
+    const items = await listPlaybookShowcase({ module: moduleFilter, limit });
+    res.json({ items });
   },
 );
 
