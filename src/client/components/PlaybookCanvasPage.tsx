@@ -299,12 +299,26 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     const position = rightmost
       ? { x: rightmost.x + NEW_STEP_OFFSET_X, y: rightmost.y }
       : { x: 80, y: 160 };
-    setPositions((current) => ({ ...current, [id]: position }));
     const config = initialStepConfig(stepType);
-    setGraph((current) => ({
-      ...current,
-      nodes: [...current.nodes, { id, stepType, ...(Object.keys(config).length ? { config } : {}) }],
-    }));
+    if (stepType === 'foreach' || stepType === 'until') {
+      const endId = newPlaybookNodeId('loop-end', [...graph.nodes.map((node) => node.id), id]);
+      const endPosition = { x: position.x + NEW_STEP_OFFSET_X, y: position.y };
+      setPositions((current) => ({ ...current, [id]: position, [endId]: endPosition }));
+      setGraph((current) => ({
+        nodes: [
+          ...current.nodes,
+          { id, stepType, ...(Object.keys(config).length ? { config } : {}) },
+          { id: endId, stepType: 'loop-end', config: { loopStartId: id } },
+        ],
+        edges: [...current.edges, { from: id, to: endId }],
+      }));
+    } else {
+      setPositions((current) => ({ ...current, [id]: position }));
+      setGraph((current) => ({
+        ...current,
+        nodes: [...current.nodes, { id, stepType, ...(Object.keys(config).length ? { config } : {}) }],
+      }));
+    }
     setLayoutDirty(true);
     recordUsage([stepType]);
     setDryRunOpen(false);
