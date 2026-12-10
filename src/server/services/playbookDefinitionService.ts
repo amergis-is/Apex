@@ -445,17 +445,16 @@ function assertExpectedRevision(
 }
 
 /**
- * Notification rules every new Playbook starts with (Part 4 item #5). The owner gets a Teams and
- * in-app notice when a gate waits. Authors can change or remove the rule.
+ * Notification rules every new Playbook starts with (Part 4 item #5). Authors can change or remove
+ * them. `run_expired` names the initiator only: the plan's "pending assignee" is not a recipient
+ * kind yet. `run_completed` stays in-app only, so Teams is not noisy by default.
  */
 const DEFAULT_NOTIFICATION_RULES: PlaybookNotificationRuleInput[] = [
-  {
-    eventKind: 'gate_waiting',
-    recipientKind: 'owner',
-    recipientTarget: null,
-    channels: ['in_app', 'teams'],
-    enabled: true,
-  },
+  { eventKind: 'gate_waiting', recipientKind: 'owner', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_failed', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_failed', recipientKind: 'owner', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_expired', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_completed', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app'], enabled: true },
 ];
 
 /**

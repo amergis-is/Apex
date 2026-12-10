@@ -1,5 +1,5 @@
 /**
- * Part 4 item #5: a new Playbook starts with one notification rule. The owner gets a gate notice
+ * Part 4 item #5: a new Playbook starts with the plan's default notification rules. The owner gets a gate notice
  * in-app and in Teams. The rule is written in the same transaction as the definition.
  */
 const insertedRows: Array<{ table: unknown; values: unknown }> = [];
@@ -70,7 +70,7 @@ beforeEach(() => {
 });
 
 describe('default notification rules for a new Playbook', () => {
-  it('seeds one gate_waiting rule for the owner, in-app and Teams, on the new definition', async () => {
+  it('seeds the plan defaults on the new definition', async () => {
     returningQueue.push([DEFINITION], [DRAFT]);
 
     await createDefinition({
@@ -84,15 +84,20 @@ describe('default notification rules for a new Playbook', () => {
     const ruleInsert = insertedRows.find(
       (row) => (row.table as { name: string }).name === 'notification_rules',
     );
+    const rule = (eventKind: string, recipientKind: string, channels: string[]) => ({
+      definitionId: DEFINITION.id,
+      eventKind,
+      recipientKind,
+      recipientTarget: null,
+      channels,
+      enabled: true,
+    });
     expect(ruleInsert?.values).toEqual([
-      {
-        definitionId: DEFINITION.id,
-        eventKind: 'gate_waiting',
-        recipientKind: 'owner',
-        recipientTarget: null,
-        channels: ['in_app', 'teams'],
-        enabled: true,
-      },
+      rule('gate_waiting', 'owner', ['in_app', 'teams']),
+      rule('run_failed', 'initiator', ['in_app', 'teams']),
+      rule('run_failed', 'owner', ['in_app', 'teams']),
+      rule('run_expired', 'initiator', ['in_app', 'teams']),
+      rule('run_completed', 'initiator', ['in_app']),
     ]);
   });
 
@@ -111,3 +116,4 @@ describe('default notification rules for a new Playbook', () => {
     expect(result.draft.id).toBe(DRAFT.id);
   });
 });
+
