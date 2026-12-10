@@ -128,6 +128,12 @@ const KNOWN_STEPS: Record<string, Omit<PlaybookStepMeta, 'stepType'>> = {
     group: 'Logic',
     icon: RefreshCw,
   },
+  'loop-end': {
+    title: 'End loop',
+    description: 'Closes a For each or Repeat until loop block.',
+    group: 'Logic',
+    icon: RefreshCw,
+  },
   'apex-action': {
     title: 'Apex action',
     description: 'Create or comment on work items, or approve a document.',

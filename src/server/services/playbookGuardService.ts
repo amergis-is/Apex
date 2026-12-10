@@ -685,6 +685,119 @@ export function assertCanvasConnection(graph: PlaybookGraph): void {
  * BR-006 makes it immutable — so re-deriving the same answer on every start would be waste that
  * also puts a graph walk on the run-start latency path.
  */
+/**
+ * Validates SESE (Single-Entry Single-Exit) loop regions defined by `foreach`/`until` + `loop-end`
+ * pairs (Part 4, Item #3). Keeps the graph a strict DAG while allowing multi-step loop bodies.
+ */
+export function assertLoopRegionsValid(graph: PlaybookGraph): void {
+  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const loopEnds = graph.nodes.filter((node) => node.stepType === 'loop-end');
+  if (loopEnds.length === 0) return;
+
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
+  for (const node of graph.nodes) {
+    outgoing.set(node.id, []);
+    incoming.set(node.id, []);
+  }
+  for (const edge of graph.edges) {
+    outgoing.get(edge.from)?.push(edge.to);
+    incoming.get(edge.to)?.push(edge.from);
+  }
+
+  const endByStart = new Map<string, string>();
+
+  for (const endNode of loopEnds) {
+    const startId = typeof endNode.config?.loopStartId === 'string' ? endNode.config.loopStartId : '';
+    const startNode = nodesById.get(startId);
+    if (!startNode || (startNode.stepType !== 'foreach' && startNode.stepType !== 'until')) {
+      throw new PlaybookGuardViolationError(
+        'loop',
+        `Loop end "${endNode.id}" must reference an existing foreach or until step via loopStartId.`,
+      );
+    }
+    if (endByStart.has(startId)) {
+      throw new PlaybookGuardViolationError(
+        'loop',
+        `Loop "${startId}" has more than one loop-end step.`,
+      );
+    }
+    endByStart.set(startId, endNode.id);
+
+    // Collect interior nodes reachable from startId without passing through endNode.id.
+    const body = new Set<string>();
+    const queue = [...(outgoing.get(startId) ?? [])];
+    let reachesEnd = false;
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (current === endNode.id) {
+        reachesEnd = true;
+        continue;
+      }
+      if (body.has(current)) continue;
+      body.add(current);
+      for (const next of outgoing.get(current) ?? []) {
+        queue.push(next);
+      }
+    }
+
+    if (!reachesEnd) {
+      throw new PlaybookGuardViolationError(
+        'loop',
+        `Loop end "${endNode.id}" is not reachable from loop start "${startId}".`,
+      );
+    }
+
+    // Single-Exit: every interior node must be able to reach endNode.id (no escaping branches).
+    const canReachEnd = new Set<string>([endNode.id]);
+    const revQueue = [endNode.id];
+    while (revQueue.length > 0) {
+      const current = revQueue.shift()!;
+      for (const prev of incoming.get(current) ?? []) {
+        if (prev === startId || canReachEnd.has(prev)) continue;
+        if (body.has(prev)) {
+          canReachEnd.add(prev);
+          revQueue.push(prev);
+        }
+      }
+    }
+    for (const interiorId of body) {
+      if (!canReachEnd.has(interiorId)) {
+        throw new PlaybookGuardViolationError(
+          'loop',
+          `Step "${interiorId}" inside loop "${startId}" exits without passing through "${endNode.id}".`,
+        );
+      }
+    }
+
+    // Single-Entry: no edge from outside the loop may enter an interior node directly.
+    for (const interiorId of body) {
+      for (const prev of incoming.get(interiorId) ?? []) {
+        if (prev !== startId && !body.has(prev)) {
+          throw new PlaybookGuardViolationError(
+            'loop',
+            `Step "${interiorId}" inside loop "${startId}" cannot be entered from outside step "${prev}".`,
+          );
+        }
+      }
+    }
+
+    // Disallow nested loops in v1.
+    for (const interiorId of body) {
+      const interior = nodesById.get(interiorId);
+      if (
+        interior
+        && (interior.stepType === 'foreach' || interior.stepType === 'until' || interior.stepType === 'loop-end')
+      ) {
+        throw new PlaybookGuardViolationError(
+          'loop',
+          `Nested loops are not supported in v1 ("${interiorId}" inside loop "${startId}").`,
+        );
+      }
+    }
+  }
+}
+
 export function assertGraphWithinGuards(graph: PlaybookGraph): void {
   const { maxStepsPerRun, maxAgentStepsPerRun } = PLAYBOOK_GUARD_LIMITS;
 
@@ -705,6 +818,7 @@ export function assertGraphWithinGuards(graph: PlaybookGraph): void {
 
   assertEdgesReferenceSteps(graph);
   assertGraphTopologyGuards(graph);
+  assertLoopRegionsValid(graph);
 
   assertGraphStepsResolvable(graph);
   assertBindingsResolvable(graph);

@@ -20,7 +20,7 @@ import { executeInterviewStep } from './interviewAdapter';
 import { executeApexActionStep } from './apexActionAdapter';
 import { executeCloudAgentStep } from './cloudAgentAdapter';
 import { executeJoinStep } from './joinAdapter';
-import { executeForeachStep, executeUntilStep } from './loopAdapters';
+import { executeForeachStep, executeLoopEndStep, executeUntilStep } from './loopAdapters';
 import { executeBuildStep } from './buildAdapter';
 import { executeConnectorStep } from './connectorAdapter';
 import { getUserPermissions } from '../rbacService';
@@ -49,6 +49,7 @@ const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   join: executeJoinStep,
   foreach: executeForeachStep,
   until: executeUntilStep,
+  'loop-end': executeLoopEndStep,
   build: executeBuildStep,
 };
 

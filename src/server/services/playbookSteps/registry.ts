@@ -351,6 +351,16 @@ const UNTIL_INPUT_SCHEMA = LOOP_INPUT_SCHEMA.extend({
   iteration: z.number().int().nonnegative(),
 });
 
+const LOOP_END_INPUT_SCHEMA = z.object({
+  loopStartId: z.string().min(1),
+  iterations: z.number().int().nonnegative().optional(),
+});
+
+const LOOP_END_OUTPUT_SCHEMA = z.object({
+  loopStartId: z.string().min(1),
+  iterations: z.number().int().nonnegative(),
+});
+
 const LOOP_OUTPUT_SCHEMA = z.object({
   iterations: z.number().int().nonnegative(),
   /** False once an until condition is met. Absent on foreach, which uses `iterations`. */
@@ -545,6 +555,16 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     requiredPermissions: ['playbooks:run'],
     inputSchema: UNTIL_INPUT_SCHEMA,
     outputSchema: LOOP_OUTPUT_SCHEMA,
+  },
+  {
+    stepType: 'loop-end',
+    schemaVersion: 1,
+    canSuspend: false,
+    isAgentStep: false,
+    sideEffect: 'read',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: LOOP_END_INPUT_SCHEMA,
+    outputSchema: LOOP_END_OUTPUT_SCHEMA,
   },
   {
     stepType: 'build',
@@ -913,6 +933,7 @@ export function validateStepTypeRegistry(
     'join',
     'foreach',
     'until',
+    'loop-end',
     'build',
   ];
   const missing = expected.filter((stepType) => !registry.has(stepType));

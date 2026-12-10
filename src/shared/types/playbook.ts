@@ -134,7 +134,7 @@ export type PlaybookSuspendReason = 'approval_gate' | 'agent_run' | 'interview' 
  * union would put the vocabulary in two places and make adding a fourth a shared-types change.
  */
 /** Flow steps and connectors say what they are on the canvas, so they do not need a title. */
-export const PLAYBOOK_UNTITLED_STEP_TYPES: readonly string[] = ['branch', 'join', 'foreach', 'until', 'connector'];
+export const PLAYBOOK_UNTITLED_STEP_TYPES: readonly string[] = ['branch', 'join', 'foreach', 'until', 'loop-end', 'connector'];
 
 export function playbookStepNeedsTitle(stepType: string): boolean {
   return !PLAYBOOK_UNTITLED_STEP_TYPES.includes(stepType);
@@ -795,10 +795,10 @@ export const playbookAssignedToMeHref = (runId?: string): string =>
  * prevent.
  */
 export const PLAYBOOK_GUARD_LIMITS = {
-  /** Publish-time. */
-  maxStepsPerRun: 20,
-  /** Publish-time. Agent steps cost far more than the others, so they get a tighter ceiling. */
-  maxAgentStepsPerRun: 10,
+  /** Publish-time. Raised to 40 in Part 4 alongside maxAgentStepsPerRun: 20 for gated loop blocks. */
+  maxStepsPerRun: 40,
+  /** Publish-time. Raised to 20 in Part 4 to accommodate multi-agent SESE loop blocks. */
+  maxAgentStepsPerRun: 20,
   /** Publish-time. One means no fan-out at all in Phase 0 — a linear graph. */
   maxFanOutWidth: 1,
   /**
