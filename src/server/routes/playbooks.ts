@@ -522,7 +522,12 @@ router.post(
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
-    const body = (req.body ?? {}) as { name?: unknown; summary?: unknown };
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      summary?: unknown;
+      moduleTags?: unknown;
+      showcaseOptIn?: unknown;
+    };
     if (
       (body.name !== undefined && typeof body.name !== 'string')
       || (body.summary !== undefined && typeof body.summary !== 'string')
@@ -537,6 +542,10 @@ router.post(
         actorUserId,
         name: body.name as string | undefined,
         summary: body.summary as string | undefined,
+        moduleTags: Array.isArray(body.moduleTags)
+          ? body.moduleTags.filter((item): item is string => typeof item === 'string')
+          : undefined,
+        showcaseOptIn: typeof body.showcaseOptIn === 'boolean' ? body.showcaseOptIn : undefined,
       });
       res.status(201).json(shared);
     } catch (error) {

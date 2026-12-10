@@ -5,6 +5,11 @@
  */
 import React, { useState } from 'react';
 import { CheckCircle2, LayoutTemplate } from 'lucide-react';
+import {
+  PLAYBOOK_SHOWCASE_MODULES,
+  PLAYBOOK_SHOWCASE_MODULE_LABELS,
+  type PlaybookShowcaseModule,
+} from '../../shared/types/playbookShowcase';
 import { useSharePlaybookAsTemplate } from '../hooks/usePlaybookTemplates';
 import styles from './PlaybookShareTemplatePanel.module.css';
 
@@ -28,6 +33,14 @@ export const PlaybookShareTemplatePanel: React.FC<PlaybookShareTemplatePanelProp
   const share = useSharePlaybookAsTemplate(project, definitionId);
   const [name, setName] = useState(defaultName);
   const [summary, setSummary] = useState(defaultSummary);
+  const [moduleTags, setModuleTags] = useState<PlaybookShowcaseModule[]>([]);
+  const [showcaseOptIn, setShowcaseOptIn] = useState(true);
+
+  const toggleModule = (mod: PlaybookShowcaseModule) => {
+    setModuleTags((current) =>
+      current.includes(mod) ? current.filter((item) => item !== mod) : [...current, mod],
+    );
+  };
 
   if (share.isSuccess) {
     return (
@@ -86,13 +99,47 @@ export const PlaybookShareTemplatePanel: React.FC<PlaybookShareTemplatePanelProp
           data-testid="playbook-share-template-summary"
         />
       </label>
+      <fieldset className={styles.field}>
+        <legend>Applicable modules (optional)</legend>
+        <div>
+          {PLAYBOOK_SHOWCASE_MODULES.map((mod) => (
+            <label key={mod}>
+              <input
+                type="checkbox"
+                checked={moduleTags.includes(mod)}
+                onChange={() => toggleModule(mod)}
+                {...{ 'data-testid': `playbook-share-template-module-${mod}` }}
+              />
+              {' '}
+              {PLAYBOOK_SHOWCASE_MODULE_LABELS[mod]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <label className={styles.field}>
+        <input
+          type="checkbox"
+          checked={showcaseOptIn}
+          onChange={(event) => setShowcaseOptIn(event.target.checked)}
+          {...{ 'data-testid': 'playbook-share-template-showcase-opt-in' }}
+        />
+        {' '}
+        Include in cross-team Showcase with aggregated 30-day metrics
+      </label>
       {share.isError ? <p role="alert" className={styles.error}>{share.error.message}</p> : null}
       <div className={styles.actions}>
         <button
           type="button"
           className={styles.primary}
           disabled={share.isPending || !name.trim()}
-          onClick={() => share.mutate({ name: name.trim(), summary: summary.trim() })}
+          onClick={() =>
+            share.mutate({
+              name: name.trim(),
+              summary: summary.trim(),
+              moduleTags,
+              showcaseOptIn,
+            })
+          }
           data-testid="playbook-share-template-submit"
         >
           {share.isPending ? 'Sharing…' : 'Share template'}
