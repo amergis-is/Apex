@@ -45,3 +45,57 @@ export function focusedStep(
   if (picked) return picked;
   return attentionStep(run) ?? run.steps[run.steps.length - 1] ?? null;
 }
+
+const LOOP_PASS_RE = /^(.+)#(\d+)$/;
+
+export interface TimelineSingleEntry {
+  kind: 'single';
+  step: PlaybookStepRun;
+  index: number;
+}
+
+export interface TimelineLoopPass {
+  passNumber: number;
+  steps: Array<{ step: PlaybookStepRun; index: number }>;
+}
+
+export interface TimelineLoopGroupEntry {
+  kind: 'loop-group';
+  key: string;
+  passes: TimelineLoopPass[];
+}
+
+export type TimelineEntry = TimelineSingleEntry | TimelineLoopGroupEntry;
+
+/**
+ * Groups consecutive loop-pass step runs (`stepId#k`) into a single collapsible/selectable loop
+ * group so multi-iteration runs do not flood the Run Console timeline (Part 4, Items #1 & #3).
+ */
+export function groupTimelineSteps(steps: readonly PlaybookStepRun[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  let currentGroup: TimelineLoopGroupEntry | null = null;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    const match = LOOP_PASS_RE.exec(step.stepId);
+    if (!match) {
+      currentGroup = null;
+      entries.push({ kind: 'single', step, index: i + 1 });
+      continue;
+    }
+
+    const passNumber = Number(match[2]);
+    if (!currentGroup) {
+      currentGroup = { kind: 'loop-group', key: `loop-${step.id}`, passes: [] };
+      entries.push(currentGroup);
+    }
+    let pass = currentGroup.passes.find((p) => p.passNumber === passNumber);
+    if (!pass) {
+      pass = { passNumber, steps: [] };
+      currentGroup.passes.push(pass);
+    }
+    pass.steps.push({ step, index: i + 1 });
+  }
+
+  return entries;
+}

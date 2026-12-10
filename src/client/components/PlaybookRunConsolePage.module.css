@@ -254,6 +254,47 @@
   min-height: 0;
 }
 
+.loopGroup {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.passBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.passButton {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.passButtonActive {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--on-accent, #fff);
+}
+
+.loopPassSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 @media (max-width: 800px) {
   .body {
     grid-template-columns: minmax(0, 1fr);

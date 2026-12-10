@@ -28,7 +28,12 @@ import {
   reportText,
   type ApprovalReportSource,
 } from '../utils/playbookApprovalReport';
-import { WAITING_ON_LABEL, attentionStep, focusedStep } from './playbookRunConsoleModel';
+import {
+  WAITING_ON_LABEL,
+  attentionStep,
+  focusedStep,
+  groupTimelineSteps,
+} from './playbookRunConsoleModel';
 import styles from './PlaybookRunConsolePage.module.css';
 
 const EMPTY_GRAPH: PlaybookGraph = { nodes: [], edges: [] };
@@ -60,6 +65,7 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
   usePlaybookRunInvalidation(project, runId, true);
 
   const [selectedStepRunId, setSelectedStepRunId] = useState<string | null>(null);
+  const [selectedPassByGroup, setSelectedPassByGroup] = useState<Record<string, number>>({});
   const [showMap, setShowMap] = useState(false);
 
   const definitionId = run.data?.definitionId ?? null;
@@ -235,27 +241,94 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
             <p className={styles.empty}>This run has no steps yet.</p>
           ) : (
             <ol className={styles.timeline}>
-              {steps.map((step, index) => (
-                <li key={step.id}>
-                  <button
-                    type="button"
-                    className={styles.timelineItem}
-                    data-status={step.status}
-                    aria-current={focus?.id === step.id ? 'step' : undefined}
-                    onClick={() => openStep(step.id)}
-                    {...{ 'data-testid': 'playbook-run-console-step' }}
+              {groupTimelineSteps(steps).map((entry) => {
+                if (entry.kind === 'single') {
+                  const { step, index } = entry;
+                  return (
+                    <li key={step.id}>
+                      <button
+                        type="button"
+                        className={styles.timelineItem}
+                        data-status={step.status}
+                        aria-current={focus?.id === step.id ? 'step' : undefined}
+                        onClick={() => openStep(step.id)}
+                        {...{ 'data-testid': 'playbook-run-console-step' }}
+                      >
+                        <span className={styles.stepIndex}>{index}</span>
+                        <span className={styles.stepText}>
+                          <span className={styles.stepTitle}>{step.title ?? stepMeta(step.stepType).title}</span>
+                          <span className={styles.stepMeta}>
+                            <StatusIcon status={step.status} size={12} /> {stepStatusLabel(step.status)}
+                            {step.startedAt ? ` · ${duration(step.startedAt, step.completedAt, now)}` : ''}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                }
+
+                const focusedPass = entry.passes.find((p) =>
+                  p.steps.some((item) => item.step.id === focus?.id),
+                )?.passNumber;
+                const activePassNumber =
+                  selectedPassByGroup[entry.key]
+                  ?? focusedPass
+                  ?? entry.passes[entry.passes.length - 1]?.passNumber;
+                const activePass =
+                  entry.passes.find((p) => p.passNumber === activePassNumber) ?? entry.passes[0];
+
+                return (
+                  <li
+                    key={entry.key}
+                    className={styles.loopGroup}
+                    {...{ 'data-testid': 'playbook-run-console-loop-group' }}
                   >
-                    <span className={styles.stepIndex}>{index + 1}</span>
-                    <span className={styles.stepText}>
-                      <span className={styles.stepTitle}>{step.title ?? stepMeta(step.stepType).title}</span>
-                      <span className={styles.stepMeta}>
-                        <StatusIcon status={step.status} size={12} /> {stepStatusLabel(step.status)}
-                        {step.startedAt ? ` · ${duration(step.startedAt, step.completedAt, now)}` : ''}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    <div className={styles.passBar} role="tablist" aria-label="Loop passes">
+                      {entry.passes.map((pass) => (
+                        <button
+                          key={pass.passNumber}
+                          type="button"
+                          role="tab"
+                          aria-selected={pass.passNumber === activePass?.passNumber}
+                          className={`${styles.passButton} ${pass.passNumber === activePass?.passNumber ? styles.passButtonActive : ''}`}
+                          onClick={() =>
+                            setSelectedPassByGroup((prev) => ({
+                              ...prev,
+                              [entry.key]: pass.passNumber,
+                            }))
+                          }
+                          {...{ 'data-testid': `playbook-run-console-loop-pass-${pass.passNumber}` }}
+                        >
+                          Pass {pass.passNumber}
+                        </button>
+                      ))}
+                    </div>
+                    <ol className={styles.loopPassSteps}>
+                      {(activePass?.steps ?? []).map(({ step, index }) => (
+                        <li key={step.id}>
+                          <button
+                            type="button"
+                            className={styles.timelineItem}
+                            data-status={step.status}
+                            aria-current={focus?.id === step.id ? 'step' : undefined}
+                            onClick={() => openStep(step.id)}
+                            {...{ 'data-testid': 'playbook-run-console-step' }}
+                          >
+                            <span className={styles.stepIndex}>{index}</span>
+                            <span className={styles.stepText}>
+                              <span className={styles.stepTitle}>{step.title ?? stepMeta(step.stepType).title}</span>
+                              <span className={styles.stepMeta}>
+                                <StatusIcon status={step.status} size={12} /> {stepStatusLabel(step.status)}
+                                {step.startedAt ? ` · ${duration(step.startedAt, step.completedAt, now)}` : ''}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </li>
+                );
+              })}
             </ol>
           )}
         </nav>
