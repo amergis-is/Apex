@@ -6664,6 +6664,39 @@ export class AzureDevOpsService {
     return { id: wi.id, url: `${orgUrl}/${encodeURIComponent(this.project)}/_workitems/edit/${wi.id}` };
   }
 
+  /**
+   * Read-only lookup of a candidate Bug parent's area path, team project, and work item type.
+   * Returns `null` if the work item does not exist (404) or has no fields.
+   */
+  async getBugParentFields(
+    id: number,
+  ): Promise<{ areaPath: string; teamProject: string; workItemType: string } | null> {
+    const witApi = await this.connection.getWorkItemTrackingApi();
+    let wi: { fields?: Record<string, unknown> } | null | undefined;
+    try {
+      wi = await witApi.getWorkItem(
+        id,
+        ['System.AreaPath', 'System.TeamProject', 'System.WorkItemType'],
+        undefined,
+        undefined,
+        this.project,
+      );
+    } catch (error: unknown) {
+      if ((error as { statusCode?: number } | null)?.statusCode === 404) {
+        return null;
+      }
+      throw error;
+    }
+    if (!wi?.fields) {
+      return null;
+    }
+    return {
+      areaPath: String(wi.fields['System.AreaPath'] ?? ''),
+      teamProject: String(wi.fields['System.TeamProject'] ?? ''),
+      workItemType: String(wi.fields['System.WorkItemType'] ?? ''),
+    };
+  }
+
   /** The ids, among `ids`, of Test Cases that are in at least one Test Plan suite. */
   async listTestCasesInSuites(ids: number[]): Promise<Set<number>> {
     if (ids.length === 0) return new Set();
