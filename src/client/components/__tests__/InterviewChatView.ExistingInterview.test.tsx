@@ -1856,7 +1856,7 @@ describe('Copy interview link — FEAT-001', () => {
     renderExistingInterview('iv-1', undefined, { 'copy-interview-link': true });
 
     expect(screen.getByTestId('copy-interview-link-btn')).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Copy interview link' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy Link' })).toBeInTheDocument();
   });
 
   it('PBI-001 AC-3 VT-05 hides the button when the flag is off', () => {
