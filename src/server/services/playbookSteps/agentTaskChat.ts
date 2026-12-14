@@ -12,12 +12,13 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { skillNameFromPath } from '../../../shared/skillPaths';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns, playbookTeamsThreads } from '../../db/schema';
 import { enqueue } from '../agentRunLifecycleService';
-import { routeBackgroundWorkflow } from '../backgroundWorkflowRouter';
+import { durableInteractiveTurnService } from '../durableInteractiveTurnService';
 import { getDefaultModel } from '../appSettingsService';
-import { cancelRun, closeThread, createThread, getThread, prepareBackgroundWorkflowTurn } from '../chatAgentService';
+import { cancelRun, closeThread, createThread, getThread } from '../chatAgentService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { createNotification } from '../notificationService';
 import { sendTeamsProposal, sendTeamsText } from '../teamsBotService';
@@ -44,7 +45,6 @@ import type { PlaybookAgentRunPolicy } from '../../../shared/types/playbookExecu
 import { insertMessage } from '../chatThreadRepository';
 import { extractOutcome, promptWithOutcomes } from './agentOutcome';
 import { promptWithProposalInstruction } from './proposalMarker';
-import { promptWithHistory } from './agentTaskConversation';
 import { readV2ScorecardFiles } from './v2StepArtifacts';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import {
@@ -114,36 +114,34 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
   return isFeatureEnabled(V2_TRANSPORT_FLAG, { userId, project });
 }
 
-async function routeTurnThroughV2(input: {
+async function routeTurnThroughInteractive(input: {
   userId: string;
-  project: string;
   threadId: string;
+  message: string;
   prompt: string;
   model: string;
   skillContent: string;
   skillCompanions: Array<{ path: string; content: string }>;
   policy: PlaybookAgentRunPolicy;
 }): Promise<string | null> {
-  const decision = await routeBackgroundWorkflow({
+  const accepted = await durableInteractiveTurnService.admit({
+    turnId: randomUUID(),
+    threadId: input.threadId,
     userId: input.userId,
     workflowClass: 'playbook-step',
-    destinationRun: { runType: 'chat', runId: input.threadId, project: input.project },
-    agentRunId: randomUUID(),
-    threadId: input.threadId,
+    text: input.message,
+    promptOverride: input.prompt,
+    modelOverride: input.model,
+    frozenSkillOverride: {
+      name: skillNameFromPath(input.policy.skill.path) ?? 'playbook-skill',
+      path: input.policy.skill.path,
+      sha256: input.policy.skill.sha256,
+      content: input.skillContent,
+      ...(input.skillCompanions.length ? { companions: input.skillCompanions } : {}),
+    },
     playbookAgentPolicy: input.policy,
-    prepareWorker: async () => ({
-      ...(await prepareBackgroundWorkflowTurn(input.threadId, input.prompt)),
-      model: input.model,
-      skillPath: input.policy.skill.path,
-      skillContent: input.skillContent,
-      skillSha256: input.policy.skill.sha256,
-      skillCompanions: input.skillCompanions,
-      playbookAgentPolicy: input.policy,
-    }),
-    runInProcess: () => undefined,
-    reportRecoverablePreparationFailure: () => undefined,
   });
-  return decision.route === 'worker' ? decision.runId : null;
+  return accepted?.runId ?? null;
 }
 
 async function lastReply(threadId: string): Promise<{ text: string; outcome?: string } | null> {
@@ -508,15 +506,12 @@ async function launchInteractiveTurn(input: {
 
   let agentRunId: string | null = null;
   const viaV2 = await isV2TransportEnabled(input.userId, row.project);
-  const sentAt = nowIso();
   if (viaV2) {
-    // A V2 turn is a new agent with no memory, so it is given the chat so far.
-    const earlier = await getThread(threadId);
-    agentRunId = await routeTurnThroughV2({
+    agentRunId = await routeTurnThroughInteractive({
       userId: input.userId,
-      project: row.project,
       threadId,
-      prompt: promptWithHistory(prompt, earlier?.messages ?? []),
+      message,
+      prompt,
       model,
       skillContent,
       skillCompanions,
@@ -555,10 +550,6 @@ async function launchInteractiveTurn(input: {
     .returning({ id: playbookStepRuns.id });
   if (claimed.length === 0) {
     throw new AgentTaskChatError('A turn is already running.');
-  }
-  // The in-process path writes the assignee's message itself. A V2 worker does not.
-  if (viaV2) {
-    await recordThreadMessage(threadId, { id: stableMessageId(`${agentRunId}:prompt`), role: 'user', text: message, ts: sentAt });
   }
 }
 

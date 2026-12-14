@@ -15,6 +15,7 @@ jest.mock('../services/playbookSteps/v2StepArtifacts', () => ({
 }));
 
 import { cursorAgentCompletionOutput } from '../services/playbookSteps/cursorAgentCompletion';
+import { readV2ScorecardFiles } from '../services/playbookSteps/v2StepArtifacts';
 import {
   hydrateThread,
   isOutputWorkspaceReadable,
@@ -71,6 +72,25 @@ describe('cursorAgentCompletionOutput', () => {
     })).resolves.toEqual({
       agentRunId: 'agent-1',
       completedAt: '2026-09-24T12:00:00.000Z',
+    });
+  });
+
+  it('reads the persisted thread reply when an ai-runs-interactive run has no Blob manifest', async () => {
+    (readV2ScorecardFiles as jest.Mock).mockResolvedValueOnce({
+      scorecard: null,
+      reportMd: null,
+    });
+
+    await expect(cursorAgentCompletionOutput({
+      stepType: 'cursor-agent',
+      agentRunId: 'agent-1',
+      completedAt: '2026-09-24T12:00:00.000Z',
+      threadId: 'thread-1',
+    })).resolves.toEqual({
+      agentRunId: 'agent-1',
+      completedAt: '2026-09-24T12:00:00.000Z',
+      threadId: 'thread-1',
+      output: 'The cache key is stale.',
     });
   });
 });

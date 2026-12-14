@@ -14,10 +14,9 @@ const enqueue = jest.fn();
 jest.mock('../services/agentRunLifecycleService', () => ({ enqueue: (...a: unknown[]) => enqueue(...a) }));
 
 const createThread = jest.fn();
-const prepareBackgroundWorkflowTurn = jest.fn();
 jest.mock('../services/chatAgentService', () => ({
   createThread: (...a: unknown[]) => createThread(...a),
-  prepareBackgroundWorkflowTurn: (...a: unknown[]) => prepareBackgroundWorkflowTurn(...a),
+  getThread: jest.fn().mockResolvedValue(null),
 }));
 
 const isFeatureEnabled = jest.fn();
@@ -25,9 +24,11 @@ jest.mock('../services/featureFlagService', () => ({
   isFeatureEnabled: (...a: unknown[]) => isFeatureEnabled(...a),
 }));
 
-const routeBackgroundWorkflow = jest.fn();
-jest.mock('../services/backgroundWorkflowRouter', () => ({
-  routeBackgroundWorkflow: (...a: unknown[]) => routeBackgroundWorkflow(...a),
+const admitInteractiveTurn = jest.fn();
+jest.mock('../services/durableInteractiveTurnService', () => ({
+  durableInteractiveTurnService: {
+    admit: (...a: unknown[]) => admitInteractiveTurn(...a),
+  },
 }));
 
 const getSkillConfig = jest.fn();
@@ -242,10 +243,11 @@ describe('VT-12 — it does not wait for the agent', () => {
 describe('ai-runs-v2-transport', () => {
   beforeEach(() => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({
-      route: 'worker',
-      workspacePath: '/tmp/threads/thread-1',
+    admitInteractiveTurn.mockResolvedValue({
+      turnId: 'turn-1',
       runId: 'v2-run-1',
+      status: 'queued',
+      interactiveClass: 'agentic',
     });
   });
 
@@ -255,7 +257,7 @@ describe('ai-runs-v2-transport', () => {
     await executeCursorAgentStep(context());
 
     expect(enqueue).toHaveBeenCalled();
-    expect(routeBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(admitInteractiveTurn).not.toHaveBeenCalled();
   });
 
   it('keeps the V1 enqueue when the flag cannot be read', async () => {
@@ -264,22 +266,24 @@ describe('ai-runs-v2-transport', () => {
     await executeCursorAgentStep(context());
 
     expect(enqueue).toHaveBeenCalled();
-    expect(routeBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(admitInteractiveTurn).not.toHaveBeenCalled();
   });
 
-  it('routes the step as a playbook-step run with its own agent run id, and suspends on it', async () => {
+  it('routes the step onto ai-runs-interactive as a playbook-step turn and suspends on its run id', async () => {
     const outcome = await executeCursorAgentStep(context());
 
     expect(enqueue).not.toHaveBeenCalled();
-    expect(routeBackgroundWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(expect.objectContaining({
       userId: INITIATOR,
       workflowClass: 'playbook-step',
       threadId: 'thread-1',
-      destinationRun: { runType: 'chat', runId: 'thread-1', project: 'Apex' },
+      text: 'Summarise the design docs',
+      hidden: true,
+      modelOverride: 'claude-4',
     }));
-    const routed = routeBackgroundWorkflow.mock.calls[0][0];
-    expect(routed.agentRunId).toEqual(expect.any(String));
-    expect(routed.agentRunId).not.toBe('thread-1');
+    const admitted = admitInteractiveTurn.mock.calls[0][0];
+    expect(admitted.turnId).toEqual(expect.any(String));
+    expect(admitted.turnId).not.toBe('thread-1');
     expect(suspendStepRun).toHaveBeenCalledWith(expect.objectContaining({
       stepRunId: 'step-run-1',
       agentRunId: 'v2-run-1',
@@ -287,52 +291,23 @@ describe('ai-runs-v2-transport', () => {
     expect(outcome).toEqual(expect.objectContaining({ kind: 'suspended', agentRunId: 'v2-run-1' }));
   });
 
-  it('prepares the worker turn with the step prompt and its resolved model', async () => {
-    prepareBackgroundWorkflowTurn.mockResolvedValue({
-      prompt: 'framed prompt',
-      model: 'thread-model',
-      skillPath: ALLOWED_SKILL,
-      projectId: 'Apex',
-      threadWorkspacePath: '/tmp/threads/thread-1',
-    });
-
+  it('freezes the pinned Skill bytes and capability policy into the interactive turn specification', async () => {
     await executeCursorAgentStep(context());
-    const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
-    const policy = routeBackgroundWorkflow.mock.calls[0][0].playbookAgentPolicy;
+    const admitted = admitInteractiveTurn.mock.calls[0][0];
 
-    expect(prepareBackgroundWorkflowTurn).toHaveBeenCalledWith('thread-1', 'Summarise the design docs');
-    expect(prepared.model).toBe('claude-4');
-    expect(prepared.skillSha256).toBe(policy.skill.sha256);
-    expect(prepared.skillContent.length).toBeGreaterThan(0);
+    expect(admitted.modelOverride).toBe('claude-4');
+    expect(admitted.playbookAgentPolicy).toBeDefined();
+    expect(admitted.frozenSkillOverride.path).toBe(admitted.playbookAgentPolicy.skill.path);
+    expect(admitted.frozenSkillOverride.sha256).toBe(admitted.playbookAgentPolicy.skill.sha256);
+    expect(admitted.frozenSkillOverride.content.length).toBeGreaterThan(0);
   });
 
-  it('binds the V2 Skill to the bytes the policy hashed, not the catalog copy', async () => {
-    const catalogSkill = '# catalog skill that must not win';
-    prepareBackgroundWorkflowTurn.mockResolvedValue({
-      prompt: `framed prompt\n\n${catalogSkill}`,
-      model: 'thread-model',
-      skillPath: 'catalog/SKILL.md',
-      skillContent: catalogSkill,
-      skillSha256: 'c'.repeat(64),
-      projectId: 'Apex',
-      threadWorkspacePath: '/tmp/threads/thread-1',
-    });
-
-    await executeCursorAgentStep(context());
-    const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
-    const policy = routeBackgroundWorkflow.mock.calls[0][0].playbookAgentPolicy;
-
-    expect(prepared.skillPath).toBe(policy.skill.path);
-    expect(prepared.skillContent).not.toBe(catalogSkill);
-    expect(prepared.skillSha256).toBe(policy.skill.sha256);
-    expect(prepared.prompt).not.toContain(catalogSkill);
-    expect(prepared.prompt).toContain(prepared.skillContent);
-  });
-
-  it('fails the step as retryable instead of running in process when V2 cannot prepare', async () => {
-    routeBackgroundWorkflow.mockImplementation(async (input: { runInProcess(): unknown }) => {
-      input.runInProcess();
-      return { route: 'in-process', reason: 'materialization-unavailable', fallbackStarted: true };
+  it('fails the step as retryable instead of running in process when interactive admission returns no run id', async () => {
+    admitInteractiveTurn.mockResolvedValue({
+      turnId: 'turn-1',
+      runId: '',
+      status: 'failed',
+      interactiveClass: 'agentic',
     });
 
     const outcome = await executeCursorAgentStep(context());

@@ -21,9 +21,10 @@
  * concurrent agent steps in one Playbook sharing a thread would collide.
  */
 import { randomUUID } from 'node:crypto';
-import { createThread, getThread, prepareBackgroundWorkflowTurn } from '../chatAgentService';
+import { skillNameFromPath } from '../../../shared/skillPaths';
+import { createThread, getThread } from '../chatAgentService';
 import { enqueue } from '../agentRunLifecycleService';
-import { routeBackgroundWorkflow } from '../backgroundWorkflowRouter';
+import { durableInteractiveTurnService } from '../durableInteractiveTurnService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { getSkillConfig } from '../projectSettingsService';
 import { getDefaultModel } from '../appSettingsService';
@@ -81,45 +82,12 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
 }
 
 /**
- * Admits the step's agent run on the V2 document lane and returns its run id, or null when the
- * router did not reach a worker. The router's in-process fallback is a no-op here: running the
- * agent on App Service would hide a V2 failure, so the caller fails the step as retryable instead.
+ * Admits the step's agent run on the fast interactive container (`ai-runs-interactive`) and
+ * returns its run id. App Service freezes the pinned Skill bytes, companions, and capability
+ * policy into the durable interactive specification so the container holds no policy defaults.
  */
-/**
- * The V2 specification must carry the same Skill bytes the policy was hashed from.
- * `prepareBackgroundWorkflowTurn` loads a catalog copy, and that copy can differ from the
- * App Service file the policy already pinned. The worker then refuses the run.
- */
-function bindPolicySkill<T extends { prompt: string; skillContent?: string }>(
-  prepared: T,
-  skillContent: string,
-  policy: PlaybookAgentRunPolicy,
-  skillCompanions: Array<{ path: string; content: string }>,
-): T & {
-  skillPath: string;
-  skillContent: string;
-  skillSha256: string;
-  skillCompanions?: Array<{ path: string; content: string }>;
-} {
-  const catalogSkill = prepared.skillContent;
-  const prompt = catalogSkill
-    && catalogSkill !== skillContent
-    && prepared.prompt.includes(catalogSkill)
-    ? prepared.prompt.replace(catalogSkill, skillContent)
-    : prepared.prompt;
-  return {
-    ...prepared,
-    prompt,
-    skillPath: policy.skill.path,
-    skillContent,
-    skillSha256: policy.skill.sha256,
-    ...(skillCompanions.length ? { skillCompanions } : {}),
-  };
-}
-
-async function routeStepThroughV2(input: {
+async function routeStepThroughInteractive(input: {
   userId: string;
-  project: string;
   threadId: string;
   prompt: string;
   model: string;
@@ -127,28 +95,24 @@ async function routeStepThroughV2(input: {
   skillCompanions: Array<{ path: string; content: string }>;
   policy: PlaybookAgentRunPolicy;
 }): Promise<string | null> {
-  const decision = await routeBackgroundWorkflow({
+  const accepted = await durableInteractiveTurnService.admit({
+    turnId: randomUUID(),
+    threadId: input.threadId,
     userId: input.userId,
     workflowClass: 'playbook-step',
-    destinationRun: { runType: 'chat', runId: input.threadId, project: input.project },
-    // The validation thread is reused across Playbook runs and retries; the terminal-event
-    // listener correlates on this id, so each step needs its own.
-    agentRunId: randomUUID(),
-    threadId: input.threadId,
+    text: input.prompt,
+    hidden: true,
+    modelOverride: input.model,
+    frozenSkillOverride: {
+      name: skillNameFromPath(input.policy.skill.path) ?? 'playbook-skill',
+      path: input.policy.skill.path,
+      sha256: input.policy.skill.sha256,
+      content: input.skillContent,
+      ...(input.skillCompanions.length ? { companions: input.skillCompanions } : {}),
+    },
     playbookAgentPolicy: input.policy,
-    prepareWorker: async () => bindPolicySkill(
-      {
-        ...(await prepareBackgroundWorkflowTurn(input.threadId, input.prompt)),
-        model: input.model,
-      },
-      input.skillContent,
-      input.policy,
-      input.skillCompanions,
-    ),
-    runInProcess: () => undefined,
-    reportRecoverablePreparationFailure: () => undefined,
   });
-  return decision.route === 'worker' ? decision.runId : null;
+  return accepted?.runId ?? null;
 }
 
 /** A failed read still runs the step: the agent is told the item could not be read. */
@@ -280,9 +244,8 @@ export async function executeCursorAgentStep(
   if (await isV2TransportEnabled(context.initiatorUserId, context.project)) {
     let v2RunId: string | null;
     try {
-      v2RunId = await routeStepThroughV2({
+      v2RunId = await routeStepThroughInteractive({
         userId: context.initiatorUserId,
-        project: context.project,
         threadId: thread.id,
         prompt,
         model,
@@ -293,7 +256,7 @@ export async function executeCursorAgentStep(
     } catch (error) {
       await failStepRun({
         stepRunId: context.stepRunId,
-        reason: error instanceof Error ? error.message : 'Failed to admit the V2 agent run',
+        reason: error instanceof Error ? error.message : 'Failed to admit the interactive agent run',
       });
       throw error;
     }
@@ -301,7 +264,7 @@ export async function executeCursorAgentStep(
       // Same end state as an agent run that failed: parked, retryable by a person.
       await failStepRunForHuman({
         stepRunId: context.stepRunId,
-        reason: 'The V2 runtime could not prepare this agent run.',
+        reason: 'The interactive agent runtime could not start this agent run.',
       });
       return { kind: 'suspended', expiresAt: stepExpiresAt };
     }
