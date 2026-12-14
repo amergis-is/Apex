@@ -42,7 +42,7 @@ describe('telemetryBadges', () => {
     );
     expect(badges).toEqual([
       { key: 'running', text: '2 running', tone: 'active' },
-      { key: 'waiting', text: '1 waiting', tone: 'waiting' },
+      { key: 'waiting', text: '1 in progress', tone: 'waiting' },
     ]);
   });
 

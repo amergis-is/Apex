@@ -33,6 +33,8 @@ describe('status labels', () => {
       expect(label.trim()).toBeTruthy();
       expect(label).not.toBe(status);
     }
+    expect(runStatusLabel('suspended')).toBe('In Progress');
+    expect(stepStatusLabel('suspended')).toBe('In Progress');
   });
 
   it('distinguishes expiry from failure in words', () => {

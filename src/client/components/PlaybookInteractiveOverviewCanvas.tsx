@@ -181,7 +181,7 @@ export const PlaybookInteractiveOverviewCanvas: React.FC<
               <dt>Now</dt>
               <dd>
                 {stats?.runningCount ?? 0} running · {stats?.waitingCount ?? 0}{' '}
-                waiting
+                in progress
               </dd>
             </div>
             <div>

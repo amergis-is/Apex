@@ -228,7 +228,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
     { label: 'Success rate', value: formatSuccessRate(stats.successRate), note: `${stats.completed} completed · ${stats.failed} failed` },
     { label: 'Average duration', value: stats.averageDurationMs === null ? '—' : formatDuration(stats.averageDurationMs), note: 'start to finish' },
     { label: 'Running now', value: String(stats.running), note: stats.running ? 'in progress' : 'nothing in flight', tone: stats.running ? 'active' : undefined },
-    { label: 'Waiting', value: String(stats.waiting), note: 'on an approval or agent', tone: stats.waiting ? 'waiting' : undefined },
+    { label: 'In Progress', value: String(stats.waiting), note: 'on an approval or agent', tone: stats.waiting ? 'waiting' : undefined },
   ];
 
   return (

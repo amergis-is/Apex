@@ -142,7 +142,7 @@ describe('PlaybookInteractiveOverviewCanvas', () => {
       '25% fail'
     );
     expect(screen.getByTestId('stub-badges-approve')).toHaveTextContent(
-      '1 waiting'
+      '1 in progress'
     );
     expect(screen.queryByTestId('stub-badges-quiet')).toBeNull();
   });
@@ -157,7 +157,7 @@ describe('PlaybookInteractiveOverviewCanvas', () => {
 
     const summary = screen.getByTestId('playbook-live-canvas-summary');
     expect(
-      within(summary).getByText('2 running · 0 waiting')
+      within(summary).getByText('2 running · 0 in progress')
     ).toBeInTheDocument();
     expect(
       within(summary).getByText('3 passed · 1 failed (25%)')

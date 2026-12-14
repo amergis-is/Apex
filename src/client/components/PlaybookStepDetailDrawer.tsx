@@ -130,7 +130,7 @@ function lifecycleEntries(step: PlaybookStepRun, suspension: PlaybookSuspensionD
     entries.push({
       id: `${step.id}-waiting`,
       kind: 'status',
-      title: step.stepType === 'approval-gate' ? 'Waiting for an approval decision' : 'Waiting',
+      title: step.stepType === 'approval-gate' ? 'Waiting for an approval decision' : 'In Progress',
       detail: suspension?.stepId === step.stepId && step.expiresAt ? `Deadline ${absoluteTime(step.expiresAt)}` : undefined,
       at: step.updatedAt,
     });

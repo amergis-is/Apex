@@ -27,7 +27,7 @@ export function telemetryBadges(
   if (node.waitingCount > 0) {
     badges.push({
       key: 'waiting',
-      text: `${node.waitingCount} waiting`,
+      text: `${node.waitingCount} in progress`,
       tone: 'waiting',
     });
   }

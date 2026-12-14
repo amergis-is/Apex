@@ -30,7 +30,7 @@ const RUN_STATUS_LABELS: Record<PlaybookRunStatus, string> = {
   // Accepted and waiting for a free slot. Nothing has run yet, so it is not "Running".
   queued: 'Queued',
   running: 'Running',
-  suspended: 'Waiting',
+  suspended: 'In Progress',
   completed: 'Completed',
   cancelled: 'Cancelled',
   failed: 'Failed',
@@ -40,7 +40,7 @@ const RUN_STATUS_LABELS: Record<PlaybookRunStatus, string> = {
 const STEP_STATUS_LABELS: Record<PlaybookStepRunStatus, string> = {
   pending: 'Not started',
   running: 'Running',
-  suspended: 'Waiting',
+  suspended: 'In Progress',
   completed: 'Completed',
   failed: 'Failed',
   // Named so the next action is obvious: this step can be run again, and a person decides when.
