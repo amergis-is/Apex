@@ -14,6 +14,7 @@ import {
   useCancelCloudAgentRun,
   useCloudAgentLaunchOptions,
   useStartCloudAgentRun,
+  useStartLocalFeature,
   useSteerCloudAgentRun,
   type CloudAgentSteerOutcome,
 } from '../hooks/useDevWorkbench';
@@ -41,7 +42,9 @@ import {
   type MyWorkStatus,
 } from '../../shared/utils/myWorkStatus';
 import FeatureContextModal from './FeatureContextModal';
+import { MyWorkItemChatPanel } from './MyWorkItemChatPanel';
 import WorkItemContextModal from './WorkItemContextModal';
+import StartLocalDevModal, { type StartLocalDevTarget } from './StartLocalDevModal';
 import { LeftoverWorkList } from './LeftoverWorkList';
 import { CurrentRunChecksSummary } from './CurrentRunChecksSummary';
 import OpenBranchLocallyModal from './OpenBranchLocallyModal';
@@ -1003,7 +1006,9 @@ const CloudAgentEnabledRowAction: React.FC<{
   cloudStatusPending: boolean;
   /** True when that response failed and there is no session data to trust. */
   cloudStatusUnavailable: boolean;
-}> = ({ item, project, activeSession, cloudStatusPending, cloudStatusUnavailable }) => {
+  /** Prompt drafted in the work item chat. Pre-fills the start dialog. */
+  draftCustomPrompt?: string;
+}> = ({ item, project, activeSession, cloudStatusPending, cloudStatusUnavailable, draftCustomPrompt }) => {
   const startCloud = useStartCloudAgentRun();
   const cancelCloud = useCancelCloudAgentRun();
   const { flags } = useFeatureFlags(project);
@@ -1120,7 +1125,9 @@ const CloudAgentEnabledRowAction: React.FC<{
       requireTask={false}
       allowCustomPrompt
       defaultCustomPrompt={
-        chooserIntent === 'retry' ? (launchOptions.data?.priorCustomPrompt ?? '') : ''
+        chooserIntent === 'retry'
+          ? (launchOptions.data?.priorCustomPrompt ?? '')
+          : (draftCustomPrompt ?? '')
       }
       loading={launchOptions.isLoading}
       loadError={launchOptions.error instanceof Error ? launchOptions.error.message : null}
@@ -1337,7 +1344,8 @@ const CloudAgentRowAction: React.FC<{
   activeSession?: ActiveDevSession;
   cloudStatusPending: boolean;
   cloudStatusUnavailable: boolean;
-}> = ({ item, project, activeSession, cloudStatusPending, cloudStatusUnavailable }) => {
+  draftCustomPrompt?: string;
+}> = ({ item, project, activeSession, cloudStatusPending, cloudStatusUnavailable, draftCustomPrompt }) => {
   const flagOn = useFeatureFlag(MY_WORK_CLOUD_AGENT_FLAG, project);
 
   // @feature-flag:my-work-cloud-agent start winner=enabled
@@ -1350,6 +1358,7 @@ const CloudAgentRowAction: React.FC<{
         activeSession={activeSession}
         cloudStatusPending={cloudStatusPending}
         cloudStatusUnavailable={cloudStatusUnavailable}
+        draftCustomPrompt={draftCustomPrompt}
       />
     </>
     // @feature-flag:my-work-cloud-agent enabled-end
@@ -1735,11 +1744,14 @@ const ApexBacklogView: React.FC<{
   const { data: backlogGroups, isLoading, error } = useApexBacklogFeatures(project);
   const closeSession = useCloseDevSession();
   const completeFeature = useCompleteFeature();
+  const startLocalFeature = useStartLocalFeature();
   const [closingId, setClosingId] = useState<string | null>(null);
   const [completingFeature, setCompletingFeature] = useState<string | null>(null);
   const [openPrds, setOpenPrds] = useState<Set<string>>(() => new Set());
   const [openEpics, setOpenEpics] = useState<Set<string>>(() => new Set());
+  const [localDevTarget, setLocalDevTarget] = useState<StartLocalDevTarget | null>(null);
   const [selectedContextFeature, setSelectedContextFeature] = useState<BacklogFeatureItem | null>(null);
+  const [chatFeature, setChatFeature] = useState<BacklogFeatureItem | null>(null);
   const [statusFilter, setStatusFilter] = useState<ApexStatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [locallyCompleted, setLocallyCompleted] = useState<Set<string>>(() => new Set());
@@ -1805,6 +1817,26 @@ const ApexBacklogView: React.FC<{
     }
   };
 
+  const handleStartLocal = async (feature: BacklogFeatureItem) => {
+    try {
+      await startLocalFeature.mutateAsync({
+        prdId: feature.prdId,
+        featureId: feature.featureId,
+        project,
+      });
+    } catch {
+      // Still open the modal so the user can download the pack even if status
+      // persistence fails; the badge will refresh on the next sessions poll.
+    }
+    setLocalDevTarget({
+      kind: 'apex',
+      project,
+      prdId: feature.prdId,
+      featureId: feature.featureId,
+      title: feature.featureTitle,
+    });
+  };
+
   if (isLoading) {
     return <div className={styles.loading}>Loading Apex backlog features...</div>;
   }
@@ -1823,6 +1855,10 @@ const ApexBacklogView: React.FC<{
 
   return (
     <div className={styles['apex-backlog']} {...{ 'data-testid': 'my-work-apex-backlog' }}>
+      {startLocalFeature.error && (
+        <div className={styles.error}>{startLocalFeature.error.message}</div>
+      )}
+
       <div className={styles['filters-row']}>
         <div
           className={styles.filters}
@@ -1997,6 +2033,15 @@ const ApexBacklogView: React.FC<{
                                 >
                                   View Context
                                 </button>
+                                <button
+                                  className={styles['view-context-btn']}
+                                  onClick={() => setChatFeature(feature)}
+                                  type="button"
+                                  title="Ask questions, estimate effort, or draft a prompt for this feature"
+                                  {...{ 'data-testid': `my-work-ask-feature-${feature.featureId}` }}
+                                >
+                                  Ask
+                                </button>
                                 {isComplete ? (
                                   <span className={styles['completed-label']}>Done</span>
                                 ) : (
@@ -2023,6 +2068,22 @@ const ApexBacklogView: React.FC<{
                                     >
                                       {completingFeature === feature.featureId ? 'Completing...' : 'Mark Complete'}
                                     </button>
+                                    <button
+                                      className={styles['local-dev-btn']}
+                                      onClick={() => handleStartLocal(feature)}
+                                      disabled={startLocalFeature.isPending}
+                                      type="button"
+                                      title="Mark In Progress, download a context pack, and open Cursor or VS Code locally"
+                                      {...{ 'data-testid': 'my-work-start-local-dev-btn' }}
+                                    >
+                                      <span className={styles['cloud-button-icon']} aria-hidden="true">
+                                        <svg width="13" height="13" viewBox="0 0 24 24">
+                                          <rect x="3" y="4" width="18" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="2" />
+                                          <path d="M8 21h8M12 17v4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                        </svg>
+                                      </span>
+                                      Start Local Development
+                                    </button>
                                   </>
                                 )}
                               </div>
@@ -2039,12 +2100,36 @@ const ApexBacklogView: React.FC<{
         })
       )}
 
+      {localDevTarget && (
+        // data-testid-exempt — StartLocalDevModal root already sets data-testid
+        <StartLocalDevModal
+          target={localDevTarget}
+          onClose={() => setLocalDevTarget(null)}
+        />
+      )}
+
       {selectedContextFeature && (
         // data-testid-exempt — FeatureContextModal root already sets data-testid
         <FeatureContextModal
           project={project}
           feature={selectedContextFeature}
           onClose={() => setSelectedContextFeature(null)}
+        />
+      )}
+
+      {chatFeature && (
+        // data-testid-exempt — MyWorkItemChatPanel root already sets data-testid
+        <MyWorkItemChatPanel
+          key={`${chatFeature.prdId}:${chatFeature.featureId}`}
+          project={project}
+          target={{ kind: 'apex-feature', prdId: chatFeature.prdId, featureId: chatFeature.featureId }}
+          title={`${chatFeature.featureId} ${chatFeature.featureTitle}`}
+          promptAction={{
+            label: 'Copy prompt',
+            doneMessage: 'Prompt copied. Paste it into your Cursor chat.',
+            onUse: (prompt) => copyToClipboard(prompt),
+          }}
+          onClose={() => setChatFeature(null)}
         />
       )}
     </div>
@@ -2068,6 +2153,9 @@ export const DevWorkbenchView: React.FC = () => {
   const cloudStatusPending = sessionsLoading && !activeSessions;
   const cloudStatusUnavailable = sessionsError && !activeSessions;
   const [contextWorkItem, setContextWorkItem] = useState<AssignedWorkItem | null>(null);
+  const [chatWorkItem, setChatWorkItem] = useState<AssignedWorkItem | null>(null);
+  /** Prompts drafted in the work item chat, keyed by work item id. Pre-fill Start cloud agent. */
+  const [launchPromptDrafts, setLaunchPromptDrafts] = useState<Record<number, string>>({});
   const [collapsedStacks, setCollapsedStacks] = useState<Set<number>>(() => new Set());
   const [adoStatusFilter, setAdoStatusFilter] = useState<AdoStatusFilter>('all');
   const [adoTypeFilter, setAdoTypeFilter] = useState<AdoTypeFilter>('all');
@@ -2387,12 +2475,24 @@ export const DevWorkbenchView: React.FC = () => {
                         View Context
                       </button>
                     )}
+                    {item.groupingOnly ? null : (
+                      <button
+                        className={styles['view-context-btn']}
+                        onClick={() => setChatWorkItem(item)}
+                        type="button"
+                        title="Ask questions, estimate effort, or draft a cloud agent prompt for this item"
+                        {...{ 'data-testid': `my-work-ask-${item.id}` }}
+                      >
+                        Ask
+                      </button>
+                    )}
                     <CloudAgentRowAction
                       item={item}
                       project={selectedProject!}
                       activeSession={cloudSession}
                       cloudStatusPending={cloudStatusPending}
                       cloudStatusUnavailable={cloudStatusUnavailable}
+                      draftCustomPrompt={launchPromptDrafts[item.id]}
                     />
                   </div>
                 </div>
@@ -2480,6 +2580,31 @@ export const DevWorkbenchView: React.FC = () => {
           workItemId={contextWorkItem.id}
           title={contextWorkItem.title}
           onClose={() => setContextWorkItem(null)}
+        />
+      )}
+
+      {chatWorkItem && selectedProject && (
+        // data-testid-exempt — MyWorkItemChatPanel root already sets data-testid
+        <MyWorkItemChatPanel
+          key={chatWorkItem.id}
+          project={selectedProject}
+          target={{ kind: 'ado', workItemId: chatWorkItem.id }}
+          title={`#${chatWorkItem.id} ${chatWorkItem.title}`}
+          promptAction={
+            cloudAgentEnabled
+              ? {
+                  label: 'Use for cloud agent',
+                  doneMessage: 'Added to Start cloud agent. Open it to review the prompt before you start.',
+                  onUse: (prompt) =>
+                    setLaunchPromptDrafts((prev) => ({ ...prev, [chatWorkItem.id]: prompt })),
+                }
+              : {
+                  label: 'Copy prompt',
+                  doneMessage: 'Prompt copied. Paste it into your Cursor chat.',
+                  onUse: (prompt) => copyToClipboard(prompt),
+                }
+          }
+          onClose={() => setChatWorkItem(null)}
         />
       )}
     </div>
