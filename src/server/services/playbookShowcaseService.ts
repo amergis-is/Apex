@@ -44,7 +44,11 @@ export function deriveCapabilityChips(graph: PlaybookGraph): string[] {
 
   for (const node of graph.nodes) {
     if (node.stepType === 'approval-gate') gateCount += 1;
-    if (node.stepType === 'cursor-agent' || node.stepType === 'cloud-agent') hasAgent = true;
+    if (
+      node.stepType === 'cursor-agent'
+      || node.stepType === 'interactive-agent'
+      || node.stepType === 'cloud-agent'
+    ) hasAgent = true;
     if (node.stepType === 'apex-action') {
       const op = typeof node.config?.operation === 'string' ? node.config.operation : '';
       if (op.includes('ado')) hasAdo = true;

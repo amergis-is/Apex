@@ -405,7 +405,7 @@ describe('opening the chat', () => {
     warn.mockRestore();
   });
 
-  it('records the kind the Skill declares so approval can check it', async () => {
+  it('ignores legacy output-kind frontmatter and records kind as null', async () => {
     const kindSkill = '---\nname: s\ndescription: d\nmetadata:\n  apex:\n    skill-type: interactive\n    output-kind: scorecard@1\n---\n';
     await startAgentTaskChat({
       context: stepContext(),
@@ -416,7 +416,7 @@ describe('opening the chat', () => {
     });
 
     expect(updateSet).toHaveBeenCalledWith(
-      expect.objectContaining({ outputInline: expect.objectContaining({ kind: 'scorecard@1' }) }),
+      expect.objectContaining({ outputInline: expect.objectContaining({ kind: null }) }),
     );
   });
 });

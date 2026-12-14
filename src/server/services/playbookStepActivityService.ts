@@ -203,7 +203,7 @@ export async function getPlaybookStepActivity(input: {
     agentRun: null,
     entries: [],
   };
-  if (step.stepType !== 'cursor-agent') return activity;
+  if (step.stepType !== 'cursor-agent' && step.stepType !== 'interactive-agent') return activity;
 
   // An interactive Agent task keeps one thread across turns and clears agentRunId between them,
   // so its chat and its log come from the thread and from every turn that ran on it.

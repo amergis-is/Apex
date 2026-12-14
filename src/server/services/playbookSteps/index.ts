@@ -13,6 +13,7 @@
  */
 import { executeApprovalGateStep } from './approvalGateAdapter';
 import { executeCursorAgentStep } from './cursorAgentAdapter';
+import { executeInteractiveAgentStep } from './agentTaskChat';
 import { executeNotifyStep } from './notifyAdapter';
 import { executeIngestArtifactStep } from './ingestArtifactAdapter';
 import { executeBranchStep } from './branchAdapter';
@@ -38,6 +39,7 @@ import {
 
 const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   'cursor-agent': executeCursorAgentStep,
+  'interactive-agent': executeInteractiveAgentStep,
   'approval-gate': executeApprovalGateStep,
   notify: executeNotifyStep,
   connector: executeConnectorStep,

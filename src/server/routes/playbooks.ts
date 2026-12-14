@@ -1130,17 +1130,13 @@ router.post(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req);
     const userId = getUserId(req);
-    const { title, skillType, request, modelId } = (req.body ?? {}) as Record<string, unknown>;
+    const { title, request, modelId } = (req.body ?? {}) as Record<string, unknown>;
     if (!project || !userId) {
       res.status(400).json({ error: 'project and a signed-in user are required' });
       return;
     }
     if (typeof title !== 'string' || typeof request !== 'string') {
       res.status(400).json({ error: 'title and request are required' });
-      return;
-    }
-    if (skillType !== 'autonomous' && skillType !== 'interactive') {
-      res.status(400).json({ error: 'skillType must be autonomous or interactive' });
       return;
     }
     if (modelId !== undefined && typeof modelId !== 'string') {
@@ -1152,7 +1148,6 @@ router.post(
         project,
         userId,
         title,
-        skillType,
         request,
         ...(typeof modelId === 'string' ? { modelId } : {}),
       }));

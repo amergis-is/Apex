@@ -15,8 +15,10 @@ describe('listPlaybookStepPaletteItems', () => {
         'cursor-agent',
         'foreach',
         'ingest-artifact',
+        'interactive-agent',
         'interview',
         'join',
+        'loop-end',
         'notify',
         'until',
       ].sort()

@@ -42,8 +42,6 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill } from '../playbookAgentTaskMode';
-import { startAgentTaskChat } from './agentTaskChat';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
@@ -228,19 +226,6 @@ export async function executeCursorAgentStep(
   const policy = frozenPolicy
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
-
-  // The Skill decides how an Agent task runs. An interactive Skill opens a chat with the assignee
-  // and waits for approval; any other Skill, or none, runs the agent on its own below. Each chat
-  // turn adds the outcome instruction itself, so the opening context carries the bare prompt.
-  if (agentTaskModeOfSkill(skillContent) === 'interactive') {
-    return startAgentTaskChat({
-      context,
-      config,
-      skillContent,
-      skillConfig,
-      prompt: await withWorkItemSection(config.prompt, context),
-    });
-  }
 
   const prompt = await withWorkItemSection(stepPrompt, context);
 

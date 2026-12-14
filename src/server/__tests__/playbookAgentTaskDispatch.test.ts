@@ -106,53 +106,27 @@ function context(
   };
 }
 
-describe('an interactive Skill makes the Agent task a chat', () => {
-  it('hands the step to the chat and never enqueues an agent run itself', async () => {
+describe('cursor-agent always runs autonomously regardless of skill frontmatter', () => {
+  it('ignores legacy skill-type: interactive on a cursor-agent node and enqueues an autonomous run', async () => {
     const outcome = await executeCursorAgentStep(
-      context({ skillPath: INTERACTIVE_PATH, assigneeUserId: 'assignee-1' }),
+      context({ skillPath: INTERACTIVE_PATH }),
     );
 
-    expect(startAgentTaskChat).toHaveBeenCalledTimes(1);
-    expect(outcome).toEqual({ kind: 'suspended', expiresAt: '2030-01-01T00:00:00.000Z' });
-    expect(enqueue).not.toHaveBeenCalled();
-    expect(createThread).not.toHaveBeenCalled();
-    expect(suspendStepRun).not.toHaveBeenCalled();
+    expect(startAgentTaskChat).not.toHaveBeenCalled();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(createThread).toHaveBeenCalledTimes(1);
+    expect(suspendStepRun).toHaveBeenCalledWith(expect.objectContaining({ agentRunId: 'agent-run-1' }));
+    expect(outcome).toMatchObject({ kind: 'suspended', agentRunId: 'agent-run-1' });
   });
 
-  it('passes the Skill text, the config and the bare prompt (each chat turn adds the outcomes)', async () => {
-    await executeCursorAgentStep(
-      context({
-        skillPath: INTERACTIVE_PATH,
-        assigneeEmail: 'ba@example.com',
-        outcomes: ['approved', 'needs work'],
-      }),
-    );
-
-    const input = startAgentTaskChat.mock.calls[0][0];
-    expect(input.config).toMatchObject({ assigneeEmail: 'ba@example.com', outcomes: ['approved', 'needs work'] });
-    expect(input.skillContent).toContain('skill-type: interactive');
-    expect(input.prompt).toBe('Review the draft');
-    expect(input.skillConfig).toMatchObject({ skillRepo: 'apex/ai-pilot' });
-  });
-
-  it('adds the run work item to the opening context', async () => {
-    workItemPromptSection.mockResolvedValue('## Azure DevOps work item 7\n\n**Title:** Clock-in fails');
-
-    await executeCursorAgentStep(context({ skillPath: INTERACTIVE_PATH, assigneeUserId: 'assignee-1' }));
-
-    expect(startAgentTaskChat.mock.calls[0][0].prompt).toBe(
-      'Review the draft\n\n## Azure DevOps work item 7\n\n**Title:** Clock-in fails',
-    );
-  });
-
-  it('accepts a deadline of days, which an autonomous task refuses', async () => {
+  it('refuses a multi-day deadline on an autonomous cursor-agent node', async () => {
     const threeDays = 3 * 24 * 60 * 60 * 1000;
 
-    await executeCursorAgentStep(
-      context({ skillPath: INTERACTIVE_PATH, assigneeUserId: 'assignee-1', deadlineMs: threeDays }),
-    );
-
-    expect(startAgentTaskChat.mock.calls[0][0].config.deadlineMs).toBe(threeDays);
+    await expect(
+      executeCursorAgentStep(
+        context({ skillPath: INTERACTIVE_PATH, deadlineMs: threeDays }),
+      ),
+    ).rejects.toThrow(/60-minute limit/);
   });
 
   it('still refuses a Skill whose bytes no longer match the policy frozen at publish', async () => {
@@ -177,7 +151,7 @@ describe('an interactive Skill makes the Agent task a chat', () => {
     } as unknown as PlaybookGraph;
 
     await expect(
-      executeCursorAgentStep(context({ skillPath: INTERACTIVE_PATH, assigneeUserId: 'a' }, graph)),
+      executeCursorAgentStep(context({ skillPath: INTERACTIVE_PATH }, graph)),
     ).rejects.toThrow(/no longer matches its Skill/);
     expect(startAgentTaskChat).not.toHaveBeenCalled();
   });

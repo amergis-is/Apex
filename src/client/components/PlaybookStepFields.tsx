@@ -283,19 +283,12 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const skills = usePlaybookSkills(project);
   const models = useAvailableModels();
   const skillPath = typeof config.skillPath === 'string' ? config.skillPath.replace(/^[/\\]+/, '') : undefined;
-  // The Skill decides how this task runs. An interactive Skill chats with an assignee and waits
-  // for approval; any other Skill, or none, runs on its own.
-  const interactive = (skills.data?.skills ?? []).some(
-    (skill) => skill.path.replace(/^[/\\]+/, '') === skillPath && skill.skillType === 'interactive',
-  );
+  const interactive = node.stepType === 'interactive-agent';
   const skillOptions: PlaybookPickerOption[] = (skills.data?.skills ?? []).map((skill) => ({
     value: skill.path,
     label: skillTitle(skill.name),
     description: skill.description,
-    badges: [
-      ...(skill.skillType === 'interactive' ? ['Interactive'] : []),
-      ...(skill.capabilities ?? []),
-    ],
+    badges: [...(skill.capabilities ?? [])],
     disabled: !skill.runnable,
     ...(skill.group ? { group: skill.group } : {}),
     ...(skill.unavailableReason ? { disabledReason: skill.unavailableReason } : {}),
@@ -318,8 +311,8 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
         label="Skill"
         htmlFor={`${node.id}-skill`}
         hint={interactive
-          ? 'This Skill is interactive. The assignee chats with the agent and approves its result.'
-          : 'Optional. A procedure the agent follows on top of your prompt. An interactive Skill makes this task a chat with a person.'}
+          ? 'Optional. A procedure the agent follows while chatting with the assignee.'
+          : 'Optional. A procedure the agent follows on top of your prompt.'}
         {...{ 'data-testid': `playbook-field-${node.id}-skill` }}
       >
         <PlaybookOptionPicker
@@ -1511,6 +1504,10 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: NotifyFields,
   },
   'cursor-agent': {
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes'],
+    Component: CursorAgentFields,
+  },
+  'interactive-agent': {
     handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
     Component: CursorAgentFields,
   },

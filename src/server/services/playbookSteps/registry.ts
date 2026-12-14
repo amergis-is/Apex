@@ -431,6 +431,19 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
   },
   {
+    stepType: 'interactive-agent',
+    schemaVersion: 1,
+    canSuspend: true,
+    defaultDeadlineMs: INTERVIEW_DEADLINE_MS,
+    deadlineOverridable: true,
+    suspendReason: 'interactive_agent',
+    isAgentStep: true,
+    sideEffect: 'leaves-apex',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
+    outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
+  },
+  {
     stepType: 'ingest-artifact',
     schemaVersion: 1,
     canSuspend: false,
@@ -784,7 +797,10 @@ export function resolveDeadlineMs(
   }
 
   // An Agent task whose Skill is interactive waits for a person, like an interview does.
-  const waitsForPerson = stepType === 'interview' || (stepType === 'cursor-agent' && options.interactive === true);
+  const waitsForPerson =
+    stepType === 'interview'
+    || stepType === 'interactive-agent'
+    || (stepType === 'cursor-agent' && options.interactive === true);
   const defaultMs = waitsForPerson ? INTERVIEW_DEADLINE_MS : descriptor.defaultDeadlineMs;
 
   if (overrideMs === undefined) return defaultMs;
@@ -805,7 +821,7 @@ export function resolveDeadlineMs(
   if (!waitsForPerson && (stepType === 'cursor-agent' || stepType === 'cloud-agent') && overrideMs > descriptor.defaultDeadlineMs) {
     throw new PlaybookStepTypeError(
       stepType === 'cursor-agent'
-        ? 'An autonomous Agent task may shorten its 60-minute limit but not exceed it. Use an interactive Skill for a longer wait.'
+        ? 'An autonomous Agent task may shorten its 60-minute limit but not exceed it. Use an Interactive agent step for a longer wait.'
         : `Deadline override for step type "${stepType}" may shorten the derived default but not exceed it.`
     );
   }
@@ -846,6 +862,7 @@ export function suspendReasonForStep(
 
 /** True for an Agent task row that is a chat with an assignee rather than an autonomous run. */
 export function isInteractiveAgentTaskRow(stepType: string, outputInline: unknown): boolean {
+  if (stepType === 'interactive-agent') return true;
   return stepType === 'cursor-agent' && isInteractiveTaskDraft(outputInline);
 }
 
@@ -922,6 +939,7 @@ export function validateStepTypeRegistry(
 ): void {
   const expected = [
     'cursor-agent',
+    'interactive-agent',
     'approval-gate',
     'notify',
     'connector',

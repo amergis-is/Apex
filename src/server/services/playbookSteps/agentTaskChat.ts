@@ -11,7 +11,7 @@
  * shares the step type is never touched.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns, playbookTeamsThreads } from '../../db/schema';
 import { enqueue } from '../agentRunLifecycleService';
@@ -25,10 +25,14 @@ import { buildProposalCardTokens } from '../playbookGateCardToken';
 import {
   loadPlaybookSkillCompanions,
   loadPlaybookSkillContent,
+  PlaybookExecutionCapabilityError,
   playbookSkillPath,
   resolvePlaybookAgentRunPolicy,
 } from '../playbookExecutionCapabilityService';
-import { agentTaskOutputKind } from '../playbookAgentTaskMode';
+import {
+  PlaybookMcpCapabilityError,
+  resolvePlaybookMcpCapability,
+} from '../playbookMcpCapabilityService';
 import { apexUserIdForEmail } from '../playbookAssigneeService';
 import { loadStoredProjectSkill, projectSkillVersionIdFromPath } from '../playbookProjectSkillService';
 import { getSkillConfig } from '../projectSettingsService';
@@ -49,7 +53,8 @@ import {
   isInteractiveStepDraft,
   type InteractiveStepDraft,
 } from './interactiveProposal';
-import { resolveDeadlineMs } from './registry';
+import { assertSkillAllowed, resolveDeadlineMs } from './registry';
+import { workItemPromptSection } from './workItemContext';
 import {
   deadlineFromNow,
   failStepRun,
@@ -59,7 +64,10 @@ import {
   type PlaybookStepOutcome,
 } from './stepRuns';
 
-const STEP_TYPE = 'cursor-agent';
+const STEP_TYPE = 'interactive-agent';
+const LEGACY_CHAT_STEP_TYPE = 'cursor-agent';
+const isChatStepType = (stepType: string): boolean =>
+  stepType === STEP_TYPE || stepType === LEGACY_CHAT_STEP_TYPE;
 const V2_TRANSPORT_FLAG = 'ai-runs-v2-transport';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -208,7 +216,75 @@ async function turnReply(
 }
 
 /**
- * Opens the chat for an Agent task whose Skill is interactive. The caller has already validated
+ * Entry point for the `interactive-agent` step type. Validates skill & capability policy, then
+ * opens the interactive chat with the assigned user.
+ */
+export async function executeInteractiveAgentStep(
+  context: PlaybookStepExecutionContext,
+): Promise<PlaybookStepOutcome> {
+  const config = parseStepInput<CursorAgentStepConfig>(STEP_TYPE, context.config);
+  if (config.skillPath) assertSkillAllowed(STEP_TYPE, config.skillPath);
+  const skillPath = playbookSkillPath(config.skillPath);
+  const mcpCapability = resolvePlaybookMcpCapability(config.mcpProfile);
+  if (config.mcpProfile !== undefined && mcpCapability.mode !== 'read') {
+    throw new PlaybookMcpCapabilityError(context.stepId, config.mcpProfile, mcpCapability.mode);
+  }
+
+  const skillConfig = await getSkillConfig(context.project);
+  const versionId = projectSkillVersionIdFromPath(skillPath);
+  const stored = versionId ? await loadStoredProjectSkill(versionId) : null;
+  const skillContent = stored?.content ?? await loadPlaybookSkillContent(skillPath);
+  const resolvedPolicy = resolvePlaybookAgentRunPolicy({
+    nodeId: context.stepId,
+    skillPath,
+    skillContent,
+    mcpProfile: config.mcpProfile,
+    repository: skillConfig?.skillRepo ?? context.project,
+    provider: skillConfig?.skillProvider,
+    enforce: true,
+    ...(stored && versionId
+      ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
+      : {}),
+  });
+  const frozenPolicy = context.graph?.nodes.find(
+    (node) => node.id === context.stepId,
+  )?.agentPolicy;
+  if (
+    frozenPolicy
+    && (
+      frozenPolicy.skill.path !== resolvedPolicy.skill.path
+      || frozenPolicy.skill.sha256 !== resolvedPolicy.skill.sha256
+      || (
+        (frozenPolicy.bundleSha256 ?? resolvedPolicy.bundleSha256) !== undefined
+        && frozenPolicy.bundleSha256 !== resolvedPolicy.bundleSha256
+      )
+    )
+  ) {
+    throw new PlaybookExecutionCapabilityError(
+      `The published capability policy for step "${context.stepId}" no longer matches its Skill.`,
+    );
+  }
+
+  let prompt = config.prompt;
+  try {
+    const section = await workItemPromptSection(context);
+    if (section) prompt = `${prompt}\n\n${section}`;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    prompt = `${prompt}\n\n## Azure DevOps work item\n\nApex could not read the work item for this run: ${reason}`;
+  }
+
+  return startAgentTaskChat({
+    context,
+    config,
+    skillContent,
+    skillConfig,
+    prompt,
+  });
+}
+
+/**
+ * Opens the chat for an `interactive-agent` step. The caller has already validated
  * the Skill, resolved the policy and compared it with the one frozen at publish.
  */
 export async function startAgentTaskChat(input: {
@@ -259,7 +335,7 @@ export async function startAgentTaskChat(input: {
     proposalOutcome: null,
     proposalOk: false,
     proposalReason: null,
-    kind: agentTaskOutputKind(input.skillContent),
+    kind: null,
     outcomes: config.outcomes ?? [],
     lastTurnError: null,
   };
@@ -360,7 +436,7 @@ export async function sendInteractiveTurn(input: {
   const message = input.message.trim();
   if (!message) throw new AgentTaskChatError('A chat message is required.');
   const row = await loadOpenStep(input.stepRunId, input.runId);
-  if (!row || row.stepType !== STEP_TYPE || row.status !== 'suspended') {
+  if (!row || !isChatStepType(row.stepType) || row.status !== 'suspended') {
     throw new AgentTaskChatError('This step is not waiting for a chat turn.');
   }
   const draft = draftOf(row.outputInline);
@@ -586,7 +662,7 @@ export async function decideInteractiveProposal(input: {
   feedback?: string;
 }): Promise<{ outcome: 'recorded' | 'already-decided'; stepId?: string }> {
   const row = await loadOpenStep(input.stepRunId, input.runId);
-  if (!row || row.stepType !== STEP_TYPE) {
+  if (!row || !isChatStepType(row.stepType)) {
     throw new AgentTaskChatError('That step is not an interactive Agent task.');
   }
   if (row.status !== 'suspended') return { outcome: 'already-decided' };
@@ -670,7 +746,7 @@ export async function closeInteractiveThreads(steps: ReadonlyArray<{
   outputInline?: unknown;
 }>): Promise<void> {
   for (const step of steps) {
-    if (step.stepType !== STEP_TYPE || !step.resumeToken) continue;
+    if (!isChatStepType(step.stepType) || !step.resumeToken) continue;
     if (!isInteractiveStepDraft(step.outputInline)) continue;
     await cancelRun(step.resumeToken).catch((error: unknown) => {
       console.warn(`[playbook] interactive turn cancel failed for ${step.resumeToken}:`, error);
@@ -692,7 +768,7 @@ export async function warnInteractiveExpiring(now: Date): Promise<void> {
     })
     .from(playbookStepRuns)
     .where(and(
-      eq(playbookStepRuns.stepType, STEP_TYPE),
+      inArray(playbookStepRuns.stepType, [STEP_TYPE, LEGACY_CHAT_STEP_TYPE]),
       eq(playbookStepRuns.status, 'suspended'),
     ));
   for (const row of rows) {

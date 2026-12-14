@@ -78,7 +78,7 @@ export function decodeSkillFileText(bytes: ArrayBuffer): string | null {
 export function buildProjectSkillMarkdown(input: {
   title: string;
   description: string;
-  skillType: ProjectSkillType;
+  skillType?: ProjectSkillType;
   body: string;
 }): { name: string; content: string } {
   const name = skillNameFromTitle(input.title);
@@ -86,9 +86,6 @@ export function buildProjectSkillMarkdown(input: {
     '---',
     `name: ${name}`,
     `description: ${JSON.stringify(input.description.trim())}`,
-    'metadata:',
-    '  apex:',
-    `    skill-type: ${input.skillType}`,
     '---',
     '',
     input.body.trim(),

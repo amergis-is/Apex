@@ -76,7 +76,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   const now = useNow(live);
   const meta = stepMeta(step.stepType);
   const Icon = meta.icon;
-  const isAgent = step.stepType === 'cursor-agent';
+  const isAgent = step.stepType === 'cursor-agent' || step.stepType === 'interactive-agent';
   const activity = usePlaybookStepActivity(project, runId, isAgent ? step.id : null, live);
   const failure = stepFailureReason(step);
   const deciding = step.stepType === 'approval-gate'

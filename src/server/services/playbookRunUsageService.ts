@@ -15,6 +15,7 @@ import {
   playbookRuns,
   playbookStepRuns,
 } from '../db/schema';
+import { isAgentStepType } from './playbookSteps/registry';
 
 const COST_SOURCE_RANK: Record<string, number> = {
   estimated: 0,
@@ -182,9 +183,7 @@ export async function getPlaybookRunUsageRollup(
     }
     if (
       (step.status === 'running' || step.status === 'suspended')
-      && (step.stepType === 'cursor-agent'
-        || step.stepType === 'interactive-agent'
-        || step.stepType === 'cloud-agent'
+      && (isAgentStepType(step.stepType)
         || step.stepType === 'interview'
         || step.stepType === 'build')
     ) {

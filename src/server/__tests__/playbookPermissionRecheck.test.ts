@@ -13,6 +13,7 @@ const getUserPermissions = jest.fn();
 const executeNotify = jest.fn();
 const executeApprovalGate = jest.fn();
 const executeCursorAgent = jest.fn();
+const executeInteractiveAgent = jest.fn();
 const executeIngestArtifact = jest.fn();
 const executeBranch = jest.fn();
 const executeInterview = jest.fn();
@@ -22,6 +23,7 @@ const executeCloudAgent = jest.fn();
 const executeJoin = jest.fn();
 const executeForeach = jest.fn();
 const executeUntil = jest.fn();
+const executeLoopEnd = jest.fn();
 const executeConnector = jest.fn();
 const isFeatureEnabled = jest.fn();
 
@@ -39,6 +41,10 @@ jest.mock('../services/playbookSteps/approvalGateAdapter', () => ({
 
 jest.mock('../services/playbookSteps/cursorAgentAdapter', () => ({
   executeCursorAgentStep: (...args: unknown[]) => executeCursorAgent(...args),
+}));
+
+jest.mock('../services/playbookSteps/agentTaskChat', () => ({
+  executeInteractiveAgentStep: (...args: unknown[]) => executeInteractiveAgent(...args),
 }));
 
 jest.mock('../services/playbookSteps/ingestArtifactAdapter', () => ({
@@ -72,6 +78,7 @@ jest.mock('../services/playbookSteps/joinAdapter', () => ({
 jest.mock('../services/playbookSteps/loopAdapters', () => ({
   executeForeachStep: (...args: unknown[]) => executeForeach(...args),
   executeUntilStep: (...args: unknown[]) => executeUntil(...args),
+  executeLoopEndStep: (...args: unknown[]) => executeLoopEnd(...args),
 }));
 
 jest.mock('../services/playbookSteps/connectorAdapter', () => ({
@@ -98,6 +105,11 @@ function context(stepType: string): PlaybookStepExecutionContext {
     'cursor-agent': {
       skillPath: '.cursor/skills/app-knowledge/SKILL.md',
       prompt: 'Summarise the docs',
+    },
+    'interactive-agent': {
+      skillPath: '.cursor/skills/app-knowledge/SKILL.md',
+      prompt: 'Review with the assignee',
+      assigneeUserId: 'assignee-1',
     },
     'ingest-artifact': {
       documentType: 'design_doc',
@@ -141,6 +153,9 @@ function context(stepType: string): PlaybookStepExecutionContext {
       done: true,
       iteration: 0,
     },
+    'loop-end': {
+      loopStartId: 'loop-1',
+    },
     connector: {
       integration: 'teams',
       operation: 'send-message',
@@ -168,6 +183,7 @@ beforeEach(() => {
   executeNotify.mockResolvedValue({ kind: 'completed', output: {} });
   executeApprovalGate.mockResolvedValue({ kind: 'suspended' });
   executeCursorAgent.mockResolvedValue({ kind: 'suspended' });
+  executeInteractiveAgent.mockResolvedValue({ kind: 'suspended' });
   executeIngestArtifact.mockResolvedValue({ kind: 'completed', output: {} });
   executeBranch.mockResolvedValue({ kind: 'completed', output: {} });
   executeInterview.mockResolvedValue({ kind: 'suspended' });
@@ -177,6 +193,7 @@ beforeEach(() => {
   executeJoin.mockResolvedValue({ kind: 'completed', output: {} });
   executeForeach.mockResolvedValue({ kind: 'completed', output: {} });
   executeUntil.mockResolvedValue({ kind: 'completed', output: {} });
+  executeLoopEnd.mockResolvedValue({ kind: 'completed', output: {} });
   isFeatureEnabled.mockResolvedValue(true);
 });
 

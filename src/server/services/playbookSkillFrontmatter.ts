@@ -1,8 +1,5 @@
 import { parse as parseYaml } from 'yaml';
 
-const OUTPUT_KINDS = new Set(['report@1', 'scorecard@1', 'decision@1', 'document@1']);
-const SKILL_TYPES = new Set(['autonomous', 'interactive']);
-
 export interface PlaybookSkillFrontmatter {
   name: string;
   description: string;
@@ -18,14 +15,6 @@ export class PlaybookSkillFrontmatterError extends Error {
     super(message);
     this.name = 'PlaybookSkillFrontmatterError';
   }
-}
-
-function metadataString(metadata: unknown, key: string): string {
-  if (!metadata || typeof metadata !== 'object') return '';
-  const apex = (metadata as { apex?: unknown }).apex;
-  if (!apex || typeof apex !== 'object') return '';
-  const value = (apex as Record<string, unknown>)[key];
-  return typeof value === 'string' ? value.trim() : '';
 }
 
 /** YAML frontmatter. A skill with no frontmatter block is refused. */
@@ -50,16 +39,6 @@ export function parsePlaybookSkillFrontmatter(content: string): PlaybookSkillFro
   if (!name) {
     throw new PlaybookSkillFrontmatterError('The skill frontmatter needs a name.');
   }
-  const skillTypeRaw = metadataString(record.metadata, 'skill-type');
-  const outputKindRaw = metadataString(record.metadata, 'output-kind');
-  if (skillTypeRaw && !SKILL_TYPES.has(skillTypeRaw)) {
-    throw new PlaybookSkillFrontmatterError(
-      `The skill type "${skillTypeRaw}" is not autonomous or interactive.`,
-    );
-  }
-  if (outputKindRaw && !OUTPUT_KINDS.has(outputKindRaw)) {
-    throw new PlaybookSkillFrontmatterError(`The output kind "${outputKindRaw}" is not one of the four kinds.`);
-  }
   const declaresCapabilities = Object.prototype.hasOwnProperty.call(record, 'playbook-capabilities');
   const rawCapabilities = record['playbook-capabilities'];
   if (declaresCapabilities && !Array.isArray(rawCapabilities)) {
@@ -73,8 +52,9 @@ export function parsePlaybookSkillFrontmatter(content: string): PlaybookSkillFro
   return {
     name,
     description,
-    skillType: skillTypeRaw ? (skillTypeRaw as 'autonomous' | 'interactive') : null,
-    outputKind: outputKindRaw || null,
+    // Skill-type and skill-contract (output-kind) are retired.
+    skillType: null,
+    outputKind: null,
     declaresCapabilities,
     capabilities,
   };
