@@ -93,4 +93,15 @@ describe('document project deep links', () => {
       switchTarget: null,
     })).toBe(false);
   });
+
+  it('VT-17 TBI-003 selects the Interview project when the selected project differs', () => {
+    const link = parseDocumentDeepLink('/backlog/interview/abc');
+    expect(link).toEqual({ kind: 'interview', id: 'abc', guardedView: 'backlog' });
+
+    const recordProject = documentProjectForSwitch(link, 'Nurses', 'Apex');
+    expect(recordProject).toBe('Nurses');
+    expect(documentProjectForSwitch(link, undefined, 'Apex')).toBeUndefined();
+    expect(documentProjectSwitchTarget('Nurses', 'Apex', ['Apex', 'Nurses'])).toBe('Nurses');
+    expect(documentProjectSwitchTarget('Nurses', 'Nurses', ['Apex', 'Nurses'])).toBeNull();
+  });
 });

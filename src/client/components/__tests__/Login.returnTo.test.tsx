@@ -61,4 +61,37 @@ describe('Login — returnTo deep link', () => {
       '/ui-lab/design-1?project=MaxView',
     );
   });
+
+  it('PBI-003 AC-1 TBI-003 DoD-2 keeps the Interview address as returnTo', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        pathname: '/backlog/interview/abc',
+        search: '',
+        hash: '',
+        href: 'http://localhost:3000/backlog/interview/abc',
+        origin: 'http://localhost:3000',
+        assign: jest.fn(),
+      },
+    });
+    (global.fetch as jest.Mock) = jest.fn(async (url: string) => {
+      if (String(url).includes('/auth/status')) {
+        return mockJsonResponse({ authenticated: false });
+      }
+      if (String(url).includes('/auth/dev-login-available')) {
+        return mockJsonResponse({ available: false });
+      }
+      return mockJsonResponse({});
+    });
+
+    render(<Login />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /sign in with amergis sso/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /sign in with amergis sso/i }));
+    expect(decodeURIComponent(String(window.location.href))).toContain('/backlog/interview/abc');
+  });
 });
