@@ -20,7 +20,7 @@
  * and the boundary cases PBI-005 asks about — one millisecond either side of a deadline, and the
  * exact instant — are not testable by waiting at all.
  */
-import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { agentRuns, interviews, playbookRuns, playbookStepRuns } from '../db/schema';
 import { advanceStalledRuns } from './playbookAdvanceService';
@@ -30,7 +30,7 @@ import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompleti
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
 import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
-import type { PlaybookSweepOutcome } from '../../shared/types/playbook';
+import { PLAYBOOK_GUARD_LIMITS, type PlaybookSweepOutcome } from '../../shared/types/playbook';
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
 import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
@@ -264,6 +264,21 @@ async function applyExpiredValidationTimeout(runId: string): Promise<void> {
 }
 
 /**
+ * Queued runs past their admission TTL. Expire them here so `playbookReconciliationService` stays
+ * the single writer of `status: 'expired'`.
+ */
+async function expireOverdueQueuedRuns(now: Date): Promise<number> {
+  const cutoff = new Date(now.getTime() - PLAYBOOK_GUARD_LIMITS.queuedRunTtlMs).toISOString();
+  const nowIso = now.toISOString();
+  const expiredRuns = await db
+    .update(playbookRuns)
+    .set({ status: 'expired', queuedAt: null, completedAt: nowIso, updatedAt: nowIso })
+    .where(and(eq(playbookRuns.status, 'queued'), lt(playbookRuns.queuedAt, cutoff)))
+    .returning({ id: playbookRuns.id });
+  return expiredRuns.length;
+}
+
+/**
  * Suspended steps with no path forward: no deadline and no agent run to wait on.
  *
  * BR-005 means these should not exist — `suspendStepRun` requires a deadline. They are counted
@@ -305,6 +320,7 @@ export async function runReconciliationPass(
     await warnInteractiveExpiring(clock());
     await failGatesWithEmptyCurrentPools();
     const expired = await expireOverdueSuspensions(clock());
+    await expireOverdueQueuedRuns(clock());
     const orphaned = await countOrphans();
     // Before the advance, so a queued run promoted here is advanced in this same pass.
     await drainAllQueuedRuns();

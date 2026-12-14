@@ -4,7 +4,7 @@
  * reply that goes back to the approver.
  */
 const SECRET = 'card-service-secret-0123456789';
-const NOW = Date.parse('2026-12-09T12:00:00.000Z');
+const NOW = Date.now();
 
 const mockIsProductionGateStepRun = jest.fn();
 const mockDecideGate = jest.fn();

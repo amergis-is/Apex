@@ -14,7 +14,7 @@
  * elsewhere. Nothing here waits on an agent turn, which is what keeps PBI-001's one-second budget
  * achievable regardless of how long the agent actually takes.
  */
-import { and, asc, desc, eq, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import {
   playbookDefinitions,
@@ -370,9 +370,9 @@ async function drainQueuedRunsSafely(project: string): Promise<void> {
 }
 
 /**
- * Takes the oldest queued run and flips it to `running`, under the project lock. Returns null when
- * there is nothing queued or no room. Also expires queued runs past their TTL, so the queue cannot
- * hold a run forever.
+ * Takes the oldest eligible queued run and flips it to `running`, under the project lock. Returns
+ * null when there is nothing queued or no room. Queued runs past their TTL are skipped here and
+ * marked `expired` by `playbookReconciliationService` so expired writes stay in one service.
  */
 async function claimNextQueuedRun(project: string): Promise<ClaimedQueuedRun | null> {
   return db.transaction(async (tx) => {
@@ -380,16 +380,6 @@ async function claimNextQueuedRun(project: string): Promise<ClaimedQueuedRun | n
 
     const cutoff = new Date(Date.now() - PLAYBOOK_GUARD_LIMITS.queuedRunTtlMs).toISOString();
     const now = new Date().toISOString();
-    await tx
-      .update(playbookRuns)
-      .set({ status: 'expired', queuedAt: null, completedAt: now, updatedAt: now })
-      .where(
-        and(
-          eq(playbookRuns.project, project),
-          eq(playbookRuns.status, 'queued'),
-          lt(playbookRuns.queuedAt, cutoff)
-        )
-      );
 
     const limits = await loadProjectRunLimits(tx, project);
     const counts = await loadRunCapacityCounts(tx, project);
@@ -407,7 +397,13 @@ async function claimNextQueuedRun(project: string): Promise<ClaimedQueuedRun | n
         playbookDefinitionVersions,
         eq(playbookRuns.definitionVersionId, playbookDefinitionVersions.id)
       )
-      .where(and(eq(playbookRuns.project, project), eq(playbookRuns.status, 'queued')))
+      .where(
+        and(
+          eq(playbookRuns.project, project),
+          eq(playbookRuns.status, 'queued'),
+          gte(playbookRuns.queuedAt, cutoff)
+        )
+      )
       .orderBy(asc(playbookRuns.queuedAt), asc(playbookRuns.id))
       .limit(1);
     if (!next) return null;
