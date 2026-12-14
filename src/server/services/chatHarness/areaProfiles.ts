@@ -139,6 +139,7 @@ const FULL_REPO_READ_TOOLS = [
 ] as const;
 
 const SCOPED_REPO_READ_TOOLS = ['read', 'grep', 'glob', 'ls'] as const;
+const CAB_RELEASE_TOOLS = [...SCOPED_REPO_READ_TOOLS, 'shell'] as const;
 
 const NO_REPO_DISALLOWED_TOOLS = ['shell', ...REPOSITORY_CODE_TOOLS] as const;
 const SHELL_ONLY_DISALLOWED_TOOLS = ['shell'] as const;
@@ -146,6 +147,12 @@ const SHELL_ONLY_DISALLOWED_TOOLS = ['shell'] as const;
 const SAFETY_READ_ONLY: AreaProfileSafety = {
   repositoryCode: 'read',
   shell: 'none',
+  settingSources: [],
+};
+
+const SAFETY_READ_AND_SCRUBBED_SHELL: AreaProfileSafety = {
+  repositoryCode: 'read',
+  shell: 'scrubbed',
   settingSources: [],
 };
 
@@ -614,8 +621,8 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
     settingsLane: 'cab_release',
     requiresSkill: true,
     contextKinds: ['release'],
-    toolAllowlist: SCOPED_REPO_READ_TOOLS,
-    disallowedTools: SHELL_ONLY_DISALLOWED_TOOLS,
+    toolAllowlist: CAB_RELEASE_TOOLS,
+    disallowedTools: [],
     customTools: [
       {
         name: 'cab-request',
@@ -643,7 +650,7 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
         confirmEndpoint: 'POST /api/internal/cab-release/ado',
       },
     ],
-    safety: SAFETY_READ_ONLY,
+    safety: SAFETY_READ_AND_SCRUBBED_SHELL,
     recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
     rating: MESSAGE_FEEDBACK_RATING,
   },
@@ -671,6 +678,24 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
     settingsLane: 'standup',
     requiresSkill: true,
     contextKinds: ['standup-session'],
+    toolAllowlist: SCOPED_REPO_READ_TOOLS,
+    disallowedTools: SHELL_ONLY_DISALLOWED_TOOLS,
+    customTools: [],
+    writeConfirmation: [],
+    safety: SAFETY_READ_ONLY,
+    recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
+    rating: MESSAGE_FEEDBACK_RATING,
+  },
+  {
+    // My Work item chat: read-only Q&A, effort estimates, and drafted launch prompts.
+    // Model and effort come from the agent_home lane, so no new settings lane is needed.
+    area: 'my-work-item',
+    version: 1,
+    workflowClass: 'assistant',
+    permission: 'dev-workbench:view',
+    settingsLane: 'agent_home',
+    requiresSkill: false,
+    contextKinds: ['my-work-item'],
     toolAllowlist: SCOPED_REPO_READ_TOOLS,
     disallowedTools: SHELL_ONLY_DISALLOWED_TOOLS,
     customTools: [],
