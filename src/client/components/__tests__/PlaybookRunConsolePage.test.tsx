@@ -22,6 +22,10 @@ jest.mock('../../hooks/usePlaybookRunInvalidation', () => ({
   usePlaybookRunInvalidation: jest.fn(),
 }));
 
+jest.mock('../ArtifactUsageStrip', () => ({
+  ArtifactUsageStrip: () => null,
+}));
+
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
   usePlaybookVersionGraph: () => ({
     data: {

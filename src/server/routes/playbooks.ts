@@ -144,6 +144,7 @@ import {
   updatePlaybookRunLimits,
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
+import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -1532,6 +1533,20 @@ router.get(
  * indistinguishable from one that does not exist. That is the intended answer rather than a lossy
  * one: telling a caller a run exists but is not theirs is more than the guard established.
  */
+router.get(
+  '/runs/:runId/usage',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const rollup = await getPlaybookRunUsageRollup(project, req.params.runId);
+    if (!rollup) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(rollup);
+  },
+);
+
 router.get(
   '/runs/:runId',
   requirePermission('playbooks:view'),

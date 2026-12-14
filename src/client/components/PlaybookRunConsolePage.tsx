@@ -20,6 +20,7 @@ import {
 } from '../hooks/usePlaybookCanvas';
 import { PlaybookRunActions } from './PlaybookRunActions';
 import { PlaybookCanvas } from './PlaybookCanvas';
+import { ArtifactUsageStrip } from './ArtifactUsageStrip';
 import { PlaybookLiveStepPanel } from './PlaybookLiveStepPanel';
 import { StatusIcon, duration, useNow } from './PlaybookStepDetailDrawer';
 import { stepMeta } from './playbookStepCatalog';
@@ -167,6 +168,11 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
             <span>started {relativeTime(data.startedAt)} by {data.initiatorUserId}</span>
             <span>{duration(data.startedAt, data.completedAt, now)}</span>
           </p>
+          <ArtifactUsageStrip
+            endpoint={`/api/playbooks/runs/${encodeURIComponent(runId)}/usage?project=${encodeURIComponent(project)}`}
+            visible
+            {...{ 'data-testid': 'playbook-run-console-usage' }}
+          />
         </div>
         <div className={styles.toolbar}>
           <button
