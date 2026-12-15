@@ -35,6 +35,9 @@ import type { ApproverPoolResponse } from '../../shared/types/projectSettings';
 import type { ScreenInventoryRoute } from '../../shared/types/designSystem';
 import type { GroupWithMembers } from '../../shared/types/groups';
 import { ApiFetchError, isApiNotFoundError } from '../utils/apiFetch';
+import { interviewLoadHttpStatus } from '../utils/interviewLoadStatus';
+
+export { interviewLoadHttpStatus };
 
 const PRD_MAX_RETRIES = 3;
 
@@ -68,7 +71,7 @@ export function useInterviewList(filters?: {
 }
 
 export function useInterview(id: string | null) {
-  return useQuery<Interview>({
+  return useQuery<Interview, Error>({
     queryKey: ['interview', id],
     queryFn: () => apiFetch(`/api/interviews/${id}`),
     enabled: !!id,

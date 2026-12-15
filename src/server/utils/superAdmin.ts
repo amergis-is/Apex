@@ -39,6 +39,7 @@ const SUPER_ADMIN_EMAILS_BY_ENV: Record<AppEnvironment, string[]> = {
     'anedunur@amergis.com',
     'mojubile@amergis.com',
     'matalbot@amergis.com',
+    'jalevass@amergis.com',
   ],
   dev: [
     'ryamiller@amergis.com',

@@ -273,6 +273,7 @@ describe('NewInterviewCompose — title required', () => {
     renderCompose();
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/describe what you'd like/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
   });
 
   it('shows the three interview phases before the conversation starts', () => {
