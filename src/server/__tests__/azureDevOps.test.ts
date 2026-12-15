@@ -1786,6 +1786,67 @@ describe('AzureDevOpsService', () => {
       }], 777, 'MatterWorx');
     });
   });
+
+  describe('getBugParentFields', () => {
+    it('returns areaPath, teamProject, and workItemType for an existing work item', async () => {
+      const getWorkItem = jest.fn().mockResolvedValue({
+        fields: {
+          'System.AreaPath': 'MatterWorx\\Core',
+          'System.TeamProject': 'MatterWorx',
+          'System.WorkItemType': 'Product Backlog Item',
+        },
+      });
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      const result = await service.getBugParentFields(18452);
+
+      expect(getWorkItem).toHaveBeenCalledWith(
+        18452,
+        ['System.AreaPath', 'System.TeamProject', 'System.WorkItemType'],
+        undefined,
+        undefined,
+        'MatterWorx',
+      );
+      expect(result).toEqual({
+        areaPath: 'MatterWorx\\Core',
+        teamProject: 'MatterWorx',
+        workItemType: 'Product Backlog Item',
+      });
+    });
+
+    it('returns null when getWorkItem returns null, undefined, or missing fields', async () => {
+      const getWorkItem = jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({});
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      expect(await service.getBugParentFields(101)).toBeNull();
+      expect(await service.getBugParentFields(102)).toBeNull();
+      expect(await service.getBugParentFields(103)).toBeNull();
+    });
+
+    it('returns null when getWorkItem throws a 404 error', async () => {
+      const err = Object.assign(new Error('Work item does not exist'), { statusCode: 404 });
+      const getWorkItem = jest.fn().mockRejectedValue(err);
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      expect(await service.getBugParentFields(99999)).toBeNull();
+    });
+
+    it('rethrows non-404 errors from getWorkItem', async () => {
+      const err = Object.assign(new Error('Internal Server Error'), { statusCode: 500 });
+      const getWorkItem = jest.fn().mockRejectedValue(err);
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      await expect(service.getBugParentFields(18452)).rejects.toThrow('Internal Server Error');
+    });
+  });
 });
 
 describe('parseTestCaseStepsXml', () => {

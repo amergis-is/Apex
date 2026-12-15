@@ -517,7 +517,7 @@ async function toRun(row: RunRow, steps?: QaLabTestCaseStep[]): Promise<QaLabCas
   };
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -525,6 +525,6 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function multiline(value: string): string {
+export function multiline(value: string): string {
   return escapeHtml(value.trim()).replace(/\r?\n/g, '<br/>');
 }
