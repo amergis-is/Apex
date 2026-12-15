@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   DEVELOPER_ONLY_AUTOMATION_TIERS,
+  QA_LAB_BUG_PARENT_TYPES,
   type QaAdoSuiteSelection,
   type QaLabCaseComment,
   type QaLabCaseRegeneration,
@@ -8,6 +9,7 @@ import {
   type QaLabSuite,
   type QaLabTestCase,
 } from '../../shared/types/qaLab';
+import { useAppShell } from '../hooks/useAppShell';
 import {
   useAdoCaseReview,
   useAdoGenerationCandidates,
@@ -25,6 +27,7 @@ import { QaLabAssistantPanel, type QaLabAssistantTarget } from './QaLabAssistant
 import { QaLabCaseComments } from './QaLabCaseComments';
 import { QaLabCaseRun } from './QaLabCaseRun';
 import { QaLabCaseDiff } from './QaLabCaseDiff';
+import { QaLabCreateBugModal } from './QaLabCreateBugModal';
 import { QaLabGenerationStatus } from './QaLabGenerationStatus';
 import {
   QaLabPublishReview,
@@ -597,8 +600,11 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [selectedCaseIds, setSelectedCaseIds] = useState<Set<string>>(new Set());
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [createBugOpen, setCreateBugOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const sidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const createBugTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const { can } = useAppShell();
 
   const saveSidebarWidth = useCallback((width: number) => {
     const next = clampSidebarWidth(width);
@@ -916,6 +922,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     setExistingFilter('all');
     setSelectedCaseIds(new Set());
     setPendingDeleteIds(null);
+    setCreateBugOpen(false);
   }, []);
 
   const handleExpandAll = useCallback(() => {
@@ -1237,6 +1244,20 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
                           : 'Generate test cases…'}
                     </button>
                   </>
+                )}
+                {selectedWorkItemId !== null
+                  && can('interviews:manage')
+                  && (!selectedWorkItem || QA_LAB_BUG_PARENT_TYPES.includes(selectedWorkItem.workItemType)) && (
+                  <button
+                    ref={createBugTriggerRef}
+                    type="button"
+                    className={styles.secondaryBtn}
+                    aria-haspopup="dialog"
+                    onClick={() => setCreateBugOpen(true)}
+                    {...{ 'data-testid': 'qa-lab-create-bug-open' }}
+                  >
+                    Create bug
+                  </button>
                 )}
               </div>
             </header>
@@ -1673,6 +1694,21 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
           open={assistantOpen}
           onClose={() => setAssistantOpen(false)}
           onRunComplete={() => void refetch()}
+        />
+      )}
+
+      {createBugOpen && selectedWorkItemId !== null && (
+        // data-testid-exempt — QaLabCreateBugModal owns its dialog testids
+        <QaLabCreateBugModal
+          key={selectedWorkItemId}
+          project={project}
+          workItemId={selectedWorkItemId}
+          workItemTitle={selectedWorkItem?.title ?? `Work item #${selectedWorkItemId}`}
+          parentWorkItemUrl={adoWorkItemUrl ?? undefined}
+          onClose={() => {
+            setCreateBugOpen(false);
+            createBugTriggerRef.current?.focus();
+          }}
         />
       )}
     </div>

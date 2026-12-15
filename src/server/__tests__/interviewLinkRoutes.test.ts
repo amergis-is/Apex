@@ -129,6 +129,7 @@ jest.mock('../middleware/rbac', () => ({
     groupRequirements.push(groups);
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
+  requireProjectAccess: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   attachPermissions: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 
