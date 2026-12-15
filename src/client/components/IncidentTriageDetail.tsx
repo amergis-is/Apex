@@ -8,6 +8,7 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import {
   isAnalysisInFlight,
   useAnalyzeIncident,
+  useIncidentLiveServiceNow,
   useIncidentTriageIncident,
 } from '../hooks/useIncidentTriage';
 import { IncidentTriageApiError } from '../services/incidentTriageApi';
@@ -222,6 +223,7 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
   const assistantReady = latest?.status === 'completed';
   const [activeTab, setActiveTab] = useState<'analysis' | 'workbench' | 'assistant'>('analysis');
   const [showAdoPanel, setShowAdoPanel] = useState(false);
+  const adoDefaultsQuery = useIncidentLiveServiceNow(project, incidentId, showAdoPanel);
 
   return (
     <div className={styles.backdrop}>
@@ -300,7 +302,7 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
               <IncidentTriageAdoPanel
                 project={project}
                 incident={incident}
-                defaultAssignee={null}
+                defaultAssignee={adoDefaultsQuery.data?.adoProductionIssueAssignee ?? null}
                 onClose={() => setShowAdoPanel(false)}
                 {...{ 'data-testid': 'incident-triage-ado-form' }}
               />

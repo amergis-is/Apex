@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { IncidentTriageIncident } from '../../shared/types/incidentTriage';
 import { useCreateIncidentAdoIssue } from '../hooks/useIncidentTriage';
 import styles from './IncidentTriageWorkbench.module.css';
@@ -35,13 +35,15 @@ export const IncidentTriageAdoPanel: React.FC<IncidentTriageAdoPanelProps> = ({
   );
   const [description, setDescription] = useState(() => defaultDescription(incident));
   const [assignedTo, setAssignedTo] = useState(defaultAssignee ?? '');
+  const seededAssigneeRef = useRef(Boolean(defaultAssignee));
   const createIssue = useCreateIncidentAdoIssue();
 
   useEffect(() => {
-    if (defaultAssignee && assignedTo === '') {
+    if (!seededAssigneeRef.current && defaultAssignee) {
+      seededAssigneeRef.current = true;
       setAssignedTo(defaultAssignee);
     }
-  }, [defaultAssignee, assignedTo]);
+  }, [defaultAssignee]);
 
   const onSubmit = (event: React.FormEvent) => {
     event.preventDefault();
