@@ -1,22 +1,33 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  IncidentAdoIssueRequest,
+  IncidentAdoIssueResponse,
+  IncidentAttachment,
+  IncidentJournalEntry,
+  IncidentLiveDetails,
   IncidentTriageAnalysis,
   IncidentTriageDetailResponse,
   IncidentTriageListResponse,
-  IncidentTriageSettingsView,
   IncidentTriageSettingsRequest,
+  IncidentTriageSettingsView,
+  IncidentUpdateServiceNowRequest,
 } from '../../shared/types/incidentTriage';
 import {
   IncidentTriageApiError,
   analyzeIncident,
+  createIncidentAdoIssue,
   getIncident,
+  getIncidentLiveServiceNow,
   getSettings,
   listIncidents,
   openIncidentAssistantThread,
+  patchIncidentServiceNow,
+  postIncidentNote,
   runSweep,
   sendIncidentTriageTestPost,
   updateSettings,
+  uploadIncidentAttachments,
   type IncidentAssistantThreadResponse,
   type IncidentTriageFilters,
   type IncidentTriageSweepResult,
@@ -28,6 +39,7 @@ export const incidentTriageKeys = {
   list: (project: string, filters: IncidentTriageFilters) =>
     ['incident-triage', project, 'incidents', filters] as const,
   detail: (project: string, id: string) => ['incident-triage', project, 'incident', id] as const,
+  live: (project: string, id: string) => ['incident-triage', project, 'incident', id, 'live'] as const,
   settings: (project: string) => ['incident-triage', project, 'settings'] as const,
   assistantThread: (project: string, id: string) =>
     ['incident-triage', project, 'incident', id, 'assistant-thread'] as const,
@@ -156,5 +168,78 @@ export function useUpdateIncidentTriageWebhook() {
 export function useSendIncidentTriageTestPost() {
   return useMutation<{ ok: true }, Error, string>({
     mutationFn: (project) => sendIncidentTriageTestPost(project),
+  });
+}
+
+export function useIncidentLiveServiceNow(project: string, id: string | null, enabled = true) {
+  return useQuery<IncidentLiveDetails, Error>({
+    queryKey: incidentTriageKeys.live(project, id ?? ''),
+    enabled: enabled && Boolean(project && id),
+    queryFn: () => getIncidentLiveServiceNow(project, id as string),
+    retry: retryUnlessClientError,
+  });
+}
+
+export function usePatchIncidentServiceNow() {
+  const client = useQueryClient();
+  return useMutation<
+    IncidentLiveDetails,
+    Error,
+    { project: string; id: string; payload: IncidentUpdateServiceNowRequest }
+  >({
+    mutationFn: ({ project, id, payload }) => patchIncidentServiceNow(project, id, payload),
+    onSuccess: (live, { project, id }) => {
+      client.setQueryData(incidentTriageKeys.live(project, id), live);
+      void client.invalidateQueries({ queryKey: incidentTriageKeys.detail(project, id) });
+      void client.invalidateQueries({ queryKey: incidentTriageKeys.lists(project) });
+    },
+  });
+}
+
+export function usePostIncidentNote() {
+  const client = useQueryClient();
+  return useMutation<
+    { journal: IncidentJournalEntry[]; attachments: IncidentAttachment[] },
+    Error,
+    { project: string; id: string; kind: 'work_notes' | 'comments'; text: string; files: File[] }
+  >({
+    mutationFn: ({ project, id, kind, text, files }) => postIncidentNote(project, id, { kind, text, files }),
+    onSuccess: (result, { project, id }) => {
+      client.setQueryData<IncidentLiveDetails>(incidentTriageKeys.live(project, id), (prev) =>
+        prev ? { ...prev, journal: result.journal, attachments: result.attachments } : prev,
+      );
+      void client.invalidateQueries({ queryKey: incidentTriageKeys.detail(project, id) });
+    },
+  });
+}
+
+export function useUploadIncidentAttachments() {
+  const client = useQueryClient();
+  return useMutation<
+    { attachments: IncidentAttachment[] },
+    Error,
+    { project: string; id: string; files: File[] }
+  >({
+    mutationFn: ({ project, id, files }) => uploadIncidentAttachments(project, id, files),
+    onSuccess: (result, { project, id }) => {
+      client.setQueryData<IncidentLiveDetails>(incidentTriageKeys.live(project, id), (prev) =>
+        prev ? { ...prev, attachments: result.attachments } : prev,
+      );
+    },
+  });
+}
+
+export function useCreateIncidentAdoIssue() {
+  const client = useQueryClient();
+  return useMutation<
+    IncidentAdoIssueResponse,
+    Error,
+    { project: string; id: string; payload: IncidentAdoIssueRequest }
+  >({
+    mutationFn: ({ project, id, payload }) => createIncidentAdoIssue(project, id, payload),
+    onSuccess: (_created, { project, id }) => {
+      void client.invalidateQueries({ queryKey: incidentTriageKeys.detail(project, id) });
+      void client.invalidateQueries({ queryKey: incidentTriageKeys.lists(project) });
+    },
   });
 }

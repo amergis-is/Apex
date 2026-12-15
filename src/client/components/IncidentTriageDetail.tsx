@@ -22,7 +22,9 @@ import {
   incidentVerdictTone,
 } from '../utils/incidentTriageDisplay';
 import { IncidentAssistantPanel } from './IncidentAssistantPanel';
+import { IncidentTriageAdoPanel } from './IncidentTriageAdoPanel';
 import { IncidentTriageBadge } from './IncidentTriageBadge';
+import { IncidentTriageWorkbench } from './IncidentTriageWorkbench';
 import styles from './IncidentTriagePage.module.css';
 
 const ALREADY_RUNNING_MESSAGE = 'Analysis already running';
@@ -188,6 +190,8 @@ const IncidentFacts: React.FC<{ incident: IncidentTriageIncident }> = ({ inciden
     <dd>{incidentText(incident.priority)}</dd>
     <dt>Assignment group</dt>
     <dd>{incidentText(incident.assignmentGroupName)}</dd>
+    <dt>Assigned to</dt>
+    <dd>{incidentText(incident.assignedToName)}</dd>
     <dt>Opened</dt>
     <dd>{formatIncidentTime(incident.openedAt)}</dd>
     <dt>Resolved</dt>
@@ -216,7 +220,8 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
   const earlier = (detailQuery.data?.analyses ?? []).filter((analysis) => analysis.runId !== latest?.runId);
   const message = reanalyzeMessage(analyze.error, analyze.isSuccess && isAnalysisInFlight(latest));
   const assistantReady = latest?.status === 'completed';
-  const [activeTab, setActiveTab] = useState<'analysis' | 'assistant'>('analysis');
+  const [activeTab, setActiveTab] = useState<'analysis' | 'workbench' | 'assistant'>('analysis');
+  const [showAdoPanel, setShowAdoPanel] = useState(false);
 
   return (
     <div className={styles.backdrop}>
@@ -243,14 +248,37 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
             </h2>
             {incident?.shortDescription ? <p className={styles.detailMeta}>{incident.shortDescription}</p> : null}
           </div>
-          <button
-            type="button"
-            className={styles.drawerButton}
-            onClick={onClose}
-            {...{ 'data-testid': 'incident-triage-detail-close' }}
-          >
-            Close
-          </button>
+          <div className={styles.actions}>
+            {incident?.adoWorkItemUrl && incident.adoWorkItemId ? (
+              <a
+                href={incident.adoWorkItemUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.drawerLink}
+                {...{ 'data-testid': 'incident-triage-detail-ado-link' }}
+              >
+                ADO #{incident.adoWorkItemId}
+              </a>
+            ) : null}
+            {incident && canRun ? (
+              <button
+                type="button"
+                className={styles.drawerButton}
+                onClick={() => setShowAdoPanel((prev) => !prev)}
+                {...{ 'data-testid': 'incident-triage-detail-create-ado' }}
+              >
+                {showAdoPanel ? 'Hide ADO form' : 'Create ADO ticket'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={styles.drawerButton}
+              onClick={onClose}
+              {...{ 'data-testid': 'incident-triage-detail-close' }}
+            >
+              Close
+            </button>
+          </div>
         </div>
         {detailQuery.isLoading ? <p className={styles.muted}>Loading incident…</p> : null}
         {detailQuery.isError ? (
@@ -268,6 +296,15 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
         ) : null}
         {incident ? (
           <div className={styles.drawerBody}>
+            {showAdoPanel ? (
+              <IncidentTriageAdoPanel
+                project={project}
+                incident={incident}
+                defaultAssignee={null}
+                onClose={() => setShowAdoPanel(false)}
+                {...{ 'data-testid': 'incident-triage-ado-form' }}
+              />
+            ) : null}
             {incident.serviceNowUrl ? (
               <a
                 href={incident.serviceNowUrl}
@@ -304,6 +341,16 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'workbench'}
+                className={activeTab === 'workbench' ? styles.tabActive : styles.tab}
+                onClick={() => setActiveTab('workbench')}
+                {...{ 'data-testid': 'incident-triage-detail-tab-workbench' }}
+              >
+                Work on Ticket
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'assistant'}
                 className={activeTab === 'assistant' ? styles.tabActive : styles.tab}
                 disabled={!assistantReady}
@@ -314,7 +361,13 @@ export const IncidentTriageDetail: React.FC<IncidentTriageDetailProps> = ({
                 Ask AI
               </button>
             </div>
-            {activeTab === 'assistant' ? (
+            {activeTab === 'workbench' ? (
+              <IncidentTriageWorkbench
+                project={project}
+                incidentId={incident.id}
+                canRun={canRun}
+              />
+            ) : activeTab === 'assistant' ? (
               <IncidentAssistantPanel
                 project={project}
                 incidentId={incident.id}

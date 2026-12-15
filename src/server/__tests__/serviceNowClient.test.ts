@@ -185,14 +185,14 @@ describe('serviceNowClient', () => {
     );
     expect(params.get('sysparm_fields')).toBe(
       'sys_id,number,short_description,description,state,priority,impact,urgency,category,subcategory,' +
-        'assignment_group,opened_at,resolved_at,sys_updated_on,close_code,close_notes',
+        'assignment_group,assigned_to,opened_at,resolved_at,sys_updated_on,close_code,close_notes',
     );
     expect(params.get('sysparm_display_value')).toBe('all');
     expect(params.get('sysparm_exclude_reference_link')).toBe('true');
     expect(params.get('sysparm_no_count')).toBe('true');
     expect(params.get('sysparm_limit')).toBe('50');
     expect(params.get('sysparm_offset')).toBe('200');
-    for (const banned of ['caller_id', 'opened_by', 'assigned_to', 'u_']) {
+    for (const banned of ['caller_id', 'opened_by', 'u_']) {
       expect(params.get('sysparm_fields')).not.toContain(banned);
     }
 
@@ -210,6 +210,8 @@ describe('serviceNowClient', () => {
         subcategory: '',
         assignmentGroupSysId: GROUP_A,
         assignmentGroupName: 'MaxView Support',
+        assignedToSysId: '',
+        assignedToName: '',
         openedAt: '2026-11-01 10:00:00',
         resolvedAt: null,
         sysUpdatedOn: '2026-11-02 11:30:00',

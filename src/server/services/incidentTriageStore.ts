@@ -3,7 +3,7 @@
  * and one analysis row per content hash. Rows map to the shared types here.
  */
 import { randomUUID } from 'crypto';
-import { and, asc, desc, eq, ilike, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import {
   agentRuns,
@@ -12,15 +12,16 @@ import {
   incidentTriageSettings,
 } from '../db/schema';
 import type { EffortLevel } from '../../shared/types/effort';
-import type {
-  IncidentTriageAnalysis,
-  IncidentTriageDetailResponse,
-  IncidentTriageIncident,
-  IncidentTriageResult,
-  IncidentTriageSettings,
-  IncidentTriageSettingsUpdate,
-  IncidentTriageSeverity,
-  IncidentTriageVerdict,
+import {
+  INCIDENT_UNASSIGNED_FILTER,
+  type IncidentTriageAnalysis,
+  type IncidentTriageDetailResponse,
+  type IncidentTriageIncident,
+  type IncidentTriageResult,
+  type IncidentTriageSettings,
+  type IncidentTriageSettingsUpdate,
+  type IncidentTriageSeverity,
+  type IncidentTriageVerdict,
 } from '../../shared/types/incidentTriage';
 import {
   encryptWebhookUrl,
@@ -46,6 +47,8 @@ export interface IncidentRowInput {
   category: string | null;
   subcategory: string | null;
   assignmentGroupName: string | null;
+  assignedToSysId?: string | null;
+  assignedToName?: string | null;
   closeCode: string | null;
   openedAt: string | null;
   resolvedAt: string | null;
@@ -75,7 +78,10 @@ export interface PendingAnalysis {
 
 export interface ListIncidentsFilters {
   verdict?: IncidentTriageVerdict;
+  verdicts?: IncidentTriageVerdict[];
   state?: string;
+  states?: string[];
+  assignees?: string[];
   q?: string;
   limit: number;
 }
@@ -110,6 +116,8 @@ export function defaultSettings(project: string): IncidentTriageSettings {
     lastSweepAt: null,
     lastSweepError: null,
     teamsWebhookMasked: null,
+    closeTemplates: [],
+    adoProductionIssueAssignee: null,
   };
 }
 
@@ -123,6 +131,8 @@ function mapSettings(row: SettingsRow): IncidentTriageSettings {
     lastSweepAt: toIso(row.lastSweepAt),
     lastSweepError: row.lastSweepError,
     teamsWebhookMasked: readMaskedWebhook(row.teamsWebhook),
+    closeTemplates: Array.isArray(row.closeTemplates) ? row.closeTemplates : [],
+    adoProductionIssueAssignee: row.adoProductionIssueAssignee ?? null,
   };
 }
 
@@ -159,6 +169,10 @@ function mapIncident(row: IncidentRow, latestAnalysis: AnalysisRow | null): Inci
     category: row.category,
     subcategory: row.subcategory,
     assignmentGroupName: row.assignmentGroupName,
+    assignedToSysId: row.assignedToSysId ?? null,
+    assignedToName: row.assignedToName ?? null,
+    adoWorkItemId: row.adoWorkItemId ?? null,
+    adoWorkItemUrl: row.adoWorkItemUrl ?? null,
     openedAt: toIso(row.openedAt),
     resolvedAt: toIso(row.resolvedAt),
     sysUpdatedOn: toIso(row.sysUpdatedOn),
@@ -230,6 +244,10 @@ export async function upsertSettings(
     ...(update.enabled !== undefined && { enabled: update.enabled }),
     ...(update.assignmentGroupIds !== undefined && { assignmentGroupIds: update.assignmentGroupIds }),
     ...(update.backfillDays !== undefined && { backfillDays: update.backfillDays }),
+    ...(update.closeTemplates !== undefined && { closeTemplates: update.closeTemplates }),
+    ...(update.adoProductionIssueAssignee !== undefined && {
+      adoProductionIssueAssignee: update.adoProductionIssueAssignee,
+    }),
     ...(groupsChanged && { watermark: null }),
     ...webhook,
   };
@@ -298,8 +316,29 @@ export async function listIncidents(
 ): Promise<IncidentTriageIncident[]> {
   const latest = latestAnalysisPerIncident();
   const conditions: SQL[] = [eq(incidentTriageIncidents.project, project)];
-  if (filters.verdict) conditions.push(eq(latest.verdict, filters.verdict));
-  if (filters.state) conditions.push(eq(incidentTriageIncidents.state, filters.state));
+  const verdicts = filters.verdicts?.length ? filters.verdicts : filters.verdict ? [filters.verdict] : [];
+  if (verdicts.length === 1) conditions.push(eq(latest.verdict, verdicts[0]));
+  else if (verdicts.length > 1) conditions.push(inArray(latest.verdict, verdicts));
+
+  const states = filters.states?.length ? filters.states : filters.state ? [filters.state] : [];
+  if (states.length === 1) conditions.push(eq(incidentTriageIncidents.state, states[0]));
+  else if (states.length > 1) conditions.push(inArray(incidentTriageIncidents.state, states));
+
+  const assignees = filters.assignees ?? [];
+  if (assignees.length > 0) {
+    const includeUnassigned = assignees.includes(INCIDENT_UNASSIGNED_FILTER);
+    const named = assignees.filter((value) => value !== INCIDENT_UNASSIGNED_FILTER);
+    const parts: SQL[] = [];
+    if (includeUnassigned) parts.push(isNull(incidentTriageIncidents.assignedToName));
+    if (named.length === 1) parts.push(eq(incidentTriageIncidents.assignedToName, named[0]));
+    else if (named.length > 1) parts.push(inArray(incidentTriageIncidents.assignedToName, named));
+    if (parts.length === 1) conditions.push(parts[0]);
+    else if (parts.length > 1) {
+      const combined = or(...parts);
+      if (combined) conditions.push(combined);
+    }
+  }
+
   if (filters.q) {
     const pattern = `%${escapeLike(filters.q)}%`;
     const match = or(
@@ -318,6 +357,28 @@ export async function listIncidents(
     .limit(filters.limit);
 
   return rows.map((row) => mapIncident(row.incident_triage_incidents, row.latest_analysis));
+}
+
+export async function listProjectAssignees(project: string): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ name: incidentTriageIncidents.assignedToName })
+    .from(incidentTriageIncidents)
+    .where(and(eq(incidentTriageIncidents.project, project), sql`${incidentTriageIncidents.assignedToName} IS NOT NULL`))
+    .orderBy(asc(incidentTriageIncidents.assignedToName));
+  return rows.map((r) => r.name).filter((name): name is string => Boolean(name));
+}
+
+export async function setIncidentAdoWorkItem(
+  project: string,
+  id: string,
+  workItem: { id: number; url: string },
+): Promise<boolean> {
+  const rows = await db
+    .update(incidentTriageIncidents)
+    .set({ adoWorkItemId: workItem.id, adoWorkItemUrl: workItem.url })
+    .where(and(eq(incidentTriageIncidents.project, project), eq(incidentTriageIncidents.id, id)))
+    .returning({ id: incidentTriageIncidents.id });
+  return rows.length > 0;
 }
 
 export async function getIncidentDetail(

@@ -72,6 +72,8 @@ function settings(overrides: Partial<IncidentTriageSettings> = {}): IncidentTria
     lastSweepAt: null,
     lastSweepError: null,
     teamsWebhookMasked: null,
+    closeTemplates: [],
+    adoProductionIssueAssignee: null,
     ...overrides,
   };
 }
@@ -90,6 +92,8 @@ function row(overrides: Partial<ServiceNowIncidentRow> = {}): ServiceNowIncident
     subcategory: 'Timecard',
     assignmentGroupSysId: GROUP_ID,
     assignmentGroupName: 'MaxView Support',
+    assignedToSysId: '',
+    assignedToName: '',
     openedAt: '2026-11-19 10:00:00',
     resolvedAt: null,
     sysUpdatedOn: '2026-11-20 11:30:00',

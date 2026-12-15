@@ -48,6 +48,7 @@ jest.mock('../services/featureFlagService', () => ({
 }));
 jest.mock('../services/incidentTriageStore', () => ({
   listIncidents: (...args: unknown[]) => mockListIncidents(...args),
+  listProjectAssignees: () => Promise.resolve([]),
   getIncidentDetail: (...args: unknown[]) => mockGetIncidentDetail(...args),
   getSettings: (...args: unknown[]) => mockGetSettings(...args),
   upsertSettings: (...args: unknown[]) => mockUpsertSettings(...args),
@@ -60,6 +61,8 @@ jest.mock('../services/incidentTriageStore', () => ({
     lastSweepAt: null,
     lastSweepError: null,
     teamsWebhookMasked: null,
+    closeTemplates: [],
+    adoProductionIssueAssignee: null,
   }),
 }));
 jest.mock('../services/incidentTriageSweep', () => ({
@@ -216,10 +219,12 @@ describe('GET /incidents', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ incidents: [INCIDENT] });
+    expect(res.body).toEqual({ incidents: [INCIDENT], assignees: [] });
     expect(mockListIncidents).toHaveBeenCalledWith(PROJECT, {
       verdict: 'bug',
+      verdicts: ['bug'],
       state: 'In Progress',
+      states: ['In Progress'],
       q: 'timecard',
       limit: 10,
     });

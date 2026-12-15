@@ -83,6 +83,8 @@ const settings: IncidentTriageSettingsView = {
   lastSweepAt: null,
   lastSweepError: null,
   teamsWebhookMasked: 'prod-12.westus.logic.azure.com…',
+  closeTemplates: [],
+  adoProductionIssueAssignee: null,
 };
 
 interface FetchResponse {
@@ -420,7 +422,8 @@ describe('IncidentTriagePage', () => {
     renderPage(MEMBER_PERMISSIONS);
     await screen.findByTestId('incident-triage-row-inc-1');
 
-    fireEvent.change(screen.getByTestId('incident-triage-verdict-filter'), { target: { value: 'bug' } });
+    fireEvent.click(screen.getByTestId('incident-triage-verdict-filter-trigger'));
+    fireEvent.click(screen.getByTestId('incident-triage-verdict-filter-option-bug'));
 
     await waitFor(() => {
       const urls = callsTo(fetchMock, '/api/incident-triage/incidents', 'GET').map(([input]) => String(input));
@@ -514,6 +517,7 @@ describe('IncidentTriagePage', () => {
       enabled: false,
       assignmentGroupNames: ['MaxView Support', 'Other Group'],
       backfillDays: 30,
+      adoProductionIssueAssignee: null,
     });
   });
 

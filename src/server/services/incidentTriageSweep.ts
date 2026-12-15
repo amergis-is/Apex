@@ -112,7 +112,7 @@ export function computeContentHash(row: ServiceNowIncidentRow): string {
     .digest('hex');
 }
 
-function toStoredRow(row: ServiceNowIncidentRow): IncidentRowInput {
+export function toStoredRow(row: ServiceNowIncidentRow): IncidentRowInput {
   return {
     sysId: row.sysId,
     number: row.number,
@@ -126,6 +126,8 @@ function toStoredRow(row: ServiceNowIncidentRow): IncidentRowInput {
     category: blankToNull(row.category),
     subcategory: blankToNull(row.subcategory),
     assignmentGroupName: blankToNull(row.assignmentGroupName),
+    assignedToSysId: blankToNull(row.assignedToSysId ?? null),
+    assignedToName: blankToNull(row.assignedToName ?? null),
     closeCode: blankToNull(row.closeCode),
     openedAt: toIsoOrNull(parseServiceNowUtc(row.openedAt)),
     resolvedAt: toIsoOrNull(parseServiceNowUtc(row.resolvedAt)),

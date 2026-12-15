@@ -42,6 +42,15 @@ export interface IncidentTriageResult {
   nextAction: string;
 }
 
+export interface IncidentTriageCloseTemplate {
+  id: string;
+  name: string;
+  closeCode: string;
+  closeNotes: string;
+  /** Optional customer-visible comment posted when the template is applied. */
+  comment?: string;
+}
+
 /** API view of the settings row. It never carries the raw webhook URL. */
 export interface IncidentTriageSettings {
   project: string;
@@ -52,6 +61,8 @@ export interface IncidentTriageSettings {
   lastSweepAt: string | null;
   lastSweepError: string | null;
   teamsWebhookMasked: string | null;
+  closeTemplates: IncidentTriageCloseTemplate[];
+  adoProductionIssueAssignee: string | null;
 }
 
 export interface IncidentTriageAssignmentGroup {
@@ -70,6 +81,8 @@ export interface IncidentTriageSettingsUpdate {
   backfillDays?: number;
   /** A new URL replaces the stored one; `null` clears it; omitted leaves it unchanged. */
   teamsWebhookUrl?: string | null;
+  closeTemplates?: IncidentTriageCloseTemplate[];
+  adoProductionIssueAssignee?: string | null;
 }
 
 /** The PUT body: the server resolves group names to sys_ids before it stores them. */
@@ -108,6 +121,10 @@ export interface IncidentTriageIncident {
   category: string | null;
   subcategory: string | null;
   assignmentGroupName: string | null;
+  assignedToSysId?: string | null;
+  assignedToName?: string | null;
+  adoWorkItemId?: number | null;
+  adoWorkItemUrl?: string | null;
   openedAt: string | null;
   resolvedAt: string | null;
   sysUpdatedOn: string | null;
@@ -116,11 +133,77 @@ export interface IncidentTriageIncident {
   latestAnalysis: IncidentTriageAnalysis | null;
 }
 
+export const INCIDENT_UNASSIGNED_FILTER = '__unassigned__';
+
 export interface IncidentTriageListResponse {
   incidents: IncidentTriageIncident[];
+  assignees?: string[];
 }
 
 export interface IncidentTriageDetailResponse {
   incident: IncidentTriageIncident;
   analyses: IncidentTriageAnalysis[];
+}
+
+export interface ServiceNowFieldValue {
+  value: string;
+  displayValue: string;
+}
+
+export interface ServiceNowChoiceOption {
+  value: string;
+  label: string;
+}
+
+export interface ServiceNowUserOption {
+  sysId: string;
+  name: string;
+  email: string;
+  userName: string;
+}
+
+export interface IncidentJournalEntry {
+  sysId: string;
+  element: 'work_notes' | 'comments';
+  value: string;
+  createdBy: string;
+  createdOn: string;
+}
+
+export interface IncidentAttachment {
+  sysId: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdBy: string;
+  createdOn: string;
+}
+
+export interface IncidentLiveDetails {
+  sysId: string;
+  number: string;
+  fields: Record<string, ServiceNowFieldValue>;
+  journal: IncidentJournalEntry[];
+  attachments: IncidentAttachment[];
+  choices: Record<string, ServiceNowChoiceOption[]>;
+  closeTemplates: IncidentTriageCloseTemplate[];
+  adoProductionIssueAssignee: string | null;
+}
+
+export interface IncidentUpdateServiceNowRequest {
+  fields?: Record<string, string>;
+  workNotes?: string;
+  comments?: string;
+}
+
+export interface IncidentAdoIssueRequest {
+  title: string;
+  description: string;
+  assignedTo?: string;
+}
+
+export interface IncidentAdoIssueResponse {
+  id: number;
+  url: string;
+  assignedTo: string | null;
 }

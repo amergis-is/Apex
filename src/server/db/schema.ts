@@ -103,6 +103,7 @@ import type { ProjectAccessRequestStatus } from '../../shared/types/platformAdmi
 import type { FlagLifecycle, FlagRuleType, FlagAuditAction } from '../../shared/types/featureFlags';
 import type {
   IncidentTriageAnalysisStatus,
+  IncidentTriageCloseTemplate,
   IncidentTriageResult,
   IncidentTriageTeamsStatus,
 } from '../../shared/types/incidentTriage';
@@ -3620,6 +3621,8 @@ export const incidentTriageSettings = pgTable('incident_triage_settings', {
   lastSweepAt: timestamp('last_sweep_at', { withTimezone: true, mode: 'string' }),
   lastSweepError: text('last_sweep_error'),
   teamsWebhook: jsonb('teams_webhook').$type<Record<string, unknown>>(),
+  closeTemplates: jsonb('close_templates').$type<IncidentTriageCloseTemplate[]>().notNull().default([]),
+  adoProductionIssueAssignee: text('ado_production_issue_assignee'),
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
 });
@@ -3639,6 +3642,10 @@ export const incidentTriageIncidents = pgTable('incident_triage_incidents', {
   category: text('category'),
   subcategory: text('subcategory'),
   assignmentGroupName: text('assignment_group_name'),
+  assignedToSysId: text('assigned_to_sys_id'),
+  assignedToName: text('assigned_to_name'),
+  adoWorkItemId: integer('ado_work_item_id'),
+  adoWorkItemUrl: text('ado_work_item_url'),
   closeCode: text('close_code'),
   openedAt: timestamp('opened_at', { withTimezone: true, mode: 'string' }),
   resolvedAt: timestamp('resolved_at', { withTimezone: true, mode: 'string' }),
@@ -3650,6 +3657,8 @@ export const incidentTriageIncidents = pgTable('incident_triage_incidents', {
   projectSysIdUq: unique('incident_triage_incidents_project_sys_id_key').on(t.project, t.sysId),
   projectUpdatedIdx: index('idx_incident_triage_incidents_project_updated')
     .on(t.project, t.sysUpdatedOn.desc()),
+  projectAssigneeIdx: index('idx_incident_triage_incidents_project_assignee')
+    .on(t.project, t.assignedToName),
 }));
 
 export const incidentTriageAnalyses = pgTable('incident_triage_analyses', {

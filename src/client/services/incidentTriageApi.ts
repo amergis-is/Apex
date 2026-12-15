@@ -1,14 +1,24 @@
 import type {
+  IncidentAdoIssueRequest,
+  IncidentAdoIssueResponse,
+  IncidentAttachment,
+  IncidentJournalEntry,
+  IncidentLiveDetails,
   IncidentTriageDetailResponse,
   IncidentTriageListResponse,
-  IncidentTriageSettingsView,
   IncidentTriageSettingsRequest,
+  IncidentTriageSettingsView,
   IncidentTriageVerdict,
+  IncidentUpdateServiceNowRequest,
+  ServiceNowUserOption,
 } from '../../shared/types/incidentTriage';
 
 export interface IncidentTriageFilters {
   verdict?: IncidentTriageVerdict;
+  verdicts?: IncidentTriageVerdict[];
   state?: string;
+  states?: string[];
+  assignees?: string[];
   q?: string;
 }
 
@@ -48,10 +58,26 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function apiFetchForm<T>(url: string, body: FormData): Promise<T> {
+  const response = await fetch(url, {
+    credentials: 'include',
+    method: 'POST',
+    body,
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { error?: string };
+    throw new IncidentTriageApiError(payload.error ?? `Request failed: ${response.status}`, response.status);
+  }
+  return response.json() as Promise<T>;
+}
+
 function projectQuery(project: string, filters: IncidentTriageFilters = {}): string {
   const params = new URLSearchParams({ project });
-  if (filters.verdict) params.set('verdict', filters.verdict);
-  if (filters.state) params.set('state', filters.state);
+  const verdicts = filters.verdicts?.length ? filters.verdicts : filters.verdict ? [filters.verdict] : [];
+  if (verdicts.length > 0) params.set('verdict', verdicts.join(','));
+  const states = filters.states?.length ? filters.states : filters.state ? [filters.state] : [];
+  if (states.length > 0) params.set('state', states.join(','));
+  if (filters.assignees && filters.assignees.length > 0) params.set('assignedTo', filters.assignees.join(','));
   if (filters.q) params.set('q', filters.q);
   return params.toString();
 }
@@ -112,4 +138,69 @@ export function updateSettings(
     method: 'PUT',
     body: JSON.stringify({ project, ...update }),
   });
+}
+
+export function getIncidentLiveServiceNow(project: string, id: string): Promise<IncidentLiveDetails> {
+  return apiFetch<IncidentLiveDetails>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/servicenow?${projectQuery(project)}`,
+  );
+}
+
+export function patchIncidentServiceNow(
+  project: string,
+  id: string,
+  payload: IncidentUpdateServiceNowRequest,
+): Promise<IncidentLiveDetails> {
+  return apiFetch<IncidentLiveDetails>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/servicenow?${projectQuery(project)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+  );
+}
+
+export function postIncidentNote(
+  project: string,
+  id: string,
+  input: { kind: 'work_notes' | 'comments'; text: string; files: File[] },
+): Promise<{ journal: IncidentJournalEntry[]; attachments: IncidentAttachment[] }> {
+  const form = new FormData();
+  form.append('kind', input.kind);
+  form.append('text', input.text);
+  for (const file of input.files) form.append('files', file);
+  return apiFetchForm<{ journal: IncidentJournalEntry[]; attachments: IncidentAttachment[] }>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/servicenow/notes?${projectQuery(project)}`,
+    form,
+  );
+}
+
+export function uploadIncidentAttachments(
+  project: string,
+  id: string,
+  files: File[],
+): Promise<{ attachments: IncidentAttachment[] }> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file);
+  return apiFetchForm<{ attachments: IncidentAttachment[] }>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/servicenow/attachments?${projectQuery(project)}`,
+    form,
+  );
+}
+
+export function incidentAttachmentUrl(project: string, incidentId: string, attachmentSysId: string): string {
+  return `${BASE_PATH}/incidents/${encodeURIComponent(incidentId)}/servicenow/attachments/${encodeURIComponent(attachmentSysId)}?${projectQuery(project)}`;
+}
+
+export function searchServiceNowUsers(project: string, q: string): Promise<{ users: ServiceNowUserOption[] }> {
+  const params = new URLSearchParams({ project, q });
+  return apiFetch<{ users: ServiceNowUserOption[] }>(`${BASE_PATH}/servicenow/users?${params.toString()}`);
+}
+
+export function createIncidentAdoIssue(
+  project: string,
+  id: string,
+  payload: IncidentAdoIssueRequest,
+): Promise<IncidentAdoIssueResponse> {
+  return apiFetch<IncidentAdoIssueResponse>(
+    `${BASE_PATH}/incidents/${encodeURIComponent(id)}/ado-issue?${projectQuery(project)}`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
 }

@@ -419,9 +419,18 @@ flowchart TD
   - **Blocked by:** T1-T13
   - **Can parallel with:** None
 
+- [x] T15 - 1-stop ServiceNow workbench, multi-select filters, close templates, attachments, and ADO Production Issue creation
+  - **Delivers:**
+    - migration `20261215120000_incident-triage-workbench.sql` (`assigned_to_sys_id`, `assigned_to_name`, `ado_work_item_id`, `ado_work_item_url` on `incident_triage_incidents`; `close_templates`, `ado_production_issue_assignee` on `incident_triage_settings`);
+    - ServiceNow write-back via the shared service account (`GET/PATCH /incidents/:id/servicenow`, `POST /incidents/:id/servicenow/notes`, `POST/GET /incidents/:id/servicenow/attachments`, `GET /servicenow/users`), stamping `[Apex: <displayName>] ` on work notes and customer comments;
+    - expanded workbench modal (`IncidentTriageDetail`, `IncidentTriageWorkbench`) with core + all writable ServiceNow fields, configurable close templates, work notes & customer comments with file attachments, and ticket attachments upload/view;
+    - multi-select Verdict, State, and Assigned To filters (`IncidentTriageMultiSelect`) plus Assigned To table column;
+    - Create ADO Production Issue (`POST /incidents/:id/ado-issue`, `IncidentTriageAdoPanel`) assigned to a configurable project default person;
+    - Settings UI for default ADO Production Issue assignee and project close templates.
+  - **Test seam:** `incidentTriageWorkbench.test.ts`, `incidentTriageRoutes.test.ts`, `serviceNowClient.test.ts`, `IncidentTriagePage.test.tsx`.
+
 **Won't do / Out of scope:**
-- ServiceNow writes.
-- Bug filing or self-healing hand-off (follow-up after merge).
+- Per-user ServiceNow OAuth credentials (writes use the shared service account with author stamping).
 - Digest.
 - Teams bot channel install.
 - Graph.

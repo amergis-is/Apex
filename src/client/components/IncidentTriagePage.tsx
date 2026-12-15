@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   INCIDENT_TRIAGE_PERMISSIONS,
   INCIDENT_TRIAGE_VERDICTS,
+  INCIDENT_UNASSIGNED_FILTER,
   type IncidentTriageIncident,
   type IncidentTriageVerdict,
 } from '../../shared/types/incidentTriage';
@@ -21,22 +22,21 @@ import {
   incidentText,
   incidentVerdictTone,
 } from '../utils/incidentTriageDisplay';
-import { DataGridFilterSelect, DataGridToolbar, type DataGridFilterOption } from './DataGridToolbar';
+import { DataGridToolbar } from './DataGridToolbar';
 import { IncidentTriageBadge } from './IncidentTriageBadge';
 import { IncidentTriageDetail } from './IncidentTriageDetail';
+import { IncidentTriageMultiSelect, type MultiSelectOption } from './IncidentTriageMultiSelect';
 import { IncidentTriageSettings } from './IncidentTriageSettings';
 import gridStyles from './DataGrid.module.css';
 import styles from './IncidentTriagePage.module.css';
 
-type VerdictFilter = '' | IncidentTriageVerdict;
-
 const INCIDENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const VERDICT_FILTER_OPTIONS: readonly DataGridFilterOption<VerdictFilter>[] = INCIDENT_TRIAGE_VERDICTS.map(
+const VERDICT_FILTER_OPTIONS: readonly MultiSelectOption[] = INCIDENT_TRIAGE_VERDICTS.map(
   (verdict) => ({ label: INCIDENT_VERDICT_LABELS[verdict], value: verdict }),
 );
 
-const STATE_FILTER_OPTIONS: readonly DataGridFilterOption[] = [
+const STATE_FILTER_OPTIONS: readonly MultiSelectOption[] = [
   'New',
   'In Progress',
   'On Hold',
@@ -80,8 +80,9 @@ interface IncidentTriageContentProps {
 }
 
 const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, canRun, canManage }) => {
-  const [verdict, setVerdict] = useState<VerdictFilter>('');
-  const [state, setState] = useState('');
+  const [verdicts, setVerdicts] = useState<string[]>([]);
+  const [states, setStates] = useState<string[]>([]);
+  const [assignees, setAssignees] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [searchParams] = useSearchParams();
   const [selectedId, setSelectedId] = useState<string | null>(() => {
@@ -94,14 +95,34 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
   }, [searchParams]);
   const query = useDebouncedValue(search.trim());
   const filters = useMemo<IncidentTriageFilters>(
-    () => ({ verdict: verdict || undefined, state: state || undefined, q: query || undefined }),
-    [verdict, state, query],
+    () => ({
+      verdicts: verdicts.length > 0 ? (verdicts as IncidentTriageVerdict[]) : undefined,
+      states: states.length > 0 ? states : undefined,
+      assignees: assignees.length > 0 ? assignees : undefined,
+      q: query || undefined,
+    }),
+    [verdicts, states, assignees, query],
   );
   const incidentsQuery = useIncidentTriageIncidents(project, filters);
   const sweep = useRunIncidentTriageSweep();
 
   const incidents = incidentsQuery.data?.incidents ?? [];
-  const filtered = Boolean(verdict || state || query);
+  const assigneeOptions = useMemo<MultiSelectOption[]>(() => {
+    const names = new Set<string>(incidentsQuery.data?.assignees ?? []);
+    for (const inc of incidents) {
+      if (inc.assignedToName) names.add(inc.assignedToName);
+    }
+    for (const selected of assignees) {
+      if (selected !== INCIDENT_UNASSIGNED_FILTER) names.add(selected);
+    }
+    return [
+      { value: INCIDENT_UNASSIGNED_FILTER, label: 'Unassigned' },
+      ...Array.from(names)
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ value: name, label: name })),
+    ];
+  }, [incidentsQuery.data?.assignees, incidents, assignees]);
+  const filtered = Boolean(verdicts.length || states.length || assignees.length || query);
   const sweepResult = sweep.data;
 
   return (
@@ -151,23 +172,32 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
           searchPlaceholder="Search incidents"
           searchTestId="incident-triage-search"
         >
-          <DataGridFilterSelect
+          <IncidentTriageMultiSelect
             label="Verdict"
-            value={verdict}
-            onChange={setVerdict}
+            emptyLabel="All verdicts"
             options={VERDICT_FILTER_OPTIONS}
-            includeEmptyOption
-            emptyOptionLabel="All verdicts"
-            data-testid="incident-triage-verdict-filter"
+            selected={verdicts}
+            onChange={setVerdicts}
+            testIdPrefix="incident-triage-verdict-filter"
+            {...{ 'data-testid': 'incident-triage-verdict-filter' }}
           />
-          <DataGridFilterSelect
+          <IncidentTriageMultiSelect
             label="State"
-            value={state}
-            onChange={setState}
+            emptyLabel="All states"
             options={STATE_FILTER_OPTIONS}
-            includeEmptyOption
-            emptyOptionLabel="All states"
-            data-testid="incident-triage-state-filter"
+            selected={states}
+            onChange={setStates}
+            testIdPrefix="incident-triage-state-filter"
+            {...{ 'data-testid': 'incident-triage-state-filter' }}
+          />
+          <IncidentTriageMultiSelect
+            label="Assigned to"
+            emptyLabel="All assignees"
+            options={assigneeOptions}
+            selected={assignees}
+            onChange={setAssignees}
+            testIdPrefix="incident-triage-assignee-filter"
+            {...{ 'data-testid': 'incident-triage-assignee-filter' }}
           />
         </DataGridToolbar>
         {incidentsQuery.isLoading ? <p className={gridStyles.loading}>Loading incidents…</p> : null}
@@ -191,6 +221,7 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
                   <th>State</th>
                   <th>Priority</th>
                   <th>Assignment group</th>
+                  <th>Assigned to</th>
                   <th>Verdict</th>
                   <th>Severity</th>
                   <th>Analyzed</th>
@@ -215,6 +246,7 @@ const IncidentTriageContent: React.FC<IncidentTriageContentProps> = ({ project, 
                       <td>{incidentText(incident.state)}</td>
                       <td>{incidentText(incident.priority)}</td>
                       <td>{incidentText(incident.assignmentGroupName)}</td>
+                      <td>{incidentText(incident.assignedToName)}</td>
                       <td>{verdictCell(incident)}</td>
                       <td>{severityCell(incident)}</td>
                       <td className={styles.dateCell}>{formatIncidentTime(analysis?.completedAt)}</td>

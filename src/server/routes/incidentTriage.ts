@@ -3,22 +3,40 @@
  * Every route needs project access plus an incident-triage permission, behind one flag split.
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 import {
   requirePermission,
   requireProjectAccess,
   resolveRequestProject,
 } from '../middleware/rbac';
-import { getUserId } from '../utils/requestUser';
+import { getDisplayName, getUserId } from '../utils/requestUser';
+import { adoWriteForRequest, isAdoUserAuthError } from '../services/adoFactory';
 import { isFeatureEnabled } from '../services/featureFlagService';
 import {
   defaultSettings,
   getIncidentDetail,
   getSettings,
   listIncidents,
+  listProjectAssignees,
   upsertSettings,
 } from '../services/incidentTriageStore';
 import { requestIncidentAnalysis } from '../services/incidentTriageRuns';
 import { openIncidentAssistantThread } from '../services/incidentTriageAssistant';
+import {
+  createIncidentProductionIssue,
+  IncidentAdoInputError,
+  IncidentAdoRejectedError,
+} from '../services/incidentTriageAdo';
+import {
+  getIncidentAttachmentFile,
+  IncidentWorkbenchInputError,
+  loadIncidentLiveDetails,
+  MAX_INCIDENT_ATTACHMENT_BYTES,
+  MAX_INCIDENT_ATTACHMENTS_PER_REQUEST,
+  postIncidentNoteWithAttachments,
+  updateIncidentInServiceNow,
+  uploadIncidentFiles,
+} from '../services/incidentTriageWorkbench';
 import { IncidentTriageSweepUnavailableError, sweepProject } from '../services/incidentTriageSweep';
 import { sendIncidentTriageTestCard } from '../services/incidentTriageTeams';
 import { isTeamsWorkflowsWebhookUrl } from '../services/incidentTriageWebhookCrypto';
@@ -26,6 +44,7 @@ import {
   type AssignmentGroup,
   lookupAssignmentGroupNames,
   lookupAssignmentGroupsByName,
+  searchServiceNowUsers,
   ServiceNowRequestError,
   UnknownAssignmentGroupError,
 } from '../services/serviceNowClient';
@@ -33,6 +52,7 @@ import { INCIDENT_TRIAGE_FLAG } from '../../shared/types/featureFlags';
 import {
   INCIDENT_TRIAGE_PERMISSIONS,
   INCIDENT_TRIAGE_VERDICTS,
+  type IncidentTriageCloseTemplate,
   type IncidentTriageListResponse,
   type IncidentTriageSettings,
   type IncidentTriageSettingsRequest,
@@ -51,8 +71,27 @@ const MAX_GROUP_NAME_LENGTH = 100;
 const GROUP_NAME_FORBIDDEN = /[,^]/;
 const MIN_BACKFILL_DAYS = 1;
 const MAX_BACKFILL_DAYS = 30;
+const MAX_CLOSE_TEMPLATES = 30;
+const MAX_TEMPLATE_TEXT = 4000;
+const MAX_ASSIGNEE_LENGTH = 200;
 const INVALID_WEBHOOK_MESSAGE = 'Webhook must be a Teams Workflows URL';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SYS_ID = /^[0-9a-f]{32}$/i;
+const INLINE_ATTACHMENT_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'application/pdf',
+  'text/plain',
+]);
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_INCIDENT_ATTACHMENT_BYTES,
+    files: MAX_INCIDENT_ATTACHMENTS_PER_REQUEST,
+  },
+}).array('files', MAX_INCIDENT_ATTACHMENTS_PER_REQUEST);
 
 const { view, run, manage } = INCIDENT_TRIAGE_PERMISSIONS;
 const access = requireProjectAccess(resolveRequestProject);
@@ -65,6 +104,15 @@ function queryString(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed === '' ? undefined : trimmed;
+}
+
+function queryList(value: unknown): string[] {
+  const parts = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+  const items = parts
+    .flatMap((part) => (typeof part === 'string' ? part.split(',') : []))
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return [...new Set(items)];
 }
 
 function parseLimit(value: unknown): number {
@@ -125,6 +173,56 @@ function parseSettingsUpdate(body: Record<string, unknown>): SettingsParse {
     }
   }
 
+  if (body.closeTemplates !== undefined) {
+    if (!Array.isArray(body.closeTemplates) || body.closeTemplates.length > MAX_CLOSE_TEMPLATES) {
+      return { error: `closeTemplates must be an array of at most ${MAX_CLOSE_TEMPLATES} templates` };
+    }
+    const parsedTemplates: IncidentTriageCloseTemplate[] = [];
+    for (const raw of body.closeTemplates) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return { error: 'Each close template must be an object' };
+      }
+      const rec = raw as Record<string, unknown>;
+      const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const closeCode = typeof rec.closeCode === 'string' ? rec.closeCode.trim() : '';
+      const closeNotes = typeof rec.closeNotes === 'string' ? rec.closeNotes.trim() : '';
+      const comment = typeof rec.comment === 'string' ? rec.comment.trim() : '';
+      if (!id || id.length > 80) return { error: 'Each close template needs an id (1 to 80 characters)' };
+      if (!name || name.length > 100) return { error: 'Each close template needs a name (1 to 100 characters)' };
+      if (closeCode.length > 100) return { error: 'Close code must be at most 100 characters' };
+      if (!closeNotes || closeNotes.length > MAX_TEMPLATE_TEXT) {
+        return { error: `Close notes must be 1 to ${MAX_TEMPLATE_TEXT} characters` };
+      }
+      if (comment.length > MAX_TEMPLATE_TEXT) {
+        return { error: `Template comment must be at most ${MAX_TEMPLATE_TEXT} characters` };
+      }
+      parsedTemplates.push({
+        id,
+        name,
+        closeCode,
+        closeNotes,
+        ...(comment !== '' && { comment }),
+      });
+    }
+    update.closeTemplates = parsedTemplates;
+  }
+
+  if (body.adoProductionIssueAssignee !== undefined) {
+    const raw = body.adoProductionIssueAssignee;
+    if (raw === null) {
+      update.adoProductionIssueAssignee = null;
+    } else if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed.length > MAX_ASSIGNEE_LENGTH) {
+        return { error: `ADO Production Issue assignee must be at most ${MAX_ASSIGNEE_LENGTH} characters` };
+      }
+      update.adoProductionIssueAssignee = trimmed === '' ? null : trimmed;
+    } else {
+      return { error: 'adoProductionIssueAssignee must be a string or null' };
+    }
+  }
+
   if (Object.keys(update).length === 0) return { error: 'No settings to update' };
   return { update };
 }
@@ -155,18 +253,28 @@ router.use(async (req: Request, res: Response, next: NextFunction): Promise<void
 
 router.get('/incidents', access, requirePermission(view), async (req, res, next) => {
   try {
-    const verdict = queryString(req.query.verdict);
-    if (verdict !== undefined && !isVerdict(verdict)) {
+    const rawVerdicts = queryList(req.query.verdict);
+    if (rawVerdicts.some((v) => !isVerdict(v))) {
       res.status(400).json({ error: 'Unknown verdict' });
       return;
     }
-    const incidents = await listIncidents(projectOf(req), {
-      verdict,
-      state: queryString(req.query.state),
-      q: queryString(req.query.q)?.slice(0, MAX_QUERY_LENGTH),
-      limit: parseLimit(req.query.limit),
-    });
-    const body: IncidentTriageListResponse = { incidents };
+    const verdicts = rawVerdicts as IncidentTriageVerdict[];
+    const states = queryList(req.query.state);
+    const assignees = queryList(req.query.assignedTo);
+    const project = projectOf(req);
+    const [incidents, projectAssignees] = await Promise.all([
+      listIncidents(project, {
+        ...(verdicts.length === 1 && { verdict: verdicts[0] }),
+        ...(verdicts.length > 0 && { verdicts }),
+        ...(states.length === 1 && { state: states[0] }),
+        ...(states.length > 0 && { states }),
+        ...(assignees.length > 0 && { assignees }),
+        q: queryString(req.query.q)?.slice(0, MAX_QUERY_LENGTH),
+        limit: parseLimit(req.query.limit),
+      }),
+      listProjectAssignees(project),
+    ]);
+    const body: IncidentTriageListResponse = { incidents, assignees: projectAssignees };
     res.json(body);
   } catch (err) {
     next(err);
@@ -231,6 +339,245 @@ router.post('/incidents/:id/assistant-thread', access, requirePermission('incide
     }
     res.json(opened);
   } catch (err) {
+    next(err);
+  }
+});
+
+function handleMulterUpload(
+  req: Request,
+  res: Response,
+  handler: (files: Array<{ fileName: string; contentType: string; buffer: Buffer }>) => Promise<void>,
+  next: NextFunction,
+): void {
+  attachmentUpload(req, res, async (uploadErr: unknown) => {
+    if (uploadErr) {
+      if (uploadErr instanceof multer.MulterError && uploadErr.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: `Each attachment must be at most ${MAX_INCIDENT_ATTACHMENT_BYTES / (1024 * 1024)} MB` });
+        return;
+      }
+      if (uploadErr instanceof multer.MulterError) {
+        res.status(400).json({ error: `At most ${MAX_INCIDENT_ATTACHMENTS_PER_REQUEST} files can be attached at once` });
+        return;
+      }
+      next(uploadErr);
+      return;
+    }
+    const uploaded = (req.files as Express.Multer.File[] | undefined) ?? [];
+    for (const file of uploaded) {
+      if (!file.buffer || file.buffer.length === 0) {
+        res.status(400).json({ error: 'Attachments cannot be empty' });
+        return;
+      }
+    }
+    const files = uploaded.map((file) => ({
+      fileName: file.originalname.slice(0, 200),
+      contentType: file.mimetype || 'application/octet-stream',
+      buffer: file.buffer,
+    }));
+    try {
+      await handler(files);
+    } catch (err) {
+      if (err instanceof IncidentWorkbenchInputError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      if (err instanceof ServiceNowRequestError) {
+        res.status(502).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+}
+
+router.get('/incidents/:id/servicenow', access, requirePermission('incident-triage:view'), async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    const live = UUID.test(id) ? await loadIncidentLiveDetails(projectOf(req), id) : null;
+    if (!live) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json(live);
+  } catch (err) {
+    if (err instanceof ServiceNowRequestError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.patch('/incidents/:id/servicenow', access, requirePermission('incident-triage:run'), async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (!UUID.test(id)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      fields?: Record<string, string>;
+      workNotes?: string;
+      comments?: string;
+    };
+    const updated = await updateIncidentInServiceNow(projectOf(req), id, body, getDisplayName(req));
+    if (!updated) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json(updated);
+  } catch (err) {
+    if (err instanceof IncidentWorkbenchInputError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    if (err instanceof ServiceNowRequestError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/incidents/:id/servicenow/notes', access, requirePermission('incident-triage:run'), (req, res, next) => {
+  const id = req.params.id;
+  if (!UUID.test(id)) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  handleMulterUpload(
+    req,
+    res,
+    async (files) => {
+      const body = (req.body ?? {}) as { kind?: unknown; text?: unknown };
+      const kind = body.kind === 'comments' ? 'comments' : body.kind === 'work_notes' ? 'work_notes' : null;
+      if (!kind) {
+        res.status(400).json({ error: 'kind must be work_notes or comments' });
+        return;
+      }
+      const text = typeof body.text === 'string' ? body.text : '';
+      const result = await postIncidentNoteWithAttachments(
+        projectOf(req),
+        id,
+        { kind, text, files },
+        getDisplayName(req),
+      );
+      if (!result) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      res.status(201).json(result);
+    },
+    next,
+  );
+});
+
+router.post('/incidents/:id/servicenow/attachments', access, requirePermission('incident-triage:run'), (req, res, next) => {
+  const id = req.params.id;
+  if (!UUID.test(id)) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  handleMulterUpload(
+    req,
+    res,
+    async (files) => {
+      const attachments = await uploadIncidentFiles(projectOf(req), id, files);
+      if (!attachments) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      res.status(201).json({ attachments });
+    },
+    next,
+  );
+});
+
+router.get(
+  '/incidents/:id/servicenow/attachments/:attachmentSysId',
+  access,
+  requirePermission('incident-triage:view'),
+  async (req, res, next) => {
+    try {
+      const { id, attachmentSysId } = req.params;
+      if (!UUID.test(id) || !SYS_ID.test(attachmentSysId)) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      const file = await getIncidentAttachmentFile(projectOf(req), id, attachmentSysId);
+      if (!file) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      const safeName = file.fileName.replace(/["\\\r\n]/g, '_');
+      const disposition = INLINE_ATTACHMENT_TYPES.has(file.contentType) ? 'inline' : 'attachment';
+      res.setHeader('Content-Type', file.contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `${disposition}; filename="${safeName}"`);
+      res.send(file.buffer);
+    } catch (err) {
+      if (err instanceof ServiceNowRequestError) {
+        res.status(502).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  },
+);
+
+router.get('/servicenow/users', access, requirePermission('incident-triage:run'), async (req, res, next) => {
+  try {
+    const q = queryString(req.query.q)?.slice(0, 100) ?? '';
+    if (q.length < 2) {
+      res.json({ users: [] });
+      return;
+    }
+    const users = await searchServiceNowUsers(q);
+    res.json({ users });
+  } catch (err) {
+    if (err instanceof ServiceNowRequestError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/incidents/:id/ado-issue', access, requirePermission('incident-triage:run'), async (req, res, next) => {
+  try {
+    const id = req.params.id;
+    if (!UUID.test(id)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const project = projectOf(req);
+    const body = (req.body ?? {}) as { title?: unknown; description?: unknown; assignedTo?: unknown };
+    const ado = await adoWriteForRequest(req, project);
+    const created = await createIncidentProductionIssue(ado, {
+      project,
+      incidentId: id,
+      title: typeof body.title === 'string' ? body.title : '',
+      description: typeof body.description === 'string' ? body.description : '',
+      assignedTo: typeof body.assignedTo === 'string' ? body.assignedTo : undefined,
+    });
+    if (!created) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.status(201).json(created);
+  } catch (err) {
+    if (err instanceof IncidentAdoInputError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    if (isAdoUserAuthError(err)) {
+      res.status(403).json({ error: err.message });
+      return;
+    }
+    if (err instanceof IncidentAdoRejectedError) {
+      res.status(502).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });

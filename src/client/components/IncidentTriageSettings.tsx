@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import type { IncidentTriageSettingsView } from '../../shared/types/incidentTriage';
+import type {
+  IncidentTriageCloseTemplate,
+  IncidentTriageSettingsView,
+} from '../../shared/types/incidentTriage';
 import {
   useIncidentTriageSettings,
   useSendIncidentTriageTestPost,
@@ -58,6 +61,7 @@ const settingsSchema = z
       .int(BACKFILL_DAYS_MESSAGE)
       .min(1, BACKFILL_DAYS_MESSAGE)
       .max(30, BACKFILL_DAYS_MESSAGE),
+    adoProductionIssueAssignee: z.string().trim().max(200, 'Assignee must be at most 200 characters.'),
   })
   .refine((values) => !values.enabled || parseGroupNames(values.assignmentGroups).length > 0, {
     path: ['assignmentGroups'],
@@ -71,6 +75,7 @@ function toFormValues(settings: IncidentTriageSettingsView): SettingsFormValues 
     enabled: settings.enabled,
     assignmentGroups: settings.assignmentGroups.map((group) => group.name).join('\n'),
     backfillDays: settings.backfillDays,
+    adoProductionIssueAssignee: settings.adoProductionIssueAssignee ?? '',
   };
 }
 
@@ -196,6 +201,159 @@ const WebhookControls: React.FC<WebhookControlsProps> = ({ project, maskedWebhoo
   );
 };
 
+interface CloseTemplatesControlsProps {
+  project: string;
+  templates: IncidentTriageCloseTemplate[];
+}
+
+const CloseTemplatesControls: React.FC<CloseTemplatesControlsProps> = ({ project, templates }) => {
+  const update = useUpdateIncidentTriageSettings();
+  const [name, setName] = useState('');
+  const [closeCode, setCloseCode] = useState('');
+  const [closeNotes, setCloseNotes] = useState('');
+  const [comment, setComment] = useState('');
+
+  const saveList = (next: IncidentTriageCloseTemplate[], resetForm = false) => {
+    update.reset();
+    update.mutate(
+      { project, update: { closeTemplates: next } },
+      {
+        onSuccess: () => {
+          if (resetForm) {
+            setName('');
+            setCloseCode('');
+            setCloseNotes('');
+            setComment('');
+          }
+        },
+      },
+    );
+  };
+
+  const onAdd = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (name.trim() === '' || closeNotes.trim() === '') return;
+    const id = `tpl-${Date.now().toString(36)}`;
+    const next: IncidentTriageCloseTemplate[] = [
+      ...templates,
+      {
+        id,
+        name: name.trim(),
+        closeCode: closeCode.trim(),
+        closeNotes: closeNotes.trim(),
+        ...(comment.trim() !== '' && { comment: comment.trim() }),
+      },
+    ];
+    saveList(next, true);
+  };
+
+  const onRemove = (id: string) => {
+    saveList(templates.filter((t) => t.id !== id));
+  };
+
+  return (
+    <div className={styles.form} {...{ 'data-testid': 'incident-triage-settings-close-templates' }}>
+      <span className={styles.fieldLabel}>Close templates ({templates.length})</span>
+      {templates.length > 0 ? (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          {templates.map((tpl) => (
+            <li
+              key={tpl.id}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '6px 8px',
+                border: '1px solid var(--border-color)',
+                borderRadius: '6px',
+              }}
+            >
+              <div>
+                <strong>{tpl.name}</strong>
+                {tpl.closeCode ? <span className={styles.muted}> · {tpl.closeCode}</span> : null}
+                <div className={styles.muted}>{tpl.closeNotes}</div>
+              </div>
+              <button
+                type="button"
+                className={gridStyles.buttonGhost}
+                disabled={update.isPending}
+                onClick={() => onRemove(tpl.id)}
+                {...{ 'data-testid': `incident-triage-settings-template-remove-${tpl.id}` }}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.muted}>No close templates configured yet.</p>
+      )}
+      <form className={styles.form} onSubmit={onAdd} {...{ 'data-testid': 'incident-triage-settings-template-form' }}>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Template name</span>
+          <input
+            type="text"
+            className={styles.input}
+            placeholder="e.g. Solved (Work Around)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            {...{ 'data-testid': 'incident-triage-settings-template-name' }}
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Close code (optional)</span>
+          <input
+            type="text"
+            className={styles.input}
+            placeholder="e.g. Solved (Permanently)"
+            value={closeCode}
+            onChange={(e) => setCloseCode(e.target.value)}
+            {...{ 'data-testid': 'incident-triage-settings-template-code' }}
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Close notes</span>
+          <textarea
+            className={styles.input}
+            rows={2}
+            placeholder="Resolution summary written to ServiceNow close_notes"
+            value={closeNotes}
+            onChange={(e) => setCloseNotes(e.target.value)}
+            {...{ 'data-testid': 'incident-triage-settings-template-notes' }}
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Customer comment (optional)</span>
+          <textarea
+            className={styles.input}
+            rows={2}
+            placeholder="Optional customer-visible closing comment"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            {...{ 'data-testid': 'incident-triage-settings-template-comment' }}
+          />
+        </label>
+        {update.isError ? (
+          <p className={styles.fieldError} role="alert" {...{ 'data-testid': 'incident-triage-settings-template-error' }}>
+            {update.error.message}
+          </p>
+        ) : null}
+        <div className={styles.actions}>
+          <button
+            type="submit"
+            className={gridStyles.buttonGhost}
+            disabled={update.isPending || name.trim() === '' || closeNotes.trim() === ''}
+            {...{ 'data-testid': 'incident-triage-settings-template-add' }}
+          >
+            {update.isPending ? 'Saving…' : 'Add close template'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 interface IncidentTriageSettingsProps {
   project: string;
 }
@@ -210,7 +368,7 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
     formState: { errors },
   } = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
-    defaultValues: { enabled: false, assignmentGroups: '', backfillDays: 7 },
+    defaultValues: { enabled: false, assignmentGroups: '', backfillDays: 7, adoProductionIssueAssignee: '' },
     values: settings ? toFormValues(settings) : undefined,
     resetOptions: { keepDirtyValues: true },
   });
@@ -223,6 +381,7 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
         enabled: values.enabled,
         assignmentGroupNames: parseGroupNames(values.assignmentGroups),
         backfillDays: values.backfillDays,
+        adoProductionIssueAssignee: values.adoProductionIssueAssignee.trim() || null,
       },
     });
   });
@@ -291,6 +450,19 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
               <span className={styles.fieldError} role="alert">{errors.backfillDays.message}</span>
             ) : null}
           </label>
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Default ADO Production Issue assignee</span>
+            <input
+              type="text"
+              className={styles.input}
+              placeholder="Name or email (optional)"
+              {...register('adoProductionIssueAssignee')}
+              {...{ 'data-testid': 'incident-triage-settings-ado-assignee' }}
+            />
+            {errors.adoProductionIssueAssignee ? (
+              <span className={styles.fieldError} role="alert">{errors.adoProductionIssueAssignee.message}</span>
+            ) : null}
+          </label>
           {update.isError ? (
             <p className={styles.fieldError} role="alert" {...{ 'data-testid': 'incident-triage-settings-save-error' }}>
               {update.error.message}
@@ -314,6 +486,7 @@ export const IncidentTriageSettings: React.FC<IncidentTriageSettingsProps> = ({ 
         </form>
       ) : null}
       {settings ? <WebhookControls project={project} maskedWebhook={settings.teamsWebhookMasked} /> : null}
+      {settings ? <CloseTemplatesControls project={project} templates={settings.closeTemplates ?? []} /> : null}
     </section>
   );
 };

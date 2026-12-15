@@ -1,9 +1,16 @@
 /**
- * Read-only ServiceNow Table API client for incident triage.
+ * ServiceNow Table and Attachment API client for incident triage.
  *
- * The only non-GET call is the OAuth password-grant token POST. Errors carry the HTTP status and
- * ServiceNow's own error message, never headers, tokens, the request body or the query string.
+ * Uses OAuth password-grant tokens with automatic 401 refresh and 429 retry. Errors carry the HTTP
+ * status and ServiceNow's own error message, never headers, tokens, the request body or the query string.
  */
+import type {
+  IncidentAttachment,
+  IncidentJournalEntry,
+  ServiceNowChoiceOption,
+  ServiceNowFieldValue,
+  ServiceNowUserOption,
+} from '../../shared/types/incidentTriage';
 
 const CONFIG_KEYS = [
   'SERVICENOW_INSTANCE_URL',
@@ -25,6 +32,7 @@ const INCIDENT_FIELDS = [
   'category',
   'subcategory',
   'assignment_group',
+  'assigned_to',
   'opened_at',
   'resolved_at',
   'sys_updated_on',
@@ -55,6 +63,8 @@ export interface ServiceNowIncidentRow {
   subcategory: string;
   assignmentGroupSysId: string;
   assignmentGroupName: string;
+  assignedToSysId: string;
+  assignedToName: string;
   openedAt: string | null;
   resolvedAt: string | null;
   sysUpdatedOn: string;
@@ -210,7 +220,12 @@ function retryAfterMs(response: Response): number {
   return Math.min(bounded, MAX_RETRY_AFTER_SECONDS) * 1000;
 }
 
-async function getTable(url: string, config: ServiceNowConfig, deps: ServiceNowClientDeps): Promise<unknown> {
+async function requestServiceNow(
+  url: string,
+  config: ServiceNowConfig,
+  deps: ServiceNowClientDeps,
+  options: { method?: 'GET' | 'PATCH' | 'POST'; headers?: Record<string, string>; body?: BodyInit } = {},
+): Promise<Response> {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const sleepImpl = deps.sleepImpl ?? defaultSleep;
   let refreshedToken = false;
@@ -219,8 +234,13 @@ async function getTable(url: string, config: ServiceNowConfig, deps: ServiceNowC
   for (;;) {
     const accessToken = await getAccessToken(config, deps);
     const response = await safeFetch(fetchImpl, url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      method: options.method ?? 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+        ...options.headers,
+      },
+      body: options.body,
     });
 
     if (response.status === 401 && !refreshedToken) {
@@ -235,8 +255,13 @@ async function getTable(url: string, config: ServiceNowConfig, deps: ServiceNowC
       continue;
     }
     if (!response.ok) throw await tableError(response);
-    return readJson(response);
+    return response;
   }
+}
+
+async function getTable(url: string, config: ServiceNowConfig, deps: ServiceNowClientDeps): Promise<unknown> {
+  const response = await requestServiceNow(url, config, deps, { method: 'GET' });
+  return readJson(response);
 }
 
 function formatUtc(date: Date): string {
@@ -255,6 +280,7 @@ function cell(row: Record<string, unknown>, key: string): { value: string; displ
 function parseRow(raw: unknown): ServiceNowIncidentRow {
   const row = asRecord(raw) ?? {};
   const group = cell(row, 'assignment_group');
+  const assignee = cell(row, 'assigned_to');
   const openedAt = cell(row, 'opened_at').value;
   const resolvedAt = cell(row, 'resolved_at').value;
   return {
@@ -270,6 +296,8 @@ function parseRow(raw: unknown): ServiceNowIncidentRow {
     subcategory: cell(row, 'subcategory').display,
     assignmentGroupSysId: group.value,
     assignmentGroupName: group.display,
+    assignedToSysId: assignee.value,
+    assignedToName: assignee.display,
     openedAt: openedAt === '' ? null : openedAt,
     resolvedAt: resolvedAt === '' ? null : resolvedAt,
     sysUpdatedOn: cell(row, 'sys_updated_on').value,
@@ -374,4 +402,265 @@ export async function* listAllIncidentsUpdatedSince(
     if (rows.length > 0) yield rows;
     if (rows.length < limit) return;
   }
+}
+
+function assertSysId(sysId: string, label: string): string {
+  const trimmed = sysId.trim();
+  if (!GROUP_SYS_ID.test(trimmed)) {
+    throw new ServiceNowRequestError(`Invalid ServiceNow ${label} sys_id`);
+  }
+  return trimmed;
+}
+
+function parseAllFields(raw: unknown): Record<string, ServiceNowFieldValue> {
+  const row = asRecord(raw) ?? {};
+  const fields: Record<string, ServiceNowFieldValue> = {};
+  for (const [key, val] of Object.entries(row)) {
+    if (val === null || val === undefined) {
+      fields[key] = { value: '', displayValue: '' };
+    } else if (typeof val === 'string') {
+      fields[key] = { value: val, displayValue: val };
+    } else if (typeof val === 'number' || typeof val === 'boolean') {
+      const str = String(val);
+      fields[key] = { value: str, displayValue: str };
+    } else {
+      const rec = asRecord(val);
+      const value = typeof rec?.value === 'string' ? rec.value : '';
+      const displayValue = typeof rec?.display_value === 'string' ? rec.display_value : value;
+      fields[key] = { value, displayValue };
+    }
+  }
+  return fields;
+}
+
+/** Fetches all fields of one incident live from ServiceNow. */
+export async function getIncidentLive(
+  sysId: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<{ row: ServiceNowIncidentRow; fields: Record<string, ServiceNowFieldValue> }> {
+  const id = assertSysId(sysId, 'incident');
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_display_value: 'all',
+    sysparm_exclude_reference_link: 'true',
+  });
+  const payload = asRecord(
+    await getTable(`${config.instanceUrl}/api/now/table/incident/${id}?${params}`, config, deps),
+  );
+  const result = payload?.result;
+  return { row: parseRow(result), fields: parseAllFields(result) };
+}
+
+/** Updates one incident in ServiceNow and returns the refreshed row and full field map. */
+export async function patchIncident(
+  sysId: string,
+  fields: Record<string, string>,
+  deps: ServiceNowClientDeps = {},
+): Promise<{ row: ServiceNowIncidentRow; fields: Record<string, ServiceNowFieldValue> }> {
+  const id = assertSysId(sysId, 'incident');
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_display_value: 'all',
+    sysparm_exclude_reference_link: 'true',
+  });
+  const response = await requestServiceNow(
+    `${config.instanceUrl}/api/now/table/incident/${id}?${params}`,
+    config,
+    deps,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fields),
+    },
+  );
+  const payload = asRecord(await readJson(response));
+  const result = payload?.result;
+  return { row: parseRow(result), fields: parseAllFields(result) };
+}
+
+/** Lists work notes and customer comments for an incident from sys_journal_field. */
+export async function listIncidentJournal(
+  sysId: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<IncidentJournalEntry[]> {
+  const id = assertSysId(sysId, 'incident');
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `element_id=${id}^elementINwork_notes,comments^ORDERBYDESCsys_created_on`,
+    sysparm_fields: 'sys_id,element,value,sys_created_by,sys_created_on',
+    sysparm_limit: '200',
+    sysparm_no_count: 'true',
+  });
+  const payload = asRecord(
+    await getTable(`${config.instanceUrl}/api/now/table/sys_journal_field?${params}`, config, deps),
+  );
+  const result = payload?.result;
+  if (!Array.isArray(result)) return [];
+  return result.flatMap((raw): IncidentJournalEntry[] => {
+    const row = asRecord(raw) ?? {};
+    const element = cell(row, 'element').value;
+    if (element !== 'work_notes' && element !== 'comments') return [];
+    return [{
+      sysId: cell(row, 'sys_id').value,
+      element,
+      value: cell(row, 'value').display,
+      createdBy: cell(row, 'sys_created_by').display,
+      createdOn: cell(row, 'sys_created_on').value,
+    }];
+  });
+}
+
+function parseAttachment(raw: unknown): IncidentAttachment {
+  const row = asRecord(raw) ?? {};
+  const sizeNum = Number(cell(row, 'size_bytes').value);
+  return {
+    sysId: cell(row, 'sys_id').value,
+    fileName: cell(row, 'file_name').value,
+    contentType: cell(row, 'content_type').value || 'application/octet-stream',
+    sizeBytes: Number.isFinite(sizeNum) && sizeNum >= 0 ? sizeNum : 0,
+    createdBy: cell(row, 'sys_created_by').value,
+    createdOn: cell(row, 'sys_created_on').value,
+  };
+}
+
+/** Lists attachments on an incident via the ServiceNow Attachment API. */
+export async function listIncidentAttachments(
+  sysId: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<IncidentAttachment[]> {
+  const id = assertSysId(sysId, 'incident');
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `table_name=incident^table_sys_id=${id}^ORDERBYDESCsys_created_on`,
+    sysparm_limit: '100',
+  });
+  const payload = asRecord(await getTable(`${config.instanceUrl}/api/now/attachment?${params}`, config, deps));
+  const result = payload?.result;
+  return Array.isArray(result) ? result.map(parseAttachment) : [];
+}
+
+/** Uploads one file attachment onto a ServiceNow incident. */
+export async function uploadIncidentAttachment(
+  sysId: string,
+  file: { fileName: string; contentType: string; buffer: Buffer },
+  deps: ServiceNowClientDeps = {},
+): Promise<IncidentAttachment> {
+  const id = assertSysId(sysId, 'incident');
+  const config = readConfig();
+  const params = new URLSearchParams({
+    table_name: 'incident',
+    table_sys_id: id,
+    file_name: file.fileName,
+  });
+  const response = await requestServiceNow(
+    `${config.instanceUrl}/api/now/attachment/file?${params}`,
+    config,
+    deps,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': file.contentType || 'application/octet-stream' },
+      body: new Uint8Array(file.buffer),
+    },
+  );
+  const payload = asRecord(await readJson(response));
+  return parseAttachment(payload?.result);
+}
+
+/** Downloads one attachment binary from ServiceNow, verifying it belongs to the given incident. */
+export async function downloadIncidentAttachment(
+  incidentSysId: string,
+  attachmentSysId: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<{ buffer: Buffer; contentType: string; fileName: string } | null> {
+  const incId = assertSysId(incidentSysId, 'incident');
+  const attId = assertSysId(attachmentSysId, 'attachment');
+  const config = readConfig();
+  const metaPayload = asRecord(
+    await getTable(`${config.instanceUrl}/api/now/attachment/${attId}`, config, deps),
+  );
+  const meta = asRecord(metaPayload?.result);
+  if (!meta) return null;
+  if (cell(meta, 'table_name').value !== 'incident' || cell(meta, 'table_sys_id').value !== incId) {
+    return null;
+  }
+  const response = await requestServiceNow(
+    `${config.instanceUrl}/api/now/attachment/${attId}/file`,
+    config,
+    deps,
+    { method: 'GET', headers: { Accept: '*/*' } },
+  );
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return {
+    buffer,
+    contentType: cell(meta, 'content_type').value || response.headers.get('content-type') || 'application/octet-stream',
+    fileName: cell(meta, 'file_name').value || 'attachment',
+  };
+}
+
+/** Reads active ServiceNow choice lists for incident fields (state, priority, impact, urgency, category, subcategory, close_code). */
+export async function listIncidentChoices(
+  elements: readonly string[],
+  deps: ServiceNowClientDeps = {},
+): Promise<Record<string, ServiceNowChoiceOption[]>> {
+  const out: Record<string, ServiceNowChoiceOption[]> = {};
+  for (const el of elements) out[el] = [];
+  if (elements.length === 0) return out;
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `nameINincident,task^elementIN${elements.join(',')}^inactive=false^ORDERBYsequence`,
+    sysparm_fields: 'name,element,value,label,sequence',
+    sysparm_limit: '500',
+    sysparm_no_count: 'true',
+  });
+  const payload = asRecord(await getTable(`${config.instanceUrl}/api/now/table/sys_choice?${params}`, config, deps));
+  const result = payload?.result;
+  if (!Array.isArray(result)) return out;
+  const seen = new Map<string, Set<string>>();
+  // Prefer incident-specific choices before task-inherited ones.
+  const rows = result
+    .map((raw) => asRecord(raw) ?? {})
+    .sort((a, b) => (cell(a, 'name').value === 'incident' ? 0 : 1) - (cell(b, 'name').value === 'incident' ? 0 : 1));
+  for (const row of rows) {
+    const element = cell(row, 'element').value;
+    const value = cell(row, 'value').value;
+    const label = cell(row, 'label').value || value;
+    if (!(element in out) || value === '') continue;
+    let set = seen.get(element);
+    if (!set) {
+      set = new Set();
+      seen.set(element, set);
+    }
+    if (set.has(value)) continue;
+    set.add(value);
+    out[element].push({ value, label });
+  }
+  return out;
+}
+
+/** Searches active ServiceNow users for the Assigned To picker. */
+export async function searchServiceNowUsers(
+  query: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<ServiceNowUserOption[]> {
+  const cleaned = query.trim().replace(/\^/g, '');
+  if (cleaned === '') return [];
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `active=true^nameLIKE${cleaned}^ORuser_nameLIKE${cleaned}^ORemailLIKE${cleaned}^ORDERBYname`,
+    sysparm_fields: 'sys_id,name,email,user_name',
+    sysparm_limit: '20',
+    sysparm_no_count: 'true',
+  });
+  const payload = asRecord(await getTable(`${config.instanceUrl}/api/now/table/sys_user?${params}`, config, deps));
+  const result = payload?.result;
+  if (!Array.isArray(result)) return [];
+  return result.map((raw) => {
+    const row = asRecord(raw) ?? {};
+    return {
+      sysId: cell(row, 'sys_id').value,
+      name: cell(row, 'name').value,
+      email: cell(row, 'email').value,
+      userName: cell(row, 'user_name').value,
+    };
+  });
 }
