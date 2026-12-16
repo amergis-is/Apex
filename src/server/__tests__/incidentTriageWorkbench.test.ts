@@ -32,9 +32,11 @@ jest.mock('../services/serviceNowClient', () => ({
 
 import {
   IncidentWorkbenchInputError,
+  parseJournalFromFields,
   postIncidentNoteWithAttachments,
   stampAuthorNote,
   updateIncidentInServiceNow,
+  withFallbackChoices,
 } from '../services/incidentTriageWorkbench';
 import {
   IncidentAdoInputError,
@@ -204,5 +206,58 @@ describe('incidentTriageAdo', () => {
         description: 'x',
       }),
     ).rejects.toThrow(IncidentAdoInputError);
+  });
+});
+
+describe('parseJournalFromFields', () => {
+  it('parses combined work notes and customer comments from ServiceNow display values', () => {
+    const entries = parseJournalFromFields({
+      comments_and_work_notes: {
+        value: '',
+        displayValue: [
+          '12/16/2026 12:07 PM - Maxview Change User API (Work notes)',
+          '[Apex: Lan Le] Live self-check work note.',
+          '',
+          '12/16/2026 11:00 AM - Jane Doe (Additional comments)',
+          'Customer reply line 1',
+          'Customer reply line 2',
+          '',
+        ].join('\n'),
+      },
+    });
+    expect(entries).toEqual([
+      {
+        sysId: 'fallback-0-work_notes',
+        element: 'work_notes',
+        createdOn: '12/16/2026 12:07 PM',
+        createdBy: 'Maxview Change User API',
+        value: '[Apex: Lan Le] Live self-check work note.',
+      },
+      {
+        sysId: 'fallback-1-comments',
+        element: 'comments',
+        createdOn: '12/16/2026 11:00 AM',
+        createdBy: 'Jane Doe',
+        value: 'Customer reply line 1\nCustomer reply line 2',
+      },
+    ]);
+  });
+});
+
+describe('withFallbackChoices', () => {
+  it('fills empty choice lists with standard defaults and reconciles live display values', () => {
+    const result = withFallbackChoices(
+      { state: [], impact: [], priority: [{ value: '1', label: 'Custom P1' }] },
+      {
+        state: { value: '2', displayValue: 'Active' },
+        impact: { value: '4', displayValue: '3 - single user (non-VIP)' },
+      },
+    );
+    expect(result.priority).toEqual([{ value: '1', label: 'Custom P1' }]);
+    expect(result.state.find((o) => o.value === '2')).toEqual({ value: '2', label: 'Active' });
+    expect(result.impact.find((o) => o.value === '4')).toEqual({
+      value: '4',
+      label: '3 - single user (non-VIP)',
+    });
   });
 });
