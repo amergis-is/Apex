@@ -110,8 +110,17 @@ export function useIncidentAssistantThread(project: string, id: string) {
 }
 
 export function useIncidentAssistantProposals(project: string, threadId: string | null, isRunning: boolean) {
+  const client = useQueryClient();
+  const wasRunningRef = useRef(isRunning);
+  const proposalsKey = incidentTriageKeys.assistantProposals(project, threadId ?? '');
+  useEffect(() => {
+    if (wasRunningRef.current && !isRunning && threadId) {
+      void client.invalidateQueries({ queryKey: proposalsKey });
+    }
+    wasRunningRef.current = isRunning;
+  }, [client, isRunning, proposalsKey, threadId]);
   return useQuery<IncidentAssistantProposal[], Error>({
-    queryKey: incidentTriageKeys.assistantProposals(project, threadId ?? ''),
+    queryKey: proposalsKey,
     enabled: Boolean(project && threadId),
     queryFn: async () => (await listIncidentAssistantProposals(project, threadId ?? '')).proposals,
     refetchInterval: isRunning ? 3000 : false,
