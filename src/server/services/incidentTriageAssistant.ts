@@ -5,6 +5,7 @@
 import type { IncidentTriageAnalysis, IncidentTriageIncident } from '../../shared/types/incidentTriage';
 import { createThread, getThread, updateThreadKickoffContext } from './chatAgentService';
 import { getAreaProfile } from './chatHarness/areaProfiles';
+import { findLatestIncidentAssistantThreadId } from './chatThreadRepository';
 import { getDefaultModel } from './appSettingsService';
 import { getIncidentDetail } from './incidentTriageStore';
 import { incidentDocument } from './incidentTriageRuns';
@@ -83,7 +84,9 @@ export async function openIncidentAssistantThread(input: {
     analysis: incident.latestAnalysis,
   });
 
-  const existing = input.threadId ? await getThread(input.threadId) : null;
+  const existingThreadId = input.threadId
+    ?? await findLatestIncidentAssistantThreadId(input.userId, input.project, incident.id);
+  const existing = existingThreadId ? await getThread(existingThreadId) : null;
   if (
     existing
     && existing.userId === input.userId

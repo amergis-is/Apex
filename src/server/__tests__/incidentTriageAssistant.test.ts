@@ -9,11 +9,15 @@ const mockUpdateThreadKickoffContext = jest.fn();
 const mockGetIncidentDetail = jest.fn();
 const mockGetDefaultModel = jest.fn();
 const mockResolveSkillConfig = jest.fn();
+const mockFindLatestThreadId = jest.fn();
 
 jest.mock('../services/chatAgentService', () => ({
   createThread: (...args: unknown[]) => mockCreateThread(...args),
   getThread: (...args: unknown[]) => mockGetThread(...args),
   updateThreadKickoffContext: (...args: unknown[]) => mockUpdateThreadKickoffContext(...args),
+}));
+jest.mock('../services/chatThreadRepository', () => ({
+  findLatestIncidentAssistantThreadId: (...args: unknown[]) => mockFindLatestThreadId(...args),
 }));
 jest.mock('../services/appSettingsService', () => ({
   getDefaultModel: () => mockGetDefaultModel(),
@@ -91,6 +95,7 @@ beforeEach(() => {
   mockResolveSkillConfig.mockResolvedValue({ skillRepo: 'MaxView', skillBranch: 'main' });
   mockCreateThread.mockResolvedValue({ id: 'thread-new' });
   mockUpdateThreadKickoffContext.mockResolvedValue(true);
+  mockFindLatestThreadId.mockResolvedValue(null);
 });
 
 describe('renderIncidentAssistantContext', () => {
@@ -194,6 +199,42 @@ describe('openIncidentAssistantThread', () => {
     expect(result).toEqual({ threadId: 'thread-1', created: false });
     expect(mockCreateThread).not.toHaveBeenCalled();
     expect(mockUpdateThreadKickoffContext).toHaveBeenCalledWith('thread-1', expect.any(String));
+  });
+
+  it('reopens the latest thread for this user and incident when the caller sends no thread id', async () => {
+    mockGetIncidentDetail.mockResolvedValue({ incident: incidentFixture(), analyses: [COMPLETED] });
+    mockFindLatestThreadId.mockResolvedValue('thread-1');
+    mockGetThread.mockResolvedValue({
+      id: 'thread-1',
+      userId: 'user-1',
+      kickoff: { project: PROJECT, incidentTriageIncidentId: INCIDENT_ID },
+    });
+
+    const result = await openIncidentAssistantThread({
+      project: PROJECT,
+      incidentId: INCIDENT_ID,
+      userId: 'user-1',
+      threadId: null,
+    });
+
+    expect(mockFindLatestThreadId).toHaveBeenCalledWith('user-1', PROJECT, INCIDENT_ID);
+    expect(mockGetThread).toHaveBeenCalledWith('thread-1');
+    expect(result).toEqual({ threadId: 'thread-1', created: false });
+    expect(mockCreateThread).not.toHaveBeenCalled();
+  });
+
+  it('starts a new thread when the user has no thread for this incident', async () => {
+    mockGetIncidentDetail.mockResolvedValue({ incident: incidentFixture(), analyses: [COMPLETED] });
+
+    const result = await openIncidentAssistantThread({
+      project: PROJECT,
+      incidentId: INCIDENT_ID,
+      userId: 'user-1',
+      threadId: null,
+    });
+
+    expect(mockGetThread).not.toHaveBeenCalled();
+    expect(result).toEqual({ threadId: 'thread-new', created: true });
   });
 
   it('starts a new thread when the stored thread belongs to another user', async () => {
