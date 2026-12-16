@@ -1,6 +1,7 @@
 import type {
   IncidentAdoIssueRequest,
   IncidentAdoIssueResponse,
+  IncidentAssistantProposal,
   IncidentAttachment,
   IncidentJournalEntry,
   IncidentLiveDetails,
@@ -101,6 +102,37 @@ export function openIncidentAssistantThread(
 ): Promise<IncidentAssistantThreadResponse> {
   return apiFetch<IncidentAssistantThreadResponse>(
     `${BASE_PATH}/incidents/${encodeURIComponent(id)}/assistant-thread?${projectQuery(project)}`,
+    { method: 'POST' },
+  );
+}
+
+export function listIncidentAssistantProposals(
+  project: string,
+  threadId: string,
+): Promise<{ proposals: IncidentAssistantProposal[] }> {
+  return apiFetch<{ proposals: IncidentAssistantProposal[] }>(
+    `${BASE_PATH}/assistant-threads/${encodeURIComponent(threadId)}/proposals?${projectQuery(project)}`,
+  );
+}
+
+export function confirmIncidentAssistantProposal(
+  project: string,
+  threadId: string,
+  proposalId: string,
+): Promise<IncidentAssistantProposal> {
+  return apiFetch<IncidentAssistantProposal>(
+    `${BASE_PATH}/assistant-threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/confirm?${projectQuery(project)}`,
+    { method: 'POST' },
+  );
+}
+
+export function discardIncidentAssistantProposal(
+  project: string,
+  threadId: string,
+  proposalId: string,
+): Promise<IncidentAssistantProposal> {
+  return apiFetch<IncidentAssistantProposal>(
+    `${BASE_PATH}/assistant-threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/discard?${projectQuery(project)}`,
     { method: 'POST' },
   );
 }

@@ -3,6 +3,7 @@ import { useAgentChatSession } from '../hooks/useAgentChatSession';
 import { useHarnessModelPicker } from '../hooks/useHarnessModelPicker';
 import { useIncidentAssistantThread } from '../hooks/useIncidentTriage';
 import { AgentHarnessPanel } from './agentChat';
+import { IncidentAssistantProposals } from './IncidentAssistantProposals';
 import styles from './IncidentAssistantPanel.module.css';
 
 const INCIDENT_ASSISTANT_SUGGESTIONS = [
@@ -52,6 +53,16 @@ export const IncidentAssistantPanel: React.FC<IncidentAssistantPanelProps> = ({
         onDraftChange={setDraft}
         onSend={handleSend}
         fallbackProgressLabel="Starting agent…"
+        slots={{
+          proposal: threadId ? (
+            <IncidentAssistantProposals
+              project={project}
+              incidentId={incidentId}
+              threadId={threadId}
+              isRunning={Boolean(session.isRunning)}
+            />
+          ) : undefined,
+        }}
         emptyState={(
           <div className={styles.welcome}>
             <p className={styles.welcomeText}>

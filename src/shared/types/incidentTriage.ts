@@ -210,3 +210,16 @@ export interface IncidentAdoIssueResponse {
   url: string;
   assignedTo: string | null;
 }
+
+export type IncidentAssistantProposalStatus = 'pending' | 'applied' | 'discarded' | 'failed';
+
+/** A ServiceNow change Ask AI proposed. Nothing changes in ServiceNow until the user confirms it. */
+export interface IncidentAssistantProposal {
+  id: string;
+  status: IncidentAssistantProposalStatus;
+  fields: Record<string, string>;
+  workNote: string | null;
+  reason: string;
+  error: string | null;
+  createdAt: string;
+}

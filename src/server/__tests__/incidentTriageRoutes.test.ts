@@ -17,6 +17,9 @@ const mockIsServiceNowConfigured = jest.fn();
 const mockLookupGroupsByName = jest.fn();
 const mockLookupGroupNames = jest.fn();
 const mockOpenAssistantThread = jest.fn();
+const mockListProposals = jest.fn();
+const mockConfirmProposal = jest.fn();
+const mockDiscardProposal = jest.fn();
 const mockGrantedPermissions = new Set<string>();
 let mockAssignedProjects: string[] = [];
 
@@ -78,6 +81,22 @@ jest.mock('../services/incidentTriageTeams', () => ({
 jest.mock('../services/incidentTriageAssistant', () => ({
   openIncidentAssistantThread: (...args: unknown[]) => mockOpenAssistantThread(...args),
 }));
+jest.mock('../services/incidentTriageProposalService', () => {
+  class MockIncidentProposalError extends Error {
+    readonly status: number;
+
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  }
+  return {
+    IncidentProposalError: MockIncidentProposalError,
+    listIncidentProposals: (...args: unknown[]) => mockListProposals(...args),
+    confirmIncidentProposal: (...args: unknown[]) => mockConfirmProposal(...args),
+    discardIncidentProposal: (...args: unknown[]) => mockDiscardProposal(...args),
+  };
+});
 jest.mock('../services/serviceNowClient', () => ({
   ...jest.requireActual('../services/serviceNowClient'),
   isServiceNowConfigured: () => mockIsServiceNowConfigured(),
@@ -604,6 +623,90 @@ describe('POST /incidents/:id/assistant-thread', () => {
 
     expect(res.status).toBe(403);
     expect(mockOpenAssistantThread).not.toHaveBeenCalled();
+  });
+});
+
+describe('ServiceNow change proposals', () => {
+  const THREAD_ID = '5c1d2e3f-4a5b-4c6d-8e7f-907a6b5c4d3e';
+  const PROPOSAL_ID = '6d2e3f4a-5b6c-4d7e-9f80-a1b2c3d4e5f6';
+  const PROPOSAL = {
+    id: PROPOSAL_ID,
+    status: 'applied',
+    fields: { state: '2' },
+    workNote: null,
+    reason: 'Customer confirmed the fix.',
+    error: null,
+    createdAt: '2026-12-16T10:00:00.000Z',
+  };
+
+  it('lists pending proposals for the caller thread', async () => {
+    mockListProposals.mockResolvedValue([PROPOSAL]);
+
+    const res = await request(buildApp('user-7'))
+      .get(`/api/incident-triage/assistant-threads/${THREAD_ID}/proposals?${q}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ proposals: [PROPOSAL] });
+    expect(mockListProposals).toHaveBeenCalledWith(THREAD_ID, 'user-7', PROJECT);
+  });
+
+  it('confirms a proposal with the signed-in display name', async () => {
+    mockConfirmProposal.mockResolvedValue(PROPOSAL);
+
+    const res = await request(buildApp('user-7'))
+      .post(`/api/incident-triage/assistant-threads/${THREAD_ID}/proposals/${PROPOSAL_ID}/confirm?${q}`)
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(PROPOSAL);
+    expect(mockConfirmProposal).toHaveBeenCalledWith(expect.objectContaining({
+      threadId: THREAD_ID,
+      proposalId: PROPOSAL_ID,
+      userId: 'user-7',
+      project: PROJECT,
+    }));
+  });
+
+  it('discards a proposal', async () => {
+    mockDiscardProposal.mockResolvedValue({ ...PROPOSAL, status: 'discarded' });
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/assistant-threads/${THREAD_ID}/proposals/${PROPOSAL_ID}/discard?${q}`)
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('discarded');
+  });
+
+  it('maps a proposal error to its status', async () => {
+    const { IncidentProposalError } = jest.requireMock('../services/incidentTriageProposalService');
+    mockConfirmProposal.mockRejectedValue(new IncidentProposalError('This change was already applied', 409));
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/assistant-threads/${THREAD_ID}/proposals/${PROPOSAL_ID}/confirm?${q}`)
+      .send({});
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'This change was already applied' });
+  });
+
+  it('404 for a thread id that is not a UUID', async () => {
+    const res = await request(buildApp())
+      .get(`/api/incident-triage/assistant-threads/not-a-uuid/proposals?${q}`);
+
+    expect(res.status).toBe(404);
+    expect(mockListProposals).not.toHaveBeenCalled();
+  });
+
+  it('403 to confirm without the run permission', async () => {
+    mockGrantedPermissions.delete('incident-triage:run');
+
+    const res = await request(buildApp())
+      .post(`/api/incident-triage/assistant-threads/${THREAD_ID}/proposals/${PROPOSAL_ID}/confirm?${q}`)
+      .send({});
+
+    expect(res.status).toBe(403);
+    expect(mockConfirmProposal).not.toHaveBeenCalled();
   });
 });
 

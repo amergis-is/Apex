@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   IncidentAdoIssueRequest,
   IncidentAdoIssueResponse,
+  IncidentAssistantProposal,
   IncidentAttachment,
   IncidentJournalEntry,
   IncidentLiveDetails,
@@ -19,7 +20,10 @@ import {
   createIncidentAdoIssue,
   getIncident,
   getIncidentLiveServiceNow,
+  confirmIncidentAssistantProposal,
+  discardIncidentAssistantProposal,
   getSettings,
+  listIncidentAssistantProposals,
   listIncidents,
   openIncidentAssistantThread,
   patchIncidentServiceNow,
@@ -43,6 +47,8 @@ export const incidentTriageKeys = {
   settings: (project: string) => ['incident-triage', project, 'settings'] as const,
   assistantThread: (project: string, id: string) =>
     ['incident-triage', project, 'incident', id, 'assistant-thread'] as const,
+  assistantProposals: (project: string, threadId: string) =>
+    ['incident-triage', project, 'assistant-thread', threadId, 'proposals'] as const,
 };
 
 const DETAIL_POLL_MS = 10_000;
@@ -101,6 +107,34 @@ export function useIncidentAssistantThread(project: string, id: string) {
     queryFn: () => openIncidentAssistantThread(project, id),
     retry: retryUnlessClientError,
   });
+}
+
+export function useIncidentAssistantProposals(project: string, threadId: string | null, isRunning: boolean) {
+  return useQuery<IncidentAssistantProposal[], Error>({
+    queryKey: incidentTriageKeys.assistantProposals(project, threadId ?? ''),
+    enabled: Boolean(project && threadId),
+    queryFn: async () => (await listIncidentAssistantProposals(project, threadId ?? '')).proposals,
+    refetchInterval: isRunning ? 3000 : false,
+  });
+}
+
+/** Confirm or discard a proposed ServiceNow change. A confirmed change refreshes the incident's ServiceNow data. */
+export function useIncidentAssistantProposalActions(project: string, incidentId: string, threadId: string | null) {
+  const client = useQueryClient();
+  const onSettled = () => {
+    void client.invalidateQueries({ queryKey: incidentTriageKeys.live(project, incidentId) });
+    void client.invalidateQueries({ queryKey: incidentTriageKeys.detail(project, incidentId) });
+    void client.invalidateQueries({ queryKey: incidentTriageKeys.assistantProposals(project, threadId ?? '') });
+  };
+  const confirm = useMutation<IncidentAssistantProposal, Error, string>({
+    mutationFn: (proposalId) => confirmIncidentAssistantProposal(project, threadId ?? '', proposalId),
+    onSettled,
+  });
+  const discard = useMutation<IncidentAssistantProposal, Error, string>({
+    mutationFn: (proposalId) => discardIncidentAssistantProposal(project, threadId ?? '', proposalId),
+    onSettled,
+  });
+  return { confirm, discard };
 }
 
 export function useIncidentTriageSettings(project: string, enabled = true) {

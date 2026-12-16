@@ -23,6 +23,12 @@ import {
 import { requestIncidentAnalysis } from '../services/incidentTriageRuns';
 import { openIncidentAssistantThread } from '../services/incidentTriageAssistant';
 import {
+  confirmIncidentProposal,
+  discardIncidentProposal,
+  IncidentProposalError,
+  listIncidentProposals,
+} from '../services/incidentTriageProposalService';
+import {
   createIncidentProductionIssue,
   IncidentAdoInputError,
   IncidentAdoRejectedError,
@@ -339,6 +345,69 @@ router.post('/incidents/:id/assistant-thread', access, requirePermission('incide
     }
     res.json(opened);
   } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/assistant-threads/:threadId/proposals', access, requirePermission(view), async (req, res, next) => {
+  try {
+    const threadId = req.params.threadId;
+    if (!UUID.test(threadId)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json({ proposals: await listIncidentProposals(threadId, getUserId(req), projectOf(req)) });
+  } catch (err) {
+    if (err instanceof IncidentProposalError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/assistant-threads/:threadId/proposals/:proposalId/confirm', access, requirePermission(run), async (req, res, next) => {
+  try {
+    const { threadId, proposalId } = req.params;
+    if (!UUID.test(threadId) || !UUID.test(proposalId)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const proposal = await confirmIncidentProposal({
+      threadId,
+      proposalId,
+      userId: getUserId(req),
+      project: projectOf(req),
+      actorName: getDisplayName(req),
+    });
+    res.json(proposal);
+  } catch (err) {
+    if (err instanceof IncidentProposalError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/assistant-threads/:threadId/proposals/:proposalId/discard', access, requirePermission(run), async (req, res, next) => {
+  try {
+    const { threadId, proposalId } = req.params;
+    if (!UUID.test(threadId) || !UUID.test(proposalId)) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json(await discardIncidentProposal({
+      threadId,
+      proposalId,
+      userId: getUserId(req),
+      project: projectOf(req),
+    }));
+  } catch (err) {
+    if (err instanceof IncidentProposalError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });

@@ -102,6 +102,7 @@ import type { ArtifactDoneEventType } from '../../shared/types/homeDashboard';
 import type { ProjectAccessRequestStatus } from '../../shared/types/platformAdmin';
 import type { FlagLifecycle, FlagRuleType, FlagAuditAction } from '../../shared/types/featureFlags';
 import type {
+  IncidentAssistantProposalStatus,
   IncidentTriageAnalysisStatus,
   IncidentTriageCloseTemplate,
   IncidentTriageResult,
@@ -3695,6 +3696,27 @@ export const incidentTriageAnalyses = pgTable('incident_triage_analyses', {
   teamsStatusCheck: check(
     'incident_triage_analyses_teams_status_check',
     sql`${t.teamsStatus} IN ('pending', 'posted', 'failed', 'skipped')`,
+  ),
+}));
+
+export const incidentTriageProposals = pgTable('incident_triage_proposals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  threadId: uuid('thread_id').notNull().references(() => chatThreads.id, { onDelete: 'cascade' }),
+  incidentId: uuid('incident_id').notNull().references(() => incidentTriageIncidents.id, { onDelete: 'cascade' }),
+  fields: jsonb('fields').$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+  workNote: text('work_note'),
+  reason: text('reason').notNull().default(''),
+  status: text('status').$type<IncidentAssistantProposalStatus>().notNull().default('pending'),
+  error: text('error'),
+  createdBy: text('created_by'),
+  decidedBy: text('decided_by'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'string' }),
+}, (t) => ({
+  threadIdx: index('idx_incident_triage_proposals_thread').on(t.threadId, t.createdAt),
+  statusCheck: check(
+    'incident_triage_proposals_status_check',
+    sql`${t.status} IN ('pending', 'applied', 'discarded', 'failed')`,
   ),
 }));
 
