@@ -597,7 +597,7 @@ export async function downloadIncidentAttachment(
   };
 }
 
-/** Reads active ServiceNow choice lists for incident fields (state, priority, impact, urgency, category, subcategory, close_code). */
+/** Reads active ServiceNow choice lists for incident fields (state, priority, impact, urgency, category, subcategory, close_code, etc.). */
 export async function listIncidentChoices(
   elements: readonly string[],
   deps: ServiceNowClientDeps = {},
@@ -608,7 +608,7 @@ export async function listIncidentChoices(
   const config = readConfig();
   const params = new URLSearchParams({
     sysparm_query: `nameINincident,task^elementIN${elements.join(',')}^inactive=false^ORDERBYsequence`,
-    sysparm_fields: 'name,element,value,label,sequence',
+    sysparm_fields: 'name,element,value,label,sequence,dependent_value',
     sysparm_limit: '500',
     sysparm_no_count: 'true',
   });
@@ -624,17 +624,77 @@ export async function listIncidentChoices(
     const element = cell(row, 'element').value;
     const value = cell(row, 'value').value;
     const label = cell(row, 'label').value || value;
+    const dependentValue = cell(row, 'dependent_value').value;
     if (!(element in out) || value === '') continue;
+    const dedupeKey = `${value}|${dependentValue}`;
     let set = seen.get(element);
     if (!set) {
       set = new Set();
       seen.set(element, set);
     }
-    if (set.has(value)) continue;
-    set.add(value);
-    out[element].push({ value, label });
+    if (set.has(dedupeKey)) continue;
+    set.add(dedupeKey);
+    out[element].push({
+      value,
+      label,
+      ...(dependentValue !== '' && { dependentValue }),
+    });
   }
   return out;
+}
+
+/** Lists active ServiceNow assignment groups sorted by friendly name. */
+export async function listActiveAssignmentGroups(
+  limit = 200,
+  deps: ServiceNowClientDeps = {},
+): Promise<AssignmentGroup[]> {
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: 'active=true^ORDERBYname',
+    sysparm_fields: 'sys_id,name',
+    sysparm_limit: String(limit),
+    sysparm_no_count: 'true',
+  });
+  return assignmentGroups(
+    await getTable(`${config.instanceUrl}/api/now/table/sys_user_group?${params}`, config, deps),
+  ).filter((g) => g.sysId !== '' && g.name !== '');
+}
+
+/** Lists active users belonging to a ServiceNow assignment group. */
+export async function listAssignmentGroupMembers(
+  groupSysId: string,
+  deps: ServiceNowClientDeps = {},
+): Promise<ServiceNowUserOption[]> {
+  const trimmed = groupSysId.trim();
+  if (!GROUP_SYS_ID.test(trimmed)) return [];
+  const config = readConfig();
+  const params = new URLSearchParams({
+    sysparm_query: `group=${trimmed}^user.active=true^ORDERBYuser.name`,
+    sysparm_fields: 'user.sys_id,user.name,user.email,user.user_name',
+    sysparm_limit: '100',
+    sysparm_no_count: 'true',
+  });
+  const payload = asRecord(
+    await getTable(`${config.instanceUrl}/api/now/table/sys_user_grmember?${params}`, config, deps),
+  );
+  const result = payload?.result;
+  if (!Array.isArray(result)) return [];
+  const seen = new Set<string>();
+  const users: ServiceNowUserOption[] = [];
+  for (const raw of result) {
+    const row = asRecord(raw) ?? {};
+    const sysId = cell(row, 'user.sys_id').value;
+    const name = cell(row, 'user.name').value;
+    if (!sysId || !name || seen.has(sysId)) continue;
+    seen.add(sysId);
+    users.push({
+      sysId,
+      name,
+      email: cell(row, 'user.email').value,
+      userName: cell(row, 'user.user_name').value,
+    });
+  }
+  return users;
 }
 
 /** Searches active ServiceNow users for the Assigned To picker. */

@@ -153,6 +153,7 @@ export interface ServiceNowFieldValue {
 export interface ServiceNowChoiceOption {
   value: string;
   label: string;
+  dependentValue?: string;
 }
 
 export interface ServiceNowUserOption {
@@ -186,6 +187,8 @@ export interface IncidentLiveDetails {
   journal: IncidentJournalEntry[];
   attachments: IncidentAttachment[];
   choices: Record<string, ServiceNowChoiceOption[]>;
+  assignmentGroups: IncidentTriageAssignmentGroup[];
+  groupMembers: ServiceNowUserOption[];
   closeTemplates: IncidentTriageCloseTemplate[];
   adoProductionIssueAssignee: string | null;
 }

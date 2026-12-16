@@ -26,6 +26,8 @@ jest.mock('../services/serviceNowClient', () => ({
   uploadIncidentAttachment: (...args: unknown[]) => mockUploadIncidentAttachment(...args),
   downloadIncidentAttachment: (...args: unknown[]) => mockDownloadIncidentAttachment(...args),
   listIncidentChoices: (...args: unknown[]) => mockListIncidentChoices(...args),
+  listActiveAssignmentGroups: () => Promise.resolve([]),
+  listAssignmentGroupMembers: () => Promise.resolve([]),
 }));
 
 import {

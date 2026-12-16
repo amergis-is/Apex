@@ -15,6 +15,8 @@ import { computeContentHash, toStoredRow } from './incidentTriageSweep';
 import {
   downloadIncidentAttachment,
   getIncidentLive,
+  listActiveAssignmentGroups,
+  listAssignmentGroupMembers,
   listIncidentAttachments,
   listIncidentChoices,
   listIncidentJournal,
@@ -47,6 +49,8 @@ const CHOICE_ELEMENTS = [
   'category',
   'subcategory',
   'close_code',
+  'contact_type',
+  'hold_reason',
 ] as const;
 
 export class IncidentWorkbenchInputError extends Error {
@@ -69,13 +73,18 @@ export async function loadIncidentLiveDetails(
   const detail = await getIncidentDetail(project, incidentId);
   if (!detail) return null;
   const sysId = detail.incident.sysId;
-  const [live, journal, attachments, choices, settings] = await Promise.all([
+  const [live, journal, attachments, choices, assignmentGroups, settings] = await Promise.all([
     getIncidentLive(sysId),
     listIncidentJournal(sysId),
     listIncidentAttachments(sysId),
     listIncidentChoices(CHOICE_ELEMENTS),
+    listActiveAssignmentGroups().catch(() => []),
     getSettings(project),
   ]);
+
+  const groupMembers = live.row.assignmentGroupSysId
+    ? await listAssignmentGroupMembers(live.row.assignmentGroupSysId).catch(() => [])
+    : [];
 
   // Keep local DB row fresh with live ServiceNow fields (including assigned_to).
   await upsertIncident(project, toStoredRow(live.row), computeContentHash(live.row));
@@ -87,6 +96,8 @@ export async function loadIncidentLiveDetails(
     journal,
     attachments,
     choices,
+    assignmentGroups,
+    groupMembers,
     closeTemplates: settings?.closeTemplates ?? [],
     adoProductionIssueAssignee: settings?.adoProductionIssueAssignee ?? null,
   };
@@ -150,12 +161,17 @@ export async function updateIncidentInServiceNow(
   const updated = await patchIncident(sysId, patch);
   await upsertIncident(project, toStoredRow(updated.row), computeContentHash(updated.row));
 
-  const [journal, attachments, choices, settings] = await Promise.all([
+  const [journal, attachments, choices, assignmentGroups, settings] = await Promise.all([
     listIncidentJournal(sysId),
     listIncidentAttachments(sysId),
     listIncidentChoices(CHOICE_ELEMENTS),
+    listActiveAssignmentGroups().catch(() => []),
     getSettings(project),
   ]);
+
+  const groupMembers = updated.row.assignmentGroupSysId
+    ? await listAssignmentGroupMembers(updated.row.assignmentGroupSysId).catch(() => [])
+    : [];
 
   return {
     sysId,
@@ -164,6 +180,8 @@ export async function updateIncidentInServiceNow(
     journal,
     attachments,
     choices,
+    assignmentGroups,
+    groupMembers,
     closeTemplates: settings?.closeTemplates ?? [],
     adoProductionIssueAssignee: settings?.adoProductionIssueAssignee ?? null,
   };

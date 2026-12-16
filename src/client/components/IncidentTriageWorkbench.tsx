@@ -265,7 +265,20 @@ export const IncidentTriageWorkbench: React.FC<IncidentTriageWorkbenchProps> = (
   }
 
   const renderChoiceOrInput = (key: string, label: string) => {
-    const choices = live.choices[key] ?? [];
+    const rawChoices = live.choices[key] ?? [];
+    const filteredChoices =
+      key === 'subcategory' && draft.category
+        ? (() => {
+            const matching = rawChoices.filter((c) => c.dependentValue === draft.category);
+            return matching.length > 0 ? matching : rawChoices;
+          })()
+        : rawChoices;
+    const seen = new Set<string>();
+    const choices = filteredChoices.filter((c) => {
+      if (seen.has(c.value)) return false;
+      seen.add(c.value);
+      return true;
+    });
     const value = draft[key] ?? '';
     if (choices.length > 0) {
       return (
@@ -374,32 +387,59 @@ export const IncidentTriageWorkbench: React.FC<IncidentTriageWorkbenchProps> = (
             {renderChoiceOrInput('subcategory', 'Subcategory')}
             {renderChoiceOrInput('close_code', 'Close code')}
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Assignment group (sys_id)</span>
-              <input
-                type="text"
-                className={styles.input}
+              <span className={styles.fieldLabel}>Assignment group</span>
+              <select
+                className={styles.select}
                 disabled={!canRun}
                 value={draft.assignment_group ?? ''}
-                placeholder={live.fields.assignment_group?.displayValue ?? ''}
                 onChange={(e) => setField('assignment_group', e.target.value)}
                 {...{ 'data-testid': 'incident-workbench-field-assignment_group' }}
-              />
-              {live.fields.assignment_group?.displayValue ? (
-                <span className={styles.hint}>Current: {live.fields.assignment_group.displayValue}</span>
-              ) : null}
+              >
+                <option value="">— Unassigned —</option>
+                {(draft.assignment_group ?? '') !== '' &&
+                !(live.assignmentGroups ?? []).some((g) => g.sysId === draft.assignment_group) ? (
+                  <option value={draft.assignment_group}>
+                    {live.fields.assignment_group?.displayValue || draft.assignment_group}
+                  </option>
+                ) : null}
+                {(live.assignmentGroups ?? []).map((group) => (
+                  <option key={group.sysId} value={group.sysId}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
 
           <div className={styles.field}>
-            <span className={styles.fieldLabel}>
-              Assigned to {live.fields.assigned_to?.displayValue ? `(Current: ${live.fields.assigned_to.displayValue})` : '(Unassigned)'}
-            </span>
+            <span className={styles.fieldLabel}>Assigned to</span>
+            <select
+              className={styles.select}
+              disabled={!canRun}
+              aria-label="Assigned to"
+              value={draft.assigned_to ?? ''}
+              onChange={(e) => setField('assigned_to', e.target.value)}
+              {...{ 'data-testid': 'incident-workbench-field-assigned_to' }}
+            >
+              <option value="">— Unassigned —</option>
+              {(draft.assigned_to ?? '') !== '' &&
+              !(live.groupMembers ?? []).some((u) => u.sysId === draft.assigned_to) ? (
+                <option value={draft.assigned_to}>
+                  {live.fields.assigned_to?.displayValue || draft.assigned_to}
+                </option>
+              ) : null}
+              {(live.groupMembers ?? []).map((member) => (
+                <option key={member.sysId} value={member.sysId}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
             <div className={styles.inlineRow}>
               <input
                 type="text"
                 className={styles.input}
                 disabled={!canRun}
-                placeholder="Search ServiceNow user by name or email…"
+                placeholder="Or search any ServiceNow user by name or email…"
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 {...{ 'data-testid': 'incident-workbench-assignee-search' }}
@@ -516,19 +556,46 @@ export const IncidentTriageWorkbench: React.FC<IncidentTriageWorkbenchProps> = (
                 </div>
               ) : null}
               <div className={styles.extraGrid}>
-                {extraFieldKeys.map((key) => (
-                  <label key={key} className={styles.field}>
-                    <span className={styles.fieldLabel}>{key}</span>
-                    <input
-                      type="text"
-                      className={styles.input}
-                      disabled={!canRun}
-                      value={draft[key] ?? ''}
-                      onChange={(e) => setField(key, e.target.value)}
-                      {...{ 'data-testid': `incident-workbench-extra-${key}` }}
-                    />
-                  </label>
-                ))}
+                {extraFieldKeys.map((key) => {
+                  const choices = live.choices[key] ?? [];
+                  const value = draft[key] ?? '';
+                  const display = live.fields[key]?.displayValue ?? '';
+                  return (
+                    <label key={key} className={styles.field}>
+                      <span className={styles.fieldLabel}>{key}</span>
+                      {choices.length > 0 ? (
+                        <select
+                          className={styles.select}
+                          disabled={!canRun}
+                          value={value}
+                          onChange={(e) => setField(key, e.target.value)}
+                          {...{ 'data-testid': `incident-workbench-extra-${key}` }}
+                        >
+                          {!choices.some((c) => c.value === value) ? (
+                            <option value={value}>{display || value || '—'}</option>
+                          ) : null}
+                          {choices.map((choice) => (
+                            <option key={choice.value} value={choice.value}>
+                              {choice.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          className={styles.input}
+                          disabled={!canRun}
+                          value={value}
+                          onChange={(e) => setField(key, e.target.value)}
+                          {...{ 'data-testid': `incident-workbench-extra-${key}` }}
+                        />
+                      )}
+                      {display && display !== value ? (
+                        <span className={styles.hint}>Display: {display}</span>
+                      ) : null}
+                    </label>
+                  );
+                })}
               </div>
             </div>
           </details>
