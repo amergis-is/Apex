@@ -44,7 +44,46 @@ jest.mock('../services/qaWorkItemBugService', () => {
   };
 });
 
+const mockCreateRunBug = jest.fn();
+
+jest.mock('../services/qaCaseRunService', () => {
+  const actual = jest.requireActual<typeof import('../services/qaCaseRunService')>(
+    '../services/qaCaseRunService',
+  );
+  return {
+    ...actual,
+    createRunBug: (...args: unknown[]) => mockCreateRunBug(...args),
+  };
+});
+
+const mockGetLatestAdoTestSuite = jest.fn();
+
+jest.mock('../services/adoTestCaseSuiteService', () => {
+  const actual = jest.requireActual<typeof import('../services/adoTestCaseSuiteService')>(
+    '../services/adoTestCaseSuiteService',
+  );
+  return {
+    ...actual,
+    getLatestAdoTestSuite: (...args: unknown[]) => mockGetLatestAdoTestSuite(...args),
+  };
+});
+
+const mockListAssignableUsers = jest.fn();
+const mockAdoServiceProjects: string[] = [];
+
+jest.mock('../services/azureDevOps', () => {
+  const actual = jest.requireActual<typeof import('../services/azureDevOps')>('../services/azureDevOps');
+  return {
+    ...actual,
+    AzureDevOpsService: jest.fn().mockImplementation((project: string) => {
+      mockAdoServiceProjects.push(project);
+      return { listProjectAssignableUsers: (...args: unknown[]) => mockListAssignableUsers(...args) };
+    }),
+  };
+});
+
 import qaCaseRunsRouter from '../routes/qaCaseRuns';
+import { QaCaseRunInputError } from '../services/qaCaseRunService';
 import {
   QaWorkItemBugInputError,
   QaWorkItemBugRejectedError,
@@ -120,6 +159,39 @@ describe('POST /api/interviews/work-items/:workItemId/bug', () => {
       attachmentCount: 2,
       userId: 'user-1',
     });
+  });
+
+  it('passes the chosen assignee email to the service', async () => {
+    mockCreateWorkItemBug.mockResolvedValue({
+      id: 9877,
+      url: 'https://dev.azure.com/org/MyProject/_workitems/edit/9877',
+      title: 'Totals are wrong',
+    });
+
+    const res = await request(buildApp())
+      .post('/api/interviews/work-items/1234/bug?project=MyProject')
+      .field('title', 'Totals are wrong')
+      .field('assignedTo', ' grace@example.com ');
+
+    expect(res.status).toBe(201);
+    expect(mockCreateWorkItemBug).toHaveBeenCalledWith(
+      { fakeAdo: true },
+      expect.objectContaining({ assignedTo: 'grace@example.com' }),
+    );
+  });
+
+  it('leaves the assignee out when none is chosen', async () => {
+    mockCreateWorkItemBug.mockResolvedValue({
+      id: 9878,
+      url: 'https://dev.azure.com/org/MyProject/_workitems/edit/9878',
+      title: 'No owner',
+    });
+
+    await request(buildApp())
+      .post('/api/interviews/work-items/1234/bug?project=MyProject')
+      .field('title', 'No owner');
+
+    expect('assignedTo' in mockCreateWorkItemBug.mock.calls[0][1]).toBe(false);
   });
 
   it('TBI-002 DoD-2 / PBI-001 AC-2 / VT-07: refuses 21 files with 400 and does not call the service', async () => {
@@ -290,5 +362,113 @@ describe('POST /api/interviews/work-items/:workItemId/bug', () => {
 
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Invalid upload' });
+  });
+});
+
+describe('POST /api/interviews/ado-test-suites/:suiteId/cases/:localCaseId/run/bug', () => {
+  const url = '/api/interviews/ado-test-suites/suite-1/cases/TC-1/run/bug';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockState.allowPermission = true;
+    mockState.allowProjectAccess = true;
+    mockAdoWriteForRequest.mockResolvedValue({ fakeAdo: true });
+    mockIsAdoUserAuthError.mockReturnValue(false);
+    mockGetLatestAdoTestSuite.mockResolvedValue({ project: 'MyProject' });
+  });
+
+  it('passes the chosen assignee to the service', async () => {
+    mockCreateRunBug.mockResolvedValue({ id: 'run-1', bugs: [] });
+
+    const res = await request(buildApp()).post(url).send({ assignedTo: 'grace@example.com' });
+
+    expect(res.status).toBe(201);
+    expect(mockCreateRunBug).toHaveBeenCalledWith(
+      'suite-1',
+      'TC-1',
+      { fakeAdo: true },
+      { assignedTo: 'grace@example.com' },
+    );
+  });
+
+  it('creates the Bug with no assignee when the body is empty', async () => {
+    mockCreateRunBug.mockResolvedValue({ id: 'run-1', bugs: [] });
+
+    const res = await request(buildApp()).post(url);
+
+    expect(res.status).toBe(201);
+    expect(mockCreateRunBug).toHaveBeenCalledWith('suite-1', 'TC-1', { fakeAdo: true }, { assignedTo: undefined });
+  });
+
+  it('answers 422 with the Azure DevOps message when Azure DevOps refuses the Bug', async () => {
+    mockCreateRunBug.mockRejectedValue(
+      Object.assign(new Error('TF401232: The user is not valid for this field'), { statusCode: 400 }),
+    );
+
+    const res = await request(buildApp()).post(url).send({ assignedTo: 'nobody@example.com' });
+
+    expect(res.status).toBe(422);
+    expect(res.body).toEqual({ error: 'TF401232: The user is not valid for this field' });
+  });
+
+  it('answers 400 when the assignee is not valid', async () => {
+    mockCreateRunBug.mockRejectedValue(new QaCaseRunInputError('Assignee must be text'));
+
+    const res = await request(buildApp()).post(url).send({ assignedTo: 42 });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Assignee must be text' });
+  });
+
+  it('keeps a 403 from Azure DevOps as access denied, not a refusal', async () => {
+    mockCreateRunBug.mockRejectedValue(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+
+    const res = await request(buildApp()).post(url).send({});
+
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('GET /api/interviews/work-items/assignable-users', () => {
+  const url = '/api/interviews/work-items/assignable-users';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAdoServiceProjects.length = 0;
+    mockState.allowPermission = true;
+  });
+
+  it('returns the people of the project', async () => {
+    mockListAssignableUsers.mockResolvedValue([{ name: 'Ada Lovelace', email: 'ada@example.com' }]);
+
+    const res = await request(buildApp()).get(`${url}?project=MaxView`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ users: [{ name: 'Ada Lovelace', email: 'ada@example.com' }] });
+    expect(mockAdoServiceProjects).toEqual(['MaxView']);
+  });
+
+  it('requires a project', async () => {
+    const res = await request(buildApp()).get(url);
+
+    expect(res.status).toBe(400);
+    expect(mockListAssignableUsers).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty list for the Apex project without calling Azure DevOps', async () => {
+    const res = await request(buildApp()).get(`${url}?project=Apex`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ users: [] });
+    expect(mockListAssignableUsers).not.toHaveBeenCalled();
+  });
+
+  it('denies a user without QA Lab access', async () => {
+    mockState.allowPermission = false;
+
+    const res = await request(buildApp()).get(`${url}?project=MaxView`);
+
+    expect(res.status).toBe(403);
+    expect(mockListAssignableUsers).not.toHaveBeenCalled();
   });
 });

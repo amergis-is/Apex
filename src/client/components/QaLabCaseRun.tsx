@@ -5,7 +5,7 @@ import type {
   QaLabRunOutcome,
   QaLabRunStepResult,
 } from '../../shared/types/qaLab';
-import { caseRunUrl, useCaseRun, useCaseRunActions } from '../hooks/useQaLab';
+import { caseRunUrl, useCaseRun, useCaseRunActions, useQaLabAssignableUsers } from '../hooks/useQaLab';
 import styles from './QaLabCaseRun.module.css';
 
 interface RunForm {
@@ -123,6 +123,8 @@ const Attachments: React.FC<{
 };
 
 interface QaLabCaseRunProps {
+  /** Azure DevOps project of the suite; the people a Bug can be assigned to come from it. */
+  project: string;
   suiteId: string;
   localCaseId: string;
   open: boolean;
@@ -133,12 +135,14 @@ interface QaLabCaseRunProps {
  * Records a manual run of a case in Apex; the results go to Azure DevOps when the case is published.
  * Stays mounted while closed so unsaved results survive hiding the panel.
  */
-export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ suiteId, localCaseId, open, onClose }) => {
+export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, localCaseId, open, onClose }) => {
   const runQuery = useCaseRun(suiteId, localCaseId, open);
   const actions = useCaseRunActions(suiteId, localCaseId);
   const [form, setForm] = useState(() => formFrom(null));
   const [dirty, setDirty] = useState(false);
   const [confirmingBug, setConfirmingBug] = useState(false);
+  const [bugAssignee, setBugAssignee] = useState('');
+  const assignableUsers = useQaLabAssignableUsers(project, confirmingBug);
   const testId = `qa-lab-run-${localCaseId}`;
 
   const state = runQuery.data;
@@ -362,6 +366,36 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ suiteId, localCaseId
                 This creates a Bug in Azure DevOps now, as a child of the PBI, with the failed steps, comments and attachments.
                 {adoTestCase ? '' : ' It is linked to the Test Case when you publish.'}
               </p>
+              <div className={styles.assignee}>
+                <label className={styles.label} htmlFor={`${testId}-bug-assignee`}>
+                  Assign to (optional)
+                </label>
+                <select
+                  id={`${testId}-bug-assignee`}
+                  className={styles.assigneeSelect}
+                  value={bugAssignee}
+                  disabled={busy}
+                  onChange={(event) => setBugAssignee(event.target.value)}
+                  {...{ 'data-testid': `${testId}-bug-assignee` }}
+                >
+                  <option value="">Unassigned</option>
+                  {(assignableUsers.data?.users ?? []).map((user) => (
+                    <option key={user.email} value={user.email}>{user.name}</option>
+                  ))}
+                </select>
+                {assignableUsers.isLoading && (
+                  <p className={styles.assigneeNote} aria-live="polite">Loading people…</p>
+                )}
+                {assignableUsers.isError && (
+                  <p
+                    className={styles.assigneeNote}
+                    role="status"
+                    {...{ 'data-testid': `${testId}-bug-assignee-error` }}
+                  >
+                    Could not load people. You can still create the Bug unassigned.
+                  </p>
+                )}
+              </div>
               <div className={styles.actions}>
                 <button
                   type="button"
@@ -378,8 +412,9 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ suiteId, localCaseId
                   disabled={busy}
                   onClick={() => {
                     void saveThen(async () => {
-                      await actions.createBug.mutateAsync();
+                      await actions.createBug.mutateAsync(bugAssignee ? { assignedTo: bugAssignee } : undefined);
                       setConfirmingBug(false);
+                      setBugAssignee('');
                     });
                   }}
                   {...{ 'data-testid': `${testId}-bug-submit` }}

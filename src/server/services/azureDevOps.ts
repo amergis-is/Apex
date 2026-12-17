@@ -458,7 +458,13 @@ export class AzureDevOpsService {
    * No area-path and no due-date filter — those belong to the calendar query.
    */
   async listProjectBacklogWorkItems(): Promise<{
-    items: Array<{ id: number; title: string; state: string; workItemType: string }>;
+    items: Array<{
+      id: number;
+      title: string;
+      state: string;
+      workItemType: string;
+      assignedTo: string | null;
+    }>;
     truncated: boolean;
   }> {
     return retryWithBackoff(async () => {
@@ -485,6 +491,7 @@ export class AzureDevOpsService {
         'System.Title',
         'System.State',
         'System.WorkItemType',
+        'System.AssignedTo',
       ]);
 
       return {
@@ -496,6 +503,7 @@ export class AzureDevOpsService {
             title: String(wi.fields?.['System.Title'] ?? ''),
             state: String(wi.fields?.['System.State'] ?? ''),
             workItemType: String(wi.fields?.['System.WorkItemType'] ?? ''),
+            assignedTo: wi.fields?.['System.AssignedTo']?.displayName ?? null,
           })),
       };
     });
@@ -1688,6 +1696,28 @@ export class AzureDevOpsService {
       console.error(`Error fetching team members with emails for ${teamName}:`, error);
       return [];
     }
+  }
+
+  /**
+   * People who can be assigned a work item in this project: the members of every
+   * team, once each, sorted by name. A team that cannot be read is skipped.
+   */
+  async listProjectAssignableUsers(): Promise<Array<{ name: string; email: string }>> {
+    const teams = await this.getProjectTeams(this.project);
+    const byEmail = new Map<string, { name: string; email: string }>();
+    const memberLists = await Promise.all(
+      teams
+        .filter((team) => team.name)
+        .map((team) => this.getTeamMembersWithEmails(team.name)),
+    );
+    for (const members of memberLists) {
+      for (const member of members) {
+        if (member.email && !byEmail.has(member.email)) {
+          byEmail.set(member.email, member);
+        }
+      }
+    }
+    return Array.from(byEmail.values()).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /**
@@ -7431,6 +7461,8 @@ export class AzureDevOpsService {
     parentId: number;
     testCaseId?: number;
     areaPath: string;
+    /** Email (unique name) of the person to assign the Bug to. */
+    assignedTo?: string;
     attachments: Array<{ url: string; fileName: string }>;
   }): Promise<{ id: number; url: string }> {
     const witApi = await this.connection.getWorkItemTrackingApi();
@@ -7454,6 +7486,9 @@ export class AzureDevOpsService {
     ];
     if (typeof iterationPath === 'string' && iterationPath) {
       patch.push({ op: 'add', path: '/fields/System.IterationPath', value: iterationPath });
+    }
+    if (spec.assignedTo) {
+      patch.push({ op: 'add', path: '/fields/System.AssignedTo', value: spec.assignedTo });
     }
     const wi = await witApi.createWorkItem({}, patch, this.project, 'Bug');
     if (!wi?.id) throw new Error(`Failed to create Bug "${spec.title}"`);

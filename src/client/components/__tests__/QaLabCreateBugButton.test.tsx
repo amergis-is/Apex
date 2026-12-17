@@ -9,6 +9,7 @@ import {
   useGenerateTestCasesForAdoWorkItem,
   useGenerateTestCasesForPrd,
   usePublishAdoTestSuite,
+  useQaLabAssignableUsers,
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
   useWorkItemTestCases,
@@ -39,6 +40,7 @@ jest.mock('../../hooks/useQaLab', () => {
     useAdoCaseReview: jest.fn(),
     useAdoGenerationCandidates: jest.fn(),
     useCreateWorkItemBug: jest.fn(),
+    useQaLabAssignableUsers: jest.fn(),
   };
 });
 
@@ -64,7 +66,7 @@ const idleMutation = () => ({
 
 let createBugMutateAsync: jest.Mock<
   Promise<QaLabWorkItemBug>,
-  [{ title: string; description: string; files: File[] }]
+  [{ title: string; description: string; assignedTo?: string; files: File[] }]
 >;
 
 beforeEach(() => {
@@ -123,6 +125,11 @@ beforeEach(() => {
     isError: false,
     error: null,
   } as unknown as ReturnType<typeof useAdoGenerationCandidates>);
+  jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+    data: { users: [] },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
   jest.mocked(useCreateWorkItemBug).mockReturnValue({
     mutateAsync: createBugMutateAsync,
     isPending: false,

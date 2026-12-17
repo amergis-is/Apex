@@ -123,6 +123,7 @@ describe('AzureDevOpsService', () => {
             'System.Title': 'A backlog item',
             'System.State': 'New',
             'System.WorkItemType': 'Product Backlog Item',
+            'System.AssignedTo': { displayName: 'Grace Hopper', uniqueName: 'grace@example.com' },
           },
         },
         {
@@ -157,10 +158,82 @@ describe('AzureDevOpsService', () => {
       expect(result).toEqual({
         truncated: false,
         items: [
-          { id: 90441, title: 'A backlog item', state: 'New', workItemType: 'Product Backlog Item' },
-          { id: 12, title: 'A bug', state: 'Active', workItemType: 'Bug' },
+          {
+            id: 90441,
+            title: 'A backlog item',
+            state: 'New',
+            workItemType: 'Product Backlog Item',
+            assignedTo: 'Grace Hopper',
+          },
+          { id: 12, title: 'A bug', state: 'Active', workItemType: 'Bug', assignedTo: null },
         ],
       });
+      expect(mockWitApi.getWorkItems.mock.calls[0][1]).toContain('System.AssignedTo');
+    });
+  });
+
+  describe('listProjectAssignableUsers', () => {
+    it('lists the members of every team once by email, sorted by name, and skips a team that cannot be read', async () => {
+      mockCoreApi.getTeams = jest.fn().mockResolvedValue([
+        { id: 't1', name: 'Dev' },
+        { id: 't2', name: 'QA' },
+        { id: 't3', name: 'Broken' },
+      ]);
+      mockCoreApi.getTeamMembersWithExtendedProperties = jest.fn(async (_project: string, team: string) => {
+        if (team === 'Broken') throw new Error('Team not readable');
+        if (team === 'Dev') {
+          return [
+            { identity: { displayName: 'Grace Hopper', uniqueName: 'Grace@Example.com' } },
+            { identity: { displayName: 'Ada Lovelace', uniqueName: 'ada@example.com' } },
+          ];
+        }
+        return [
+          { identity: { displayName: 'Grace Hopper', uniqueName: 'grace@example.com' } },
+          { identity: { displayName: 'No Email' } },
+        ];
+      });
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      const service = new AzureDevOpsService('MaxView');
+      const users = await service.listProjectAssignableUsers();
+
+      expect(users).toEqual([
+        { name: 'Ada Lovelace', email: 'ada@example.com' },
+        { name: 'Grace Hopper', email: 'grace@example.com' },
+      ]);
+      expect(mockCoreApi.getTeams).toHaveBeenCalledWith('MaxView');
+      errorSpy.mockRestore();
+    });
+  });
+
+  describe('createBugWorkItem', () => {
+    const spec = {
+      title: 'Totals are wrong',
+      reproStepsHtml: '',
+      parentId: 10,
+      areaPath: 'MaxView',
+      attachments: [],
+    };
+
+    beforeEach(() => {
+      mockWitApi.getWorkItem.mockResolvedValue({ fields: { 'System.IterationPath': 'MaxView\\Sprint 1' } });
+      mockWitApi.createWorkItem.mockResolvedValue({ id: 555 });
+    });
+
+    it('sets the assignee when one is given', async () => {
+      const service = new AzureDevOpsService('MaxView');
+      await service.createBugWorkItem({ ...spec, assignedTo: 'grace@example.com' });
+
+      const patch = mockWitApi.createWorkItem.mock.calls[0][1] as Array<{ path: string; value: unknown }>;
+      expect(patch).toContainEqual({ op: 'add', path: '/fields/System.AssignedTo', value: 'grace@example.com' });
+    });
+
+    it('leaves the assignee out when none is given', async () => {
+      const service = new AzureDevOpsService('MaxView');
+      await service.createBugWorkItem(spec);
+
+      const patch = mockWitApi.createWorkItem.mock.calls[0][1] as Array<{ path: string }>;
+      expect(patch.some((operation) => operation.path === '/fields/System.AssignedTo')).toBe(false);
     });
   });
 
