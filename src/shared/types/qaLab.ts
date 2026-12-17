@@ -410,6 +410,29 @@ export interface QaLabRunBug {
   linkedToTestCase: boolean;
 }
 
+export interface QaLabWorkItemBug {
+  id: number;
+  url: string;
+  title: string;
+}
+
+export const QA_LAB_BUG_MAX_ATTACHMENTS = 20;
+export const QA_LAB_BUG_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const QA_LAB_BUG_MAX_TITLE_LENGTH = 255;
+export const QA_LAB_BUG_MAX_DESCRIPTION_LENGTH = 4000;
+export const QA_LAB_BUG_PARENT_TYPES: readonly string[] = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+];
+
+export interface QaLabCreateBugErrorBody {
+  error: string;
+  outcome?: 'unknown';
+}
+
 /** Where a case runs in Azure DevOps. */
 export interface QaLabRunTarget {
   adoTestCaseId: number;

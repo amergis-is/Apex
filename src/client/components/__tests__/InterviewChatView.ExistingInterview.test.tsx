@@ -256,6 +256,7 @@ import {
   useInterview,
   useUpdateInterviewStatus,
 } from '../../hooks/useInterviews';
+import { ApiFetchError } from '../../utils/apiFetch';
 import { useStartChat, useChatThread } from '../../hooks/useChatThreads';
 import { useProjectSkillConfig, useGlobalDefaultModel, useAvailableModels } from '../../hooks/useProjectSkillConfig';
 
@@ -353,8 +354,12 @@ function interviewTree(interviewId = 'iv-1', state?: Record<string, unknown>) {
 function renderExistingInterview(
   interviewId = 'iv-1',
   state?: Record<string, unknown>,
+  flags?: Record<string, boolean>,
 ) {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (flags) {
+    queryClient.setQueryData(['feature-flags', 'evaluate', 'MaxView'], { flags });
+  }
   return render(interviewTree(interviewId, state));
 }
 
@@ -1843,5 +1848,152 @@ describe('ExistingInterviewView — interview feedback', () => {
 
     expect(screen.getByTestId('interview-message-thumb-up-m1')).toBeDisabled();
     expect(screen.queryByTestId('interview-ba-feedback-panel')).not.toBeInTheDocument();
+  });
+});
+
+describe('Copy interview link — FEAT-001', () => {
+  it('PBI-001 AC-0 shows the button for the owner when the flag is on', () => {
+    renderExistingInterview('iv-1', undefined, { 'copy-interview-link': true });
+
+    expect(screen.getByTestId('copy-interview-link-btn')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy Link' })).toBeInTheDocument();
+  });
+
+  it('PBI-001 AC-3 VT-05 hides the button when the flag is off', () => {
+    renderExistingInterview('iv-1');
+
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
+    expect(screen.getByText('Email Resend Feature')).toBeInTheDocument();
+  });
+
+  it('VT-05 hides the button for a viewer who is not the owner', () => {
+    (useAppShell as jest.Mock).mockReturnValue({
+      selectedProject: 'MaxView',
+      can: jest.fn(() => true),
+      userId: 'user-2',
+      isAdmin: false,
+      isSuperAdmin: false,
+    });
+    renderExistingInterview('iv-1', undefined, { 'copy-interview-link': true });
+
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
+  });
+
+  it('VT-05 hides the button while the Interview has not loaded', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    });
+    renderExistingInterview('iv-1', undefined, { 'copy-interview-link': true });
+
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
+  });
+
+  it('U8 shows the button on a Build intake Interview for the author', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: makeInterview({ playbookProfileKey: 'build-intake' }),
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    renderExistingInterview('iv-1', undefined, { 'copy-interview-link': true });
+
+    expect(screen.getByTestId('copy-interview-link-btn')).toBeInTheDocument();
+  });
+
+  it('PBI-003 AC-0 VT-10 opens the Interview from the link for a signed-in reviewer', () => {
+    (useAppShell as jest.Mock).mockReturnValue({
+      selectedProject: 'MaxView',
+      can: jest.fn(() => true),
+      userId: 'reviewer-1',
+      isAdmin: false,
+      isSuperAdmin: false,
+    });
+    (useInterview as jest.Mock).mockReturnValue({
+      data: makeInterview({ authorId: 'owner-1', title: 'Shared interview' }),
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    renderExistingInterview('abc');
+
+    expect(screen.getByText('Shared interview')).toBeInTheDocument();
+    expect(useInterview).toHaveBeenCalledWith('abc');
+    const ids = (useInterview as jest.Mock).mock.calls.map((call: unknown[]) => call[0]);
+    expect(ids.every((calledId: unknown) => calledId === 'abc')).toBe(true);
+    expect(screen.queryByTestId('interview-unavailable-state')).not.toBeInTheDocument();
+  });
+
+  it('PBI-003 AC-2 VT-12 opens the Interview when the flag is off', () => {
+    (useAppShell as jest.Mock).mockReturnValue({
+      selectedProject: 'MaxView',
+      can: jest.fn(() => true),
+      userId: 'reviewer-1',
+      isAdmin: false,
+      isSuperAdmin: false,
+    });
+    renderExistingInterview('iv-1');
+
+    expect(screen.getByText('Email Resend Feature')).toBeInTheDocument();
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
+  });
+
+  it('PBI-003 AC-3 PBI-004 AC-0 VT-13 shows the unavailable state for HTTP 403 and no Interview content', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiFetchError('Forbidden', 403),
+    });
+    renderExistingInterview('abc');
+
+    expect(screen.getByTestId('interview-unavailable-state')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: "This interview isn't available" })).toBeInTheDocument();
+    expect(screen.queryByText('Email Resend Feature')).not.toBeInTheDocument();
+    expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('copy-interview-link-btn')).not.toBeInTheDocument();
+  });
+
+  it('PBI-004 AC-2 VT-15 shows the same unavailable state for HTTP 404', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiFetchError('Interview not found', 404),
+    });
+    renderExistingInterview('abc');
+
+    expect(screen.getByTestId('interview-unavailable-state')).toBeInTheDocument();
+    expect(screen.queryByText('Email Resend Feature')).not.toBeInTheDocument();
+    expect(screen.queryByText('Interview not found')).not.toBeInTheDocument();
+  });
+
+  it('PBI-004 AC-1 VT-14 keeps the old error text when the access check cannot finish', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new TypeError('Failed to fetch'),
+    });
+    renderExistingInterview('abc');
+
+    expect(screen.getByText('Interview not found.')).toBeInTheDocument();
+    expect(screen.queryByTestId('interview-unavailable-state')).not.toBeInTheDocument();
+    expect(screen.queryByText('Email Resend Feature')).not.toBeInTheDocument();
+  });
+
+  it('keeps the old error text for a load failure that is not 403 or 404', () => {
+    (useInterview as jest.Mock).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new ApiFetchError('Server error', 500),
+    });
+    renderExistingInterview('abc');
+
+    expect(screen.getByText('Interview not found.')).toBeInTheDocument();
+    expect(screen.queryByTestId('interview-unavailable-state')).not.toBeInTheDocument();
   });
 });

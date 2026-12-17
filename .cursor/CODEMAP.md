@@ -18,6 +18,7 @@ Jest + Testing Library, Playwright E2E, Terraform on Azure.
 - `foundation-skills/foundation/`: Skills an Agent task can run. The picker reads this folder; deploy copies it with the server build.
 - `agent-skills/`: pinned engineering kit in `agent-skills/skills/`.
 - `templates/full-stack-express/`: isolated pnpm workspace starter (own lockfile and toolchain; not part of the Apex root workspace).
+- `desktop/`: isolated Windows x64 Electron shell package (own `package.json`, `tsconfig.json`, and `jest.config.js`; not part of the root workspace).
 - `templates/full-stack-express/apps/api/src/persistence/`: the starter's own `app_users` table (UUID key) and store; unrelated to Apex's `app_users` in `src/server/db/schema.ts`.
 - `runners/`: container workers, one Dockerfile each: `runners/ai-runs/`, `runners/ai-runs-interactive/`, `runners/repo-read-service/`. Local Dapr components: `runners/ai-runs-interactive/dapr/`.
 - `infra/`: Terraform, one `.tf` per capability (`infra/main.tf`, `infra/shared-async.tf`, `infra/ai-runs-acr.tf`, `infra/ai-runs-worker.tf`, `infra/repo-read-service.tf`). Standards: `.cursor/skills/terraform-infra/SKILL.md`.

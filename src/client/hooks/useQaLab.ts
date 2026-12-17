@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '../utils/apiFetch';
+import { ApiFetchError, apiFetch } from '../utils/apiFetch';
 import type { WorkItem } from '../types/workitem';
 import type {
   QaAdoSuiteSelection,
@@ -17,6 +17,7 @@ import type {
   QaLabNewPlacementApproval,
   QaLabPublishedCase,
   QaLabRunPublishResult,
+  QaLabWorkItemBug,
   QaLabWorkItemList,
   QaLabWorkItemTestCases,
 } from '../../shared/types/qaLab';
@@ -414,6 +415,62 @@ export function useRestoreCase() {
       }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['qa-lab'] });
+    },
+  });
+}
+
+export type QaLabCreateBugErrorKind = 'rejected' | 'forbidden' | 'invalid' | 'unknown';
+
+export class QaLabCreateBugError extends Error {
+  constructor(
+    message: string,
+    readonly kind: QaLabCreateBugErrorKind,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'QaLabCreateBugError';
+  }
+}
+
+export function useCreateWorkItemBug(project: string, workItemId: number) {
+  return useMutation<
+    QaLabWorkItemBug,
+    QaLabCreateBugError,
+    { title: string; description: string; files: File[] }
+  >({
+    mutationFn: async ({ title, description, files }) => {
+      const form = new FormData();
+      form.append('title', title);
+      form.append('description', description);
+      for (const file of files) {
+        form.append('files', file);
+      }
+      try {
+        return await apiFetch<QaLabWorkItemBug>(
+          `/api/interviews/work-items/${workItemId}/bug?project=${encodeURIComponent(project)}`,
+          { method: 'POST', body: form },
+        );
+      } catch (err) {
+        if (err instanceof ApiFetchError) {
+          if (err.status === 422) {
+            throw new QaLabCreateBugError(err.message, 'rejected', err.status);
+          }
+          if (err.status === 403) {
+            throw new QaLabCreateBugError(err.message, 'forbidden', err.status);
+          }
+          if (err.status === 400 || err.status === 413) {
+            throw new QaLabCreateBugError(err.message, 'invalid', err.status);
+          }
+          if (err.status >= 500) {
+            throw new QaLabCreateBugError(err.message, 'unknown', err.status);
+          }
+          throw new QaLabCreateBugError(err.message, 'invalid', err.status);
+        }
+        throw new QaLabCreateBugError(
+          err instanceof Error ? err.message : 'Network error',
+          'unknown',
+        );
+      }
     },
   });
 }
