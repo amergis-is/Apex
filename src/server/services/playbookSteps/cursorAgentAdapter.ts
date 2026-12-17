@@ -1,9 +1,9 @@
 /**
- * The `cursor-agent` step type (the Agent task).
+ * The `cursor-agent` step type (autonomous Agent task).
  *
- * This file is the autonomous mode. When the pinned Skill declares `skill-type: interactive`,
- * `executeCursorAgentStep` hands the step to `agentTaskChat.ts` instead, which chats with an
- * assignee and resumes on approval. Everything below describes the autonomous mode.
+ * Interactive human-in-the-loop agent tasks use the separate `interactive-agent` step type in
+ * `agentTaskChat.ts`, which runs on `ai-runs-interactive`. Autonomous `cursor-agent` steps run on
+ * the isolated V2 document worker so bursts of Playbook runs never saturate the interactive pool.
  *
  * Its one hard rule is negative: it must never await the agent run's completion. A process-resident
  * waiter is precisely what the engine was adopted to eliminate, so the adapter enqueues, records the
@@ -42,8 +42,6 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill } from '../playbookAgentTaskMode';
-import { startAgentTaskChat } from './agentTaskChat';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
@@ -83,11 +81,6 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
 }
 
 /**
- * Admits the step's agent run on the V2 document lane and returns its run id, or null when the
- * router did not reach a worker. The router's in-process fallback is a no-op here: running the
- * agent on App Service would hide a V2 failure, so the caller fails the step as retryable instead.
- */
-/**
  * The V2 specification must carry the same Skill bytes the policy was hashed from.
  * `prepareBackgroundWorkflowTurn` loads a catalog copy, and that copy can differ from the
  * App Service file the policy already pinned. The worker then refuses the run.
@@ -119,6 +112,12 @@ function bindPolicySkill<T extends { prompt: string; skillContent?: string }>(
   };
 }
 
+/**
+ * Admits the step's agent run on the isolated V2 document worker lane and returns its run id, or
+ * null when the router did not reach a worker. The router's in-process fallback is a no-op here:
+ * running the agent on App Service would hide a V2 failure, so the caller fails the step as
+ * retryable instead.
+ */
 async function routeStepThroughV2(input: {
   userId: string;
   project: string;
@@ -228,19 +227,6 @@ export async function executeCursorAgentStep(
   const policy = frozenPolicy
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
-
-  // The Skill decides how an Agent task runs. An interactive Skill opens a chat with the assignee
-  // and waits for approval; any other Skill, or none, runs the agent on its own below. Each chat
-  // turn adds the outcome instruction itself, so the opening context carries the bare prompt.
-  if (agentTaskModeOfSkill(skillContent) === 'interactive') {
-    return startAgentTaskChat({
-      context,
-      config,
-      skillContent,
-      skillConfig,
-      prompt: await withWorkItemSection(config.prompt, context),
-    });
-  }
 
   const prompt = await withWorkItemSection(stepPrompt, context);
 

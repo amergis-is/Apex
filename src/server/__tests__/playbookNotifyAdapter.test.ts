@@ -20,9 +20,19 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
 }));
 
 const insertReturning = jest.fn();
+const mockGroupMemberRows = jest.fn();
 jest.mock('../db/drizzle', () => ({
   db: {
     insert: () => ({ values: () => ({ returning: insertReturning }) }),
+    // Both the group lookup and the run-owner lookup end in `.where(...)`, so one queue serves both.
+    select: () => ({
+      from: () => ({
+        innerJoin: () => ({
+          innerJoin: () => ({ where: () => mockGroupMemberRows() }),
+          where: () => mockGroupMemberRows(),
+        }),
+      }),
+    }),
     query: {
       notifications: { findFirst: jest.fn().mockResolvedValue(undefined) },
       notificationPreferences: { findFirst: jest.fn().mockResolvedValue(undefined) },
@@ -75,7 +85,13 @@ describe('VT-17 — the durable row is the step\u2019s artifact', () => {
     });
     expect(completeStepRun).toHaveBeenCalledWith({
       stepRunId: 'step-run-1',
-      output: { notificationId: 'notification-1', recipientUserId: INITIATOR },
+      output: {
+        notificationId: 'notification-1',
+        recipientUserId: INITIATOR,
+        deliveries: [
+          { recipientUserId: INITIATOR, notificationId: 'notification-1', teamsRequested: true },
+        ],
+      },
     });
   });
 
@@ -103,6 +119,28 @@ describe('VT-18 — delivery failure is not step failure', () => {
     expect(completeStepRun).toHaveBeenCalledTimes(1);
   });
 
+  it('records a skipped Teams recipient on the delivery and still completes', async () => {
+    // The person has no bot installed. Only the in-app row reached them, and the step says so.
+    sendTeamsNotification.mockResolvedValue('not_installed');
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Draft ready' }));
+
+    expect(outcome.kind).toBe('completed');
+    expect(outcome).toMatchObject({
+      output: { deliveries: [{ teamsRequested: true, teamsResult: 'not_installed' }] },
+    });
+  });
+
+  it('records failed on the delivery when the Teams send rejects', async () => {
+    sendTeamsNotification.mockRejectedValue(new Error('TEAMS_WEBHOOK_URL is not configured'));
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Draft ready' }));
+
+    expect(outcome).toMatchObject({
+      output: { deliveries: [{ teamsRequested: true, teamsResult: 'failed' }] },
+    });
+  });
+
   it('depends on delivery failing as a rejection, so it checks that it does', () => {
     /*
      * `createNotification` isolates Teams with `sendTeamsNotification(...).catch(() => {})`. That
@@ -127,6 +165,115 @@ describe('VT-18 — delivery failure is not step failure', () => {
       /duplicate key/
     );
     expect(completeStepRun).not.toHaveBeenCalled();
+  });
+});
+
+describe('Part 4 item 5 — recipient kinds and channels', () => {
+  it('sends to a named user when recipientKind is user', async () => {
+    const outcome = await executeNotifyStep(
+      contextWith({ title: 'Heads up', recipientKind: 'user', recipientUserId: 'someone-else' })
+    );
+
+    expect(outcome).toMatchObject({
+      output: {
+        notificationId: 'notification-1',
+        recipientUserId: 'someone-else',
+        deliveries: [
+          { recipientUserId: 'someone-else', notificationId: 'notification-1', teamsRequested: true },
+        ],
+      },
+    });
+  });
+
+  it('fails the step when recipientKind is user but no recipient is named', async () => {
+    await expect(
+      executeNotifyStep(contextWith({ title: 'Heads up', recipientKind: 'user' }))
+    ).rejects.toThrow(/recipientKind is "user"/);
+    expect(completeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('writes one row per distinct group member and reports each delivery', async () => {
+    mockGroupMemberRows.mockResolvedValue([
+      { userId: 'member-a' },
+      { userId: 'member-b' },
+      { userId: 'member-a' },
+    ]);
+    insertReturning
+      .mockResolvedValueOnce([{ ...NOTIFICATION_ROW, id: 'row-a', userId: 'member-a' }])
+      .mockResolvedValueOnce([{ ...NOTIFICATION_ROW, id: 'row-b', userId: 'member-b' }]);
+
+    const outcome = await executeNotifyStep(
+      contextWith({ title: 'Release ready', recipientKind: 'group', groupName: 'QA' })
+    );
+
+    expect(outcome).toMatchObject({
+      output: {
+        notificationId: 'row-a',
+        recipientUserId: 'member-a',
+        deliveries: [
+          { recipientUserId: 'member-a', notificationId: 'row-a', teamsRequested: true },
+          { recipientUserId: 'member-b', notificationId: 'row-b', teamsRequested: true },
+        ],
+      },
+    });
+    expect(sendTeamsNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('fails the step and names the group when it has no members', async () => {
+    mockGroupMemberRows.mockResolvedValue([]);
+
+    await expect(
+      executeNotifyStep(contextWith({ title: 'Release ready', recipientKind: 'group', groupName: 'QA' }))
+    ).rejects.toThrow(/Notify group "QA" has no members/);
+    expect(insertReturning).not.toHaveBeenCalled();
+    expect(completeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('fails the step when recipientKind is group but no groupName is set', async () => {
+    await expect(
+      executeNotifyStep(contextWith({ title: 'Release ready', recipientKind: 'group' }))
+    ).rejects.toThrow(/no groupName/);
+  });
+
+  it('sends to the playbook owner when recipientKind is owner', async () => {
+    mockGroupMemberRows.mockResolvedValue([
+      {
+        project: 'Apex',
+        initiatorUserId: INITIATOR,
+        definitionId: 'definition-1',
+        definitionName: 'Release',
+        ownerUserId: 'owner-1',
+        graph: { nodes: [], edges: [] },
+      },
+    ]);
+
+    const outcome = await executeNotifyStep(contextWith({ title: 'Ping owner', recipientKind: 'owner' }));
+
+    expect(sendTeamsNotification).toHaveBeenCalledWith('owner-1', expect.anything());
+    expect(outcome).toMatchObject({
+      output: { recipientUserId: 'owner-1', deliveries: [{ recipientUserId: 'owner-1' }] },
+    });
+  });
+
+  it('fails the step when the run cannot be found for an owner recipient', async () => {
+    mockGroupMemberRows.mockResolvedValue([]);
+
+    await expect(
+      executeNotifyStep(contextWith({ title: 'Ping owner', recipientKind: 'owner' }))
+    ).rejects.toThrow(/cannot find run/);
+    expect(completeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('skips the Teams push when channels leaves out teams, and still writes the row', async () => {
+    const outcome = await executeNotifyStep(
+      contextWith({ title: 'Draft ready', channels: ['in_app'] })
+    );
+
+    expect(insertReturning).toHaveBeenCalledTimes(1);
+    expect(sendTeamsNotification).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      output: { deliveries: [{ teamsRequested: false }] },
+    });
   });
 });
 

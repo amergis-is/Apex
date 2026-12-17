@@ -115,8 +115,8 @@ describe('repoCacheService', () => {
     expect(dir).toContain('development');
   });
 
-  it('creates a credential-free remote with runtime-only authentication', () => {
-    const remote = resolveGitRemote('ado', 'MaxView', 'MaxView');
+  it('creates a credential-free remote with runtime-only authentication', async () => {
+    const remote = await resolveGitRemote('ado', 'MaxView', 'MaxView');
 
     expect(remote.url).toBe('https://dev.azure.com/amergis/MaxView/_git/MaxView');
     expect(remote.url).not.toContain('ado-secret');
@@ -125,16 +125,16 @@ describe('repoCacheService', () => {
     expect(remote.secret).toBe('ado-secret');
   });
 
-  it('encodes ADO project and repository URL path segments', () => {
-    const remote = resolveGitRemote('ado', 'Max View', 'Time # Clock');
+  it('encodes ADO project and repository URL path segments', async () => {
+    const remote = await resolveGitRemote('ado', 'Max View', 'Time # Clock');
 
     expect(remote.url).toBe(
       'https://dev.azure.com/amergis/Max%20View/_git/Time%20%23%20Clock',
     );
   });
 
-  it('uses GITHUB_ORG instead of the Apex product project as GitHub owner', () => {
-    const remote = resolveGitRemote('github', 'Apex', 'Apex');
+  it('uses GITHUB_ORG instead of the Apex product project as GitHub owner', async () => {
+    const remote = await resolveGitRemote('github', 'Apex', 'Apex');
 
     expect(remote.url).toBe('https://github.com/amergis/Apex.git');
     expect(remote.url).not.toContain('github.com/Apex/Apex');
@@ -142,8 +142,8 @@ describe('repoCacheService', () => {
     expect(remote.secret).toBe('github-secret');
   });
 
-  it('honors an explicitly configured GitHub owner/repository value', () => {
-    const remote = resolveGitRemote(
+  it('honors an explicitly configured GitHub owner/repository value', async () => {
+    const remote = await resolveGitRemote(
       'github',
       'Apex',
       'ryamiller-amergis/Apex',

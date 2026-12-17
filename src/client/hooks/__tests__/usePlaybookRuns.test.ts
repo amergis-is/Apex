@@ -77,7 +77,7 @@ describe('isRunLive', () => {
     for (const status of PLAYBOOK_RUN_STATUSES) {
       expect(typeof isRunLive(status)).toBe('boolean');
     }
-    expect(PLAYBOOK_RUN_STATUSES.filter(isRunLive).sort()).toEqual(['running', 'suspended']);
+    expect(PLAYBOOK_RUN_STATUSES.filter(isRunLive).sort()).toEqual(['queued', 'running', 'suspended']);
   });
 });
 

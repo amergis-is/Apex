@@ -5,6 +5,8 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
+import type { AdoCredential } from './adoAuthProvider';
+import { adoCredentialIfConfigured } from './adoAuthProvider';
 import { uploadCursorPrompt } from './cursorPromptStore';
 
 const execFileAsync = promisify(execFile);
@@ -182,7 +184,7 @@ export function buildContainerExecutionTemplate(
     branchName: string;
     model: string;
     promptBlobUrl: string;
-    adoPat: string;
+    adoCredential: AdoCredential;
     workItemId?: number;
     workItemTitle?: string;
     authorName?: string;
@@ -195,6 +197,7 @@ export function buildContainerExecutionTemplate(
   if (!container) throw new Error('Cursor worker job template has no container');
   const replaced = new Set([
     'ADO_PAT',
+    'ADO_BEARER_TOKEN',
     'REPO_URL',
     'AGENT_BASE_BRANCH',
     'AGENT_BRANCH',
@@ -215,7 +218,9 @@ export function buildContainerExecutionTemplate(
     { name: 'AGENT_BRANCH', value: input.branchName },
     { name: 'AGENT_MODEL', value: input.model },
     { name: 'AGENT_PROMPT_BLOB_URL', value: input.promptBlobUrl },
-    { name: 'ADO_PAT', value: input.adoPat },
+    input.adoCredential.kind === 'pat'
+      ? { name: 'ADO_PAT', value: input.adoCredential.pat }
+      : { name: 'ADO_BEARER_TOKEN', value: input.adoCredential.token },
   );
   if (input.workItemId) {
     env.push({ name: 'AGENT_WORK_ITEM_ID', value: String(input.workItemId) });
@@ -288,7 +293,10 @@ export async function launchCursorContainerCli(input: {
   const jobName = requireEnv('CURSOR_CONTAINER_JOB_NAME');
   const resourceGroup = requireEnv('CURSOR_CONTAINER_JOB_RESOURCE_GROUP');
   const image = requireEnv('CURSOR_CONTAINER_JOB_IMAGE');
-  const adoPat = requireEnv('ADO_PAT');
+  const adoCredential = await adoCredentialIfConfigured(process.env, { forceRefresh: true });
+  if (!adoCredential) {
+    throw new Error('Azure DevOps is not configured on this server: set ADO_PAT, or ADO_AUTH_MODE for a managed identity.');
+  }
   const branchName = branchNameFor(input.workItemId);
   const promptBlobUrl = await uploadCursorPrompt(input.prompt);
 
@@ -306,7 +314,7 @@ export async function launchCursorContainerCli(input: {
     branchName,
     model: input.model,
     promptBlobUrl,
-    adoPat,
+    adoCredential,
     workItemId: input.workItemId,
     workItemTitle: input.workItemTitle,
     authorName: input.authorName,

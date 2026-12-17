@@ -32,7 +32,8 @@ export type InteractiveWorkflowClass =
   | 'home-chat'
   | 'ask-apex'
   | 'assistant'
-  | 'brainstorm';
+  | 'brainstorm'
+  | 'playbook-step';
 
 export const INTERACTIVE_WORKFLOW_CLASSES: readonly InteractiveWorkflowClass[] = [
   'interview',
@@ -41,6 +42,7 @@ export const INTERACTIVE_WORKFLOW_CLASSES: readonly InteractiveWorkflowClass[] =
   'ask-apex',
   'assistant',
   'brainstorm',
+  'playbook-step',
 ] as const;
 
 /** Which warm-capacity band an admitted activation consumed. */

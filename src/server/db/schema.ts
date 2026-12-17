@@ -137,11 +137,18 @@ import type {
   InterviewStepMode,
   PlaybookGraph,
   PlaybookLayoutPositions,
+  PlaybookNotificationEventKind,
+  PlaybookNotificationRecipientKind,
   PlaybookRunStatus,
   PlaybookStepBlobRef,
+  PlaybookSubscriptionMode,
   PlaybookStepRunStatus,
   PlaybookVersionStatus,
 } from '../../shared/types/playbook';
+import type {
+  PlaybookGeneratedOverview,
+  PlaybookOverviewStatus,
+} from '../../shared/types/playbookOverview';
 import type {
   InterviewBriefSections,
   InterviewBriefStatus,
@@ -3635,6 +3642,16 @@ export const artifactDoneEvents = pgTable('artifact_done_events', {
 
 // ── Playbook orchestration (Apex-owned run truth) ─────────────────────────────
 
+/** Per-project Playbook concurrency overrides (Part 4 item #12). No row means the built-in limits. */
+export const projectPlaybookLimits = pgTable('project_playbook_limits', {
+  project: text('project').primaryKey(),
+  maxActiveExecutionRuns: integer('max_active_execution_runs').notNull().default(20),
+  maxHumanWaitingRuns: integer('max_human_waiting_runs').notNull().default(100),
+  maxQueuedRuns: integer('max_queued_runs').notNull().default(50),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
 export const playbookSpendPolicies = pgTable('playbook_spend_policies', {
   project: text('project').primaryKey(),
   enabled: boolean('enabled').notNull().default(false),
@@ -3757,6 +3774,8 @@ export const playbookSharedTemplates = pgTable('playbook_shared_templates', {
   sourceProject: text('source_project').notNull(),
   sourceDefinitionId: uuid('source_definition_id'),
   sourceVersionNumber: integer('source_version_number'),
+  moduleTags: text('module_tags').array().notNull().default(sql`'{}'::text[]`),
+  showcaseOptIn: boolean('showcase_opt_in').notNull().default(true),
   createdBy: text('created_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
@@ -3804,6 +3823,8 @@ export const playbookRuns = pgTable('playbook_runs', {
   agentStepCount: integer('agent_step_count').notNull().default(0),
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
+  // Set while the run is `queued` (accepted, waiting for capacity). Cleared when it starts.
+  queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   triggerSubscriptionId: uuid('trigger_subscription_id'),
@@ -3814,7 +3835,11 @@ export const playbookRuns = pgTable('playbook_runs', {
   definitionVersionIdx: index('idx_playbook_runs_definition_version').on(t.definitionVersionId),
   statusCheck: check(
     'playbook_runs_status_check',
-    sql`${t.status} IN ('running', 'suspended', 'completed', 'cancelled', 'failed', 'expired')`,
+    sql`${t.status} IN ('queued', 'running', 'suspended', 'completed', 'cancelled', 'failed', 'expired')`,
+  ),
+  queuedAtCheck: check(
+    'playbook_runs_queued_at_check',
+    sql`(${t.status} = 'queued') = (${t.queuedAt} IS NOT NULL)`,
   ),
   stepCountCheck: check('playbook_runs_step_count_check', sql`${t.stepCount} >= 0`),
   agentStepCountCheck: check('playbook_runs_agent_step_count_check', sql`${t.agentStepCount} >= 0`),
@@ -4025,6 +4050,80 @@ export const playbookVersionLayoutsRelations = relations(playbookVersionLayouts,
   }),
 }));
 
+/** Per-playbook lifecycle notification rules (Part 4 item #5). Empty means nothing new is sent. */
+export const playbookNotificationRules = pgTable(
+  'playbook_notification_rules',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    definitionId: uuid('definition_id')
+      .notNull()
+      .references(() => playbookDefinitions.id, { onDelete: 'cascade' }),
+    eventKind: text('event_kind').$type<PlaybookNotificationEventKind>().notNull(),
+    recipientKind: text('recipient_kind').$type<PlaybookNotificationRecipientKind>().notNull(),
+    recipientTarget: text('recipient_target'),
+    channels: jsonb('channels').$type<Array<'in_app' | 'teams'>>().notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (t) => ({
+    definitionEventIdx: index('idx_playbook_notification_rules_definition').on(
+      t.definitionId,
+      t.eventKind,
+    ),
+    eventCheck: check(
+      'playbook_notification_rules_event_check',
+      sql`${t.eventKind} IN ('gate_waiting', 'run_failed', 'run_expired', 'run_completed')`,
+    ),
+    recipientCheck: check(
+      'playbook_notification_rules_recipient_check',
+      sql`${t.recipientKind} IN ('initiator', 'owner', 'specific_user', 'project_group')`,
+    ),
+  }),
+);
+
+/** A user's watch or mute setting for one Playbook (Part 4 item #5, layer 2). No row means watching. */
+export const userPlaybookSubscriptions = pgTable(
+  'user_playbook_subscriptions',
+  {
+    userId: text('user_id').notNull(),
+    definitionId: uuid('definition_id')
+      .notNull()
+      .references(() => playbookDefinitions.id, { onDelete: 'cascade' }),
+    mode: text('mode').$type<PlaybookSubscriptionMode>().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.definitionId] }),
+    modeCheck: check(
+      'user_playbook_subscriptions_mode_check',
+      sql`${t.mode} IN ('watching', 'muted')`,
+    ),
+  }),
+);
+
+export const playbookVersionOverviews = pgTable(
+  'playbook_version_overviews',
+  {
+    versionId: uuid('version_id')
+      .primaryKey()
+      .references(() => playbookDefinitionVersions.id, { onDelete: 'cascade' }),
+    status: text('status').$type<PlaybookOverviewStatus>().notNull(),
+    overview: jsonb('overview').$type<PlaybookGeneratedOverview>(),
+    modelId: text('model_id'),
+    generatedAt: timestamp('generated_at', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => ({
+    statusCheck: check(
+      'playbook_version_overviews_status_check',
+      sql`${t.status} IN ('generating', 'ready', 'failed')`,
+    ),
+    readyCheck: check(
+      'playbook_version_overviews_ready_check',
+      sql`${t.status} <> 'ready' OR (${t.overview} IS NOT NULL AND ${t.generatedAt} IS NOT NULL)`,
+    ),
+  }),
+);
+
 export const playbookRunsRelations = relations(playbookRuns, ({ one, many }) => ({
   definitionVersion: one(playbookDefinitionVersions, {
     fields: [playbookRuns.definitionVersionId],
@@ -4041,6 +4140,23 @@ export const playbookStepRunsRelations = relations(playbookStepRuns, ({ one, man
   }),
   gateApprovers: many(playbookGateApprovers),
   interviews: many(interviews),
+}));
+
+/**
+ * The Teams message that asked a person to chat with an interactive Agent task (Part 4 item #4).
+ * A text reply to that message, or the person's only open chat, goes to the step's agent thread.
+ */
+export const playbookTeamsThreads = pgTable('playbook_teams_threads', {
+  teamsActivityId: text('teams_activity_id').primaryKey(),
+  conversationId: text('conversation_id').notNull(),
+  userOid: text('user_oid').notNull(),
+  runId: uuid('run_id').notNull().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  stepRunId: uuid('step_run_id').notNull().references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
+  chatThreadId: text('chat_thread_id').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  userIdx: index('idx_playbook_teams_threads_user').on(t.userOid),
+  stepIdx: index('idx_playbook_teams_threads_step').on(t.stepRunId),
 }));
 
 export const playbookGateApproversRelations = relations(playbookGateApprovers, ({ one }) => ({

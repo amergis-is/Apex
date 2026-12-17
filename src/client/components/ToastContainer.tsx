@@ -15,6 +15,8 @@ function getTypeLabel(type: NotificationType): string {
     case 'ai': return 'AI';
     case 'user-action': return 'Activity';
     case 'background': return 'Background';
+    case 'playbook-action': return 'Playbook action';
+    case 'playbook-update': return 'Playbook update';
   }
 }
 

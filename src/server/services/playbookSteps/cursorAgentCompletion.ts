@@ -51,9 +51,13 @@ export async function cursorAgentCompletionOutput(input: {
   completedAt: string;
   threadId?: string | null;
 }): Promise<Record<string, unknown> | null> {
-  const files =
-    (await readV2ScorecardFiles(input.agentRunId))
-    ?? (await readWorkspaceScorecardFiles(input.threadId));
+  const v2Files = await readV2ScorecardFiles(input.agentRunId);
+  const files = v2Files
+    ? {
+        ...v2Files,
+        reply: v2Files.reply ?? (input.threadId ? await lastAgentReply(input.threadId) : null),
+      }
+    : await readWorkspaceScorecardFiles(input.threadId);
   if (!files) return null;
   const reply = files.reply ? extractOutcome(files.reply) : null;
   // The V2 reader falls back to the reply for reportMd, so drop the OUTCOME line there too.

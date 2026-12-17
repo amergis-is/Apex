@@ -16,9 +16,15 @@ jest.mock('../services/notificationService', () => ({
   createNotification: (...a: unknown[]) => createNotification(...a),
 }));
 
+const mockListMutedUserIds = jest.fn();
+jest.mock('../services/playbookSubscriptionService', () => ({
+  listMutedUserIds: (...a: unknown[]) => mockListMutedUserIds(...a),
+}));
+
 import { notifyPlaybookRunExpired } from '../services/playbookExpiryNotifyService';
 
 const RUN = {
+  definitionId: 'definition-1',
   initiatorUserId: 'initiator',
   name: 'Production incident',
   graph: { nodes: [{ id: 'approve-fix', stepType: 'approval-gate', title: 'Approve the fix' }], edges: [] },
@@ -28,6 +34,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   selectQueue.length = 0;
   createNotification.mockResolvedValue({});
+  mockListMutedUserIds.mockResolvedValue(new Set());
 });
 
 describe('notifyPlaybookRunExpired', () => {
@@ -45,6 +52,21 @@ describe('notifyPlaybookRunExpired', () => {
         link: '/playbooks/runs/run-1',
       }),
       { dedupeKey: 'playbook-expired:run-1:lead-1' },
+    );
+  });
+
+  it('skips the initiator when they muted the Playbook, but still tells the approver', async () => {
+    selectQueue.push([RUN], [{ userId: 'lead-1' }]);
+    mockListMutedUserIds.mockResolvedValue(new Set(['initiator']));
+
+    await notifyPlaybookRunExpired({ runId: 'run-1', stepRunId: 'gate-1', stepId: 'approve-fix', isGate: true });
+
+    expect(mockListMutedUserIds).toHaveBeenCalledWith('definition-1', ['initiator']);
+    expect(createNotification.mock.calls.map((call) => call[0])).toEqual(['lead-1']);
+    expect(createNotification).toHaveBeenCalledWith(
+      'lead-1',
+      expect.objectContaining({ type: 'playbook-action' }),
+      expect.anything(),
     );
   });
 

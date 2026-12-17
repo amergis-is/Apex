@@ -4,17 +4,24 @@
  */
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
+import { PlaybookRunLimitsPanel } from './PlaybookRunLimitsPanel';
 import type { PlaybookDefinitionDetail } from '../../shared/types/playbook';
 import { playbookAuthorGraphsMatch } from '../../shared/utils/playbookGraph';
 import { useAppShell } from '../hooks/useAppShell';
 import { useDeletePlaybookDefinition, usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
 import { useProfileCard } from '../hooks/useProfile';
-import { usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
+import {
+  usePlaybookMutedDefinitions,
+  usePlaybookStepTelemetry,
+  usePlaybookVersionGraph,
+  useSetPlaybookSubscription,
+} from '../hooks/usePlaybookCanvas';
 import { usePlaybookRuns, useStartPlaybookRun } from '../hooks/usePlaybookRuns';
+import { PlaybookInteractiveOverviewCanvas } from './PlaybookInteractiveOverviewCanvas';
 import { PlaybookRunList } from './PlaybookRunList';
 import { PlaybookShareTemplatePanel } from './PlaybookShareTemplatePanel';
-import { nodeSubtitle, orderedSteps, stepMeta } from './playbookStepCatalog';
 import {
   computeRunStats,
   dailyActivity,
@@ -27,7 +34,6 @@ import styles from './PlaybookDashboardPage.module.css';
 
 const ACTIVITY_DAYS = 14;
 const RECENT_RUN_LIMIT = 8;
-
 function dayLabel(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
   return new Date(year, month - 1, day).toLocaleDateString(undefined, {
@@ -66,33 +72,6 @@ const ActivityChart: React.FC<{ days: PlaybookActivityDay[] }> = ({ days }) => {
         <li><span className={styles.barOther} /> Running, waiting or cancelled</li>
       </ul>
     </div>
-  );
-};
-
-const FlowOutline: React.FC<{ detail: PlaybookDefinitionDetail }> = ({ detail }) => {
-  const steps = orderedSteps(detail.draft.graph);
-  if (!steps.length) {
-    return <p className={styles.muted}>No steps yet. Open the builder to add the first one.</p>;
-  }
-  return (
-    <ol className={styles.outline} {...{ 'data-testid': 'playbook-dashboard-flow' }}>
-      {steps.map((node, index) => {
-        const meta = stepMeta(node.stepType);
-        const Icon = meta.icon;
-        return (
-          <li key={node.id} className={styles.outlineStep} {...{ 'data-group': meta.group }}>
-            <span className={styles.outlineIndex}>{index + 1}</span>
-            <span className={styles.outlineGlyph} aria-hidden>
-              <Icon size={14} />
-            </span>
-            <span className={styles.outlineText}>
-              <span className={styles.outlineTitle}>{node.title?.trim() || meta.title}</span>
-              <span className={styles.outlineMeta}>{node.title?.trim() ? meta.title : nodeSubtitle(node)}</span>
-            </span>
-          </li>
-        );
-      })}
-    </ol>
   );
 };
 
@@ -159,17 +138,25 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   const navigate = useNavigate();
   const { can, isSuperAdmin } = useAppShell();
   const canAuthor = can('playbooks:author');
+  // Concurrency limits are project-wide, so they need the admin permission, not author.
+  const canAdmin = can('playbooks:admin');
   const canRun = can('playbooks:run');
   const detail = usePlaybookDefinition(project, definitionId);
   const runs = usePlaybookRuns(project);
   const start = useStartPlaybookRun(project, definitionId);
   const remove = useDeletePlaybookDefinition(project);
+  const mutedDefinitions = usePlaybookMutedDefinitions(project);
+  const setSubscription = useSetPlaybookSubscription(project);
+  const muted = mutedDefinitions.data?.mutedDefinitionIds.includes(definitionId) ?? false;
   const publishedVersionId = detail.data?.currentPublishedVersionId ?? null;
   const publishedGraph = usePlaybookVersionGraph(project, definitionId, publishedVersionId, true);
   const [runError, setRunError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [sharingTemplate, setSharingTemplate] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
 
   const definitionRuns = useMemo(
     () => (runs.data?.runs ?? []).filter((run) => run.definitionId === definitionId),
@@ -177,6 +164,14 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
   );
   const stats = useMemo(() => computeRunStats(definitionRuns), [definitionRuns]);
   const activity = useMemo(() => dailyActivity(definitionRuns, ACTIVITY_DAYS), [definitionRuns]);
+  const telemetry = usePlaybookStepTelemetry(project, definitionId, ACTIVITY_DAYS, true);
+  const [runFilterStepId, setRunFilterStepId] = useState<string | null>(null);
+  const filteredRuns = useMemo(() => {
+    const node = runFilterStepId ? telemetry.data?.nodes[runFilterStepId] : undefined;
+    if (!runFilterStepId || !node) return definitionRuns;
+    const atStep = new Set([...node.activeRunIds, ...node.failedRunIds]);
+    return definitionRuns.filter((run) => atStep.has(run.runId));
+  }, [definitionRuns, runFilterStepId, telemetry.data]);
 
   if (detail.isPending) {
     return <p className={styles.pageMessage} {...{ 'data-testid': 'playbook-dashboard-loading' }}>Loading playbook…</p>;
@@ -209,6 +204,15 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
     }
   };
 
+  const toggleMute = async () => {
+    setSubscriptionError(null);
+    try {
+      await setSubscription.mutateAsync({ definitionId, mode: muted ? 'watching' : 'muted' });
+    } catch (error) {
+      setSubscriptionError(error instanceof Error ? error.message : 'Could not change notifications.');
+    }
+  };
+
   const runNow = async () => {
     setRunError(null);
     try {
@@ -224,7 +228,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
     { label: 'Success rate', value: formatSuccessRate(stats.successRate), note: `${stats.completed} completed · ${stats.failed} failed` },
     { label: 'Average duration', value: stats.averageDurationMs === null ? '—' : formatDuration(stats.averageDurationMs), note: 'start to finish' },
     { label: 'Running now', value: String(stats.running), note: stats.running ? 'in progress' : 'nothing in flight', tone: stats.running ? 'active' : undefined },
-    { label: 'Waiting', value: String(stats.waiting), note: 'on an approval or agent', tone: stats.waiting ? 'waiting' : undefined },
+    { label: 'In Progress', value: String(stats.waiting), note: 'on an approval or agent', tone: stats.waiting ? 'waiting' : undefined },
   ];
 
   return (
@@ -305,6 +309,42 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
                   <LayoutTemplate size={15} aria-hidden /> Share as template
                 </button>
               ) : null}
+              {canAuthor ? (
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${notificationsOpen ? styles.secondaryButtonActive : ''}`}
+                  aria-pressed={notificationsOpen}
+                  onClick={() => setNotificationsOpen((open) => !open)}
+                  {...{ 'data-testid': 'playbook-dashboard-notifications' }}
+                >
+                  <Bell size={15} aria-hidden /> Notify
+                </button>
+              ) : null}
+              {canAdmin ? (
+                <button
+                  type="button"
+                  className={`${styles.secondaryButton} ${limitsOpen ? styles.secondaryButtonActive : ''}`}
+                  aria-pressed={limitsOpen}
+                  onClick={() => setLimitsOpen((open) => !open)}
+                  {...{ 'data-testid': 'playbook-dashboard-limits' }}
+                >
+                  Limits
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={styles.secondaryButton}
+                aria-pressed={muted}
+                disabled={mutedDefinitions.isPending || setSubscription.isPending}
+                title={muted
+                  ? 'Run updates are muted for you. Action Required notices still reach you.'
+                  : 'Mute the run updates for this playbook. Action Required notices still reach you.'}
+                onClick={() => void toggleMute()}
+                {...{ 'data-testid': 'playbook-dashboard-mute' }}
+              >
+                {muted ? <BellOff size={15} aria-hidden /> : <Bell size={15} aria-hidden />}
+                {muted ? ' Updates muted' : ' Mute updates'}
+              </button>
               <Link
                 to={`/playbooks/definitions/${definitionId}`}
                 className={styles.secondaryButton}
@@ -333,6 +373,56 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
           Delete {data.definition.name}? Its draft, published versions, and finished runs are removed. This cannot be undone.
         </p>
       ) : null}
+      {notificationsOpen && canAuthor ? (
+        <section
+          className={styles.notificationsPanel}
+          aria-label="Notifications"
+          {...{ 'data-testid': 'playbook-dashboard-notifications-section' }}
+        >
+          <div className={styles.notificationsHeader}>
+            <h2 className={styles.notificationsTitle}>Notifications</h2>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setNotificationsOpen(false)}
+              {...{ 'data-testid': 'playbook-dashboard-notifications-close' }}
+            >
+              Close
+            </button>
+          </div>
+          <PlaybookNotificationRulesPanel
+            project={project}
+            definitionId={definitionId}
+            canManage={canAuthor}
+            showHeading={false}
+            {...{ 'data-testid': 'playbook-dashboard-notification-rules' }}
+          />
+        </section>
+      ) : null}
+      {limitsOpen && canAdmin ? (
+        <section
+          className={styles.notificationsPanel}
+          aria-label="Concurrency limits"
+          {...{ 'data-testid': 'playbook-dashboard-limits-section' }}
+        >
+          <div className={styles.notificationsHeader}>
+            <h2 className={styles.notificationsTitle}>Concurrency limits</h2>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={() => setLimitsOpen(false)}
+              {...{ 'data-testid': 'playbook-dashboard-limits-close' }}
+            >
+              Close
+            </button>
+          </div>
+          <PlaybookRunLimitsPanel
+            project={project}
+            canManage={canAdmin}
+            {...{ 'data-testid': 'playbook-dashboard-run-limits' }}
+          />
+        </section>
+      ) : null}
       {sharingTemplate && isSuperAdmin ? (
         // data-testid-exempt — PlaybookShareTemplatePanel owns its playbook-share-template root id
         <PlaybookShareTemplatePanel
@@ -346,6 +436,7 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
       ) : null}
       {runError ? <p className={styles.errorBanner} role="alert">{runError}</p> : null}
       {deleteError ? <p className={styles.errorBanner} role="alert">{deleteError}</p> : null}
+      {subscriptionError ? <p className={styles.errorBanner} role="alert">{subscriptionError}</p> : null}
 
       <dl className={styles.tiles} {...{ 'data-testid': 'playbook-dashboard-stats' }}>
         {tiles.map((tile) => (
@@ -371,7 +462,15 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
             <h2 id="playbook-flow-heading" className={styles.panelTitle}>Steps</h2>
             <span className={styles.panelNote}>{data.draft.graph.nodes.length} in draft</span>
           </header>
-          <FlowOutline detail={data} />
+          <PlaybookInteractiveOverviewCanvas
+            project={project}
+            definitionId={definitionId}
+            publishedVersionId={publishedVersionId}
+            draftGraph={data.draft.graph}
+            telemetry={telemetry.data}
+            runFilterStepId={runFilterStepId}
+            onRunFilterChange={setRunFilterStepId}
+          />
         </section>
       </div>
 
@@ -383,14 +482,31 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
               All runs
             </Link>
           </header>
+          {runFilterStepId ? (
+            <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-run-filter' }}>
+              Showing runs at the selected step.{' '}
+              <button
+                type="button"
+                className={styles.panelLink}
+                onClick={() => setRunFilterStepId(null)}
+                {...{ 'data-testid': 'playbook-dashboard-run-filter-clear' }}
+              >
+                Show all runs
+              </button>
+            </p>
+          ) : null}
           {runs.isPending ? (
             <p className={styles.muted}>Loading runs…</p>
           ) : definitionRuns.length === 0 ? (
             <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-no-runs' }}>
               This playbook has not run yet.
             </p>
+          ) : filteredRuns.length === 0 ? (
+            <p className={styles.muted} {...{ 'data-testid': 'playbook-dashboard-no-step-runs' }}>
+              No recent runs at this step.
+            </p>
           ) : (
-            <PlaybookRunList runs={definitionRuns.slice(0, RECENT_RUN_LIMIT)} project={project} />
+            <PlaybookRunList runs={filteredRuns.slice(0, RECENT_RUN_LIMIT)} project={project} />
           )}
         </section>
 

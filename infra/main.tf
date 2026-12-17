@@ -50,7 +50,8 @@ resource "azurerm_linux_web_app" "main" {
   tags                    = merge(var.tags, { Environment = var.environment })
 
   identity {
-    type = "SystemAssigned"
+    type         = "SystemAssigned, UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ado.id]
   }
 
   # AI-run materialization and Container Apps actors must see one checkout
@@ -117,11 +118,13 @@ resource "azurerm_linux_web_app" "main" {
     "DATABASE_URL" = "postgresql://${var.postgresql_admin_username}:${var.postgresql_admin_password}@${azurerm_postgresql_flexible_server.main.fqdn}:5432/${var.postgresql_database_name}?sslmode=require"
 
     # Azure DevOps
-    "ADO_ORG"              = var.ado_org
-    "ADO_PAT"              = var.ado_pat
-    "ADO_PROJECT"          = var.ado_project
-    "ADO_AREA_PATH"        = var.ado_area_path
-    "ADO_ALLOWED_PROJECTS" = var.ado_allowed_projects
+    "ADO_ORG"                        = var.ado_org
+    "ADO_PAT"                        = var.ado_pat
+    "ADO_AUTH_MODE"                  = var.ado_auth_mode
+    "ADO_MANAGED_IDENTITY_CLIENT_ID" = azurerm_user_assigned_identity.ado.client_id
+    "ADO_PROJECT"                    = var.ado_project
+    "ADO_AREA_PATH"                  = var.ado_area_path
+    "ADO_ALLOWED_PROJECTS"           = var.ado_allowed_projects
 
     # GitHub (skill catalog + repo checkout). Copy the live App Service
     # GITHUB_ORG / GITHUB_TOKEN values. ignore_changes on app_settings means
@@ -250,7 +253,8 @@ resource "azurerm_linux_web_app_slot" "staging" {
   # system identity on staging so pre-swap checks retain managed-identity
   # access to the production shared Blob account.
   identity {
-    type = "SystemAssigned"
+    type         = "SystemAssigned, UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ado.id]
   }
 
   # Staging uses the same durable checkout tree during pre-swap validation.

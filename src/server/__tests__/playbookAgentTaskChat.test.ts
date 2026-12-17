@@ -41,9 +41,11 @@ jest.mock('../db/drizzle', () => {
 const enqueue = jest.fn();
 jest.mock('../services/agentRunLifecycleService', () => ({ enqueue: (...a: unknown[]) => enqueue(...a) }));
 
-const routeBackgroundWorkflow = jest.fn();
-jest.mock('../services/backgroundWorkflowRouter', () => ({
-  routeBackgroundWorkflow: (...a: unknown[]) => routeBackgroundWorkflow(...a),
+const admitInteractiveTurn = jest.fn();
+jest.mock('../services/durableInteractiveTurnService', () => ({
+  durableInteractiveTurnService: {
+    admit: (...a: unknown[]) => admitInteractiveTurn(...a),
+  },
 }));
 
 const insertMessage = jest.fn();
@@ -79,6 +81,10 @@ jest.mock('../services/featureFlagService', () => ({
 const createNotification = jest.fn();
 jest.mock('../services/notificationService', () => ({
   createNotification: (...a: unknown[]) => createNotification(...a),
+}));
+// Each finished turn is posted to the assignee's Teams chat. Only the call is checked here.
+jest.mock('../services/teamsBotService', () => ({
+  sendTeamsText: jest.fn().mockResolvedValue('sent'),
 }));
 
 const SKILL_PATH = 'foundation-skills/foundation/review-with-me/SKILL.md';
@@ -226,7 +232,7 @@ describe('opening the chat', () => {
     expect(createNotification).toHaveBeenCalledWith(
       ASSIGNEE,
       expect.objectContaining({ title: 'Chat needed: Review the incident', link: '/playbooks/runs/run-1' }),
-      { dedupeKey: 'playbook-interactive-open:step-run-1' },
+      { dedupeKey: 'playbook-interactive-open:step-run-1', onTeamsSent: expect.any(Function) },
     );
   });
 
@@ -269,15 +275,15 @@ describe('opening the chat', () => {
     expect(prompt.trimEnd().endsWith(PROPOSAL_MARKER)).toBe(true);
   });
 
-  it('starts the first turn on the V2 worker when the transport flag is on', async () => {
+  it('starts the first turn on ai-runs-interactive when the transport flag is on', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-1', runId: 'v2-run-1', status: 'queued', interactiveClass: 'agentic' });
 
     await start({ assigneeUserId: ASSIGNEE });
 
     expect(enqueue).not.toHaveBeenCalled();
-    expect(routeBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ workflowClass: 'playbook-step', threadId: 'thread-1' }),
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ workflowClass: 'playbook-step', threadId: 'thread-1', userId: ASSIGNEE }),
     );
     expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ agentRunId: 'v2-run-1' }));
   });
@@ -401,7 +407,7 @@ describe('opening the chat', () => {
     warn.mockRestore();
   });
 
-  it('records the kind the Skill declares so approval can check it', async () => {
+  it('ignores legacy output-kind frontmatter and records kind as null', async () => {
     const kindSkill = '---\nname: s\ndescription: d\nmetadata:\n  apex:\n    skill-type: interactive\n    output-kind: scorecard@1\n---\n';
     await startAgentTaskChat({
       context: stepContext(),
@@ -412,7 +418,7 @@ describe('opening the chat', () => {
     });
 
     expect(updateSet).toHaveBeenCalledWith(
-      expect.objectContaining({ outputInline: expect.objectContaining({ kind: 'scorecard@1' }) }),
+      expect.objectContaining({ outputInline: expect.objectContaining({ kind: null }) }),
     );
   });
 });
@@ -477,54 +483,40 @@ describe('a chat turn', () => {
     expect(enqueue.mock.calls[0][0].snapshot.prompt).toContain('OUTCOME: <one of: approved | rework>');
   });
 
-  it('goes through the V2 worker when the transport flag is on', async () => {
+  it('goes through ai-runs-interactive when the transport flag is on', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-1', runId: 'v2-run-1', status: 'queued', interactiveClass: 'agentic' });
     selectRows.mockResolvedValue([openRow(blankDraft())]);
 
     await sendInteractiveTurn({ runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, message: 'go' });
 
     expect(enqueue).not.toHaveBeenCalled();
-    expect(routeBackgroundWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ workflowClass: 'playbook-step', threadId: 'thread-1' }),
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workflowClass: 'playbook-step',
+        threadId: 'thread-1',
+        userId: ASSIGNEE,
+        text: 'go',
+      }),
     );
     expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ agentRunId: 'v2-run-1' }));
   });
 
-  it('records the assignee message in the thread on a V2 turn, because the worker does not', async () => {
+  it('passes clean user text for thread storage and wrapped proposal prompt as promptOverride on interactive turns', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
-    selectRows.mockResolvedValue([openRow(blankDraft())]);
-
-    await sendInteractiveTurn({ runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, message: 'go' });
-
-    expect(insertMessage).toHaveBeenCalledWith(
-      'thread-1',
-      expect.objectContaining({ id: stableMessageId('v2-run-1:prompt'), role: 'user', text: 'go' }),
-    );
-  });
-
-  it('tells a V2 turn what was said before, since each turn is a new agent', async () => {
-    isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockImplementation(async (input: { prepareWorker: () => Promise<unknown> }) => {
-      await input.prepareWorker();
-      return { route: 'worker', runId: 'v2-run-2' };
-    });
-    getThread.mockResolvedValue({
-      messages: [
-        { id: 'p1', role: 'user', text: 'Draft the notes.', ts: '2026-11-27T10:00:00.000Z' },
-        { id: 'r1', role: 'agent', text: 'Which release?', ts: '2026-11-27T10:01:00.000Z' },
-      ],
-    });
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-2', runId: 'v2-run-2', status: 'queued', interactiveClass: 'agentic' });
     selectRows.mockResolvedValue([openRow(blankDraft({ turnCount: 1 }))]);
 
     await sendInteractiveTurn({ runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, message: 'The 1.12 release.' });
 
-    const prompt = prepareBackgroundWorkflowTurn.mock.calls[0][1] as string;
-    expect(prompt).toContain('**Assignee:** Draft the notes.');
-    expect(prompt).toContain('**Agent:** Which release?');
-    expect(prompt).toContain('## New message from the assignee\n\nThe 1.12 release.');
-    expect(prompt.trimEnd().endsWith(PROPOSAL_MARKER)).toBe(true);
+    const call = admitInteractiveTurn.mock.calls[0][0];
+    expect(call.text).toBe('The 1.12 release.');
+    expect(call.promptOverride).toContain('The 1.12 release.');
+    expect(call.promptOverride.trimEnd().endsWith(PROPOSAL_MARKER)).toBe(true);
+    expect(call.frozenSkillOverride).toEqual(expect.objectContaining({ path: SKILL_PATH }));
+    expect(call.playbookAgentPolicy).toBeDefined();
+    // Durable admission stores the user message atomically; no duplicate insertMessage call.
+    expect(insertMessage).not.toHaveBeenCalled();
   });
 
   it('does not write the assignee message itself on the in-process path', async () => {
@@ -535,9 +527,9 @@ describe('a chat turn', () => {
     expect(insertMessage).not.toHaveBeenCalled();
   });
 
-  it('refuses the turn when the V2 worker did not take it', async () => {
+  it('refuses the turn when ai-runs-interactive did not return a run id', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({ route: 'in-process' });
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-1', runId: '', status: 'failed', interactiveClass: 'agentic' });
     selectRows.mockResolvedValue([openRow(blankDraft())]);
 
     await expect(

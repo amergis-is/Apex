@@ -433,7 +433,7 @@ export function createGroundingBundleStore(
 
           await runGit(['clone', '--bare', downloadedBundle, destination]);
           try {
-            const remote = resolveGitRemote(
+            const remote = await resolveGitRemote(
               identity.provider,
               identity.project,
               identity.repo,

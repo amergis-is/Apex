@@ -136,6 +136,7 @@ describe('VT-01 — migrations create the documented shape', () => {
       'id',
       'initiator_user_id',
       'project',
+      'queued_at',
       'run_input',
       'started_at',
       'status',
@@ -689,6 +690,15 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      '20261214100000_restore-interactive-agent-step.sql',
+      '20261210100000_playbook-showcase-metadata.sql',
+      '20261209110000_project-playbook-limits.sql',
+      '20261209100000_playbook-teams-threads.sql',
+      '20261208120000_user-playbook-subscriptions.sql',
+      '20261208110000_playbook-notification-rules.sql',
+      '20261208100000_playbook-version-overviews.sql',
+      '20261207130000_playbook-run-queue.sql',
+      '20261202120000_drop-project-playbook-connector-writes.sql',
       '20261127150000_project-playbook-connector-writes.sql',
       '20261127130000_project-playbook-tools.sql',
       '20261123110000_playbook-shared-templates.sql',

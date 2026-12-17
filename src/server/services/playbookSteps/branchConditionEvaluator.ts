@@ -141,7 +141,7 @@ export function validateBranchCondition(graph: PlaybookGraph, node: PlaybookGrap
       `operator "${operator}" and its comparison value are incompatible with the declared field`,
     );
   }
-  if (source.stepType === 'cursor-agent' && field === 'outcome') {
+  if ((source.stepType === 'cursor-agent' || source.stepType === 'interactive-agent') && field === 'outcome') {
     assertDeclaredOutcomes(node.id, source, operator, value);
   }
 

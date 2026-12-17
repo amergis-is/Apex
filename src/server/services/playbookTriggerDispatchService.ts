@@ -61,7 +61,7 @@ function dataWorkItemId(data: Record<string, unknown>): string {
 
 const MAX_ATTEMPTS = 5;
 const RETRY_MS = 5 * 60_000;
-const LIVE = ['running', 'suspended'] as const;
+const LIVE = ['queued', 'running', 'suspended'] as const;
 
 export function recordPlaybookTriggerEvent(
   event: 'dispatch' | 'duplicate' | 'skip' | 'start' | 'retry' | 'dead-letter' | 'replay',

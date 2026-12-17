@@ -68,6 +68,10 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
   failStepRun: (...a: unknown[]) => failStepRun(...a),
 }));
 
+jest.mock('../services/playbookRunService', () => ({
+  drainAllQueuedRuns: jest.fn().mockResolvedValue(undefined),
+}));
+
 jest.mock('../services/playbookGateService', () => ({
   failGatesWithEmptyCurrentPools: jest.fn().mockResolvedValue(undefined),
 }));

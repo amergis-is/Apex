@@ -31,8 +31,8 @@ const skill = (metadata: string) =>
 const draft = { threadId: 't-1', assigneeUserId: 'u-1' };
 
 describe('how a Skill selects the mode', () => {
-  it('chats only when the Skill declares interactive', () => {
-    expect(agentTaskModeOfSkill(skill('    skill-type: interactive\n'))).toBe('interactive');
+  it('ignores legacy skill-type declarations because the node stepType chooses the mode', () => {
+    expect(agentTaskModeOfSkill(skill('    skill-type: interactive\n'))).toBe('autonomous');
     expect(agentTaskModeOfSkill(skill('    skill-type: autonomous\n'))).toBe('autonomous');
   });
 
@@ -48,10 +48,10 @@ describe('how a Skill selects the mode', () => {
     expect(agentTaskModeOfSkill(skill('    skill-type: sideways\n'))).toBe('autonomous');
   });
 
-  it('reads the declared type and output kind', () => {
+  it('returns null for removed skill-type and output-kind declarations', () => {
     const text = skill('    skill-type: interactive\n    output-kind: scorecard@1\n');
-    expect(declaredSkillType(text)).toBe('interactive');
-    expect(agentTaskOutputKind(text)).toBe('scorecard@1');
+    expect(declaredSkillType(text)).toBeNull();
+    expect(agentTaskOutputKind(text)).toBeNull();
     expect(declaredSkillType('# nothing')).toBeNull();
     expect(agentTaskOutputKind('# nothing')).toBeNull();
   });
@@ -111,36 +111,26 @@ describe('what each mode requires of the node at publish', () => {
   const graph = (nodes: Array<{ id: string; stepType: string; config?: Record<string, unknown> }>) =>
     ({ nodes, edges: [] }) as unknown as PlaybookGraph;
 
-  it('checks every Agent task in a graph against its own Skill and skips other step types', () => {
+  it('checks interactive-agent and cursor-agent nodes by stepType and skips other step types', () => {
     const g = graph([
-      { id: 'chat', stepType: 'cursor-agent', config: { assigneeUserId: 'u-1' } },
+      { id: 'chat', stepType: 'interactive-agent', config: { assigneeUserId: 'u-1' } },
       { id: 'solo', stepType: 'cursor-agent', config: {} },
       { id: 'ping', stepType: 'notify', config: {} },
     ]);
-    expect(() =>
-      assertAgentTasksFitTheirSkills(g, [
-        { nodeId: 'chat', mode: 'interactive' },
-        { nodeId: 'solo', mode: 'autonomous' },
-      ]),
-    ).not.toThrow();
+    expect(() => assertAgentTasksFitTheirSkills(g)).not.toThrow();
   });
 
-  it('refuses a graph where one interactive task has no assignee', () => {
+  it('refuses a graph where an interactive-agent node has no assignee', () => {
     const g = graph([
       { id: 'solo', stepType: 'cursor-agent', config: {} },
-      { id: 'chat', stepType: 'cursor-agent', config: {} },
+      { id: 'chat', stepType: 'interactive-agent', config: {} },
     ]);
-    expect(() =>
-      assertAgentTasksFitTheirSkills(g, [
-        { nodeId: 'solo', mode: 'autonomous' },
-        { nodeId: 'chat', mode: 'interactive' },
-      ]),
-    ).toThrow(/"chat".*assignee/);
+    expect(() => assertAgentTasksFitTheirSkills(g)).toThrow(/"chat".*assignee/);
   });
 
-  it('treats a task with no resolved mode as running on its own', () => {
+  it('treats cursor-agent nodes as autonomous', () => {
     const g = graph([{ id: 'x', stepType: 'cursor-agent', config: {} }]);
-    expect(() => assertAgentTasksFitTheirSkills(g, [])).not.toThrow();
+    expect(() => assertAgentTasksFitTheirSkills(g)).not.toThrow();
   });
 });
 
@@ -176,13 +166,16 @@ describe('deadlines by mode', () => {
   });
 });
 
-describe('the interactive-agent step type is gone', () => {
-  it('is not a registered step type', () => {
-    expect(() => getStepTypeDescriptor('interactive-agent')).toThrow(/interactive-agent/);
+describe('the interactive-agent step type is registered', () => {
+  it('is a registered step type with a 7-day default deadline', () => {
+    const descriptor = getStepTypeDescriptor('interactive-agent');
+    expect(descriptor.stepType).toBe('interactive-agent');
+    expect(descriptor.defaultDeadlineMs).toBe(7 * DAY);
+    expect(descriptor.suspendReason).toBe('interactive_agent');
   });
 
-  it('lets a cursor-agent config carry an assignee', () => {
-    const parsed = getStepTypeDescriptor('cursor-agent').inputSchema.parse({
+  it('lets an interactive-agent config carry an assignee', () => {
+    const parsed = getStepTypeDescriptor('interactive-agent').inputSchema.parse({
       prompt: 'p',
       assigneeUserId: 'u-1',
       deadlineMs: 3 * DAY,
@@ -191,7 +184,7 @@ describe('the interactive-agent step type is gone', () => {
   });
 
   it('refuses an invalid assignee email and an outer-bound deadline', () => {
-    const { inputSchema } = getStepTypeDescriptor('cursor-agent');
+    const { inputSchema } = getStepTypeDescriptor('interactive-agent');
     expect(inputSchema.safeParse({ prompt: 'p', assigneeEmail: 'not-an-email' }).success).toBe(false);
     expect(inputSchema.safeParse({ prompt: 'p', deadlineMs: 15 * DAY }).success).toBe(false);
   });
@@ -203,8 +196,13 @@ describe('the interactive-agent step type is gone', () => {
     expect(outputSchema.safeParse({ agentRunId: 'run-1', completedAt }).success).toBe(true);
     // Chat: no single run id, an approver, and the approved text.
     expect(
-      outputSchema.safeParse({ threadId: 't-1', approvedBy: 'u-1', completedAt, output: 'Approved text', outcome: 'ok' })
-        .success,
+      getStepTypeDescriptor('interactive-agent').outputSchema.safeParse({
+        threadId: 't-1',
+        approvedBy: 'u-1',
+        completedAt,
+        output: 'Approved text',
+        outcome: 'ok',
+      }).success,
     ).toBe(true);
   });
 });
@@ -220,7 +218,9 @@ describe('telling a chat row from a run-on-its-own row', () => {
     expect(isInteractiveTaskDraft('draft')).toBe(false);
   });
 
-  it('is a chat only for an Agent task with a draft', () => {
+  it('is a chat for interactive-agent or a legacy cursor-agent with a draft', () => {
+    expect(isInteractiveAgentTaskRow('interactive-agent', draft)).toBe(true);
+    expect(isInteractiveAgentTaskRow('interactive-agent', null)).toBe(true);
     expect(isInteractiveAgentTaskRow('cursor-agent', draft)).toBe(true);
     expect(isInteractiveAgentTaskRow('cursor-agent', null)).toBe(false);
     expect(isInteractiveAgentTaskRow('cursor-agent', { agentRunId: 'r' })).toBe(false);
@@ -230,13 +230,11 @@ describe('telling a chat row from a run-on-its-own row', () => {
   });
 
   it('reports the wait as a person for a chat and as a machine for the rest', () => {
+    expect(suspendReasonForStep('interactive-agent', draft)).toBe('interactive_agent');
+    expect(suspendReasonForStep('interactive-agent', null)).toBe('interactive_agent');
     expect(suspendReasonForStep('cursor-agent', draft)).toBe('interactive_agent');
     expect(suspendReasonForStep('cursor-agent', null)).toBe('agent_run');
     expect(suspendReasonForStep('approval-gate', null)).toBe(suspendReasonForStepType('approval-gate'));
     expect(suspendReasonForStep('interview', draft)).toBe(suspendReasonForStepType('interview'));
-  });
-
-  it('still renders a row saved under the removed step type', () => {
-    expect(suspendReasonForStep('interactive-agent', draft)).toBe('agent_run');
   });
 });
