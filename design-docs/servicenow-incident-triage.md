@@ -425,7 +425,7 @@ flowchart TD
     - ServiceNow write-back via the shared service account (`GET/PATCH /incidents/:id/servicenow`, `POST /incidents/:id/servicenow/notes`, `POST/GET /incidents/:id/servicenow/attachments`, `GET /servicenow/users`), stamping `[Apex: <displayName>] ` on work notes and customer comments;
     - expanded workbench modal (`IncidentTriageDetail`, `IncidentTriageWorkbench`) with core + all writable ServiceNow fields, configurable close templates, work notes & customer comments with file attachments, and ticket attachments upload/view;
     - multi-select Verdict, State, and Assigned To filters (`IncidentTriageMultiSelect`) plus Assigned To table column;
-    - Create ADO Production Issue (`POST /incidents/:id/ado-issue`, `IncidentTriageAdoPanel`) assigned to a configurable project default person;
+    - Create ADO Production Issue (`POST /incidents/:id/ado-issue`, `IncidentTriageAdoPanel`) assigned to a configurable project default person; the dev project requires Severity (from the ServiceNow priority), Customer Impact (sent as `None`), and Reported By (the signed-in user's email), or Azure DevOps rejects the create;
     - Settings UI for default ADO Production Issue assignee and project close templates.
   - **Test seam:** `incidentTriageWorkbench.test.ts`, `incidentTriageRoutes.test.ts`, `serviceNowClient.test.ts`, `IncidentTriagePage.test.tsx`.
 

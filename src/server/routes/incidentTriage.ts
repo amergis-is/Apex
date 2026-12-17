@@ -9,7 +9,7 @@ import {
   requireProjectAccess,
   resolveRequestProject,
 } from '../middleware/rbac';
-import { getDisplayName, getUserId } from '../utils/requestUser';
+import { getDisplayName, getUserEmail, getUserId } from '../utils/requestUser';
 import { adoWriteForRequest, isAdoUserAuthError } from '../services/adoFactory';
 import { isFeatureEnabled } from '../services/featureFlagService';
 import {
@@ -380,6 +380,7 @@ router.post('/assistant-threads/:threadId/proposals/:proposalId/confirm', access
       userId: getUserId(req),
       project,
       actorName: getDisplayName(req),
+      actorEmail: getUserEmail(req),
       ado: () => adoWriteForRequest(req, project),
     });
     res.json(proposal);
@@ -630,6 +631,7 @@ router.post('/incidents/:id/ado-issue', access, requirePermission('incident-tria
       title: typeof body.title === 'string' ? body.title : '',
       description: typeof body.description === 'string' ? body.description : '',
       assignedTo: typeof body.assignedTo === 'string' ? body.assignedTo : undefined,
+      reportedBy: getUserEmail(req),
     });
     if (!created) {
       res.status(404).json({ error: 'Not found' });

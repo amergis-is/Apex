@@ -41,6 +41,7 @@ import {
 import {
   IncidentAdoInputError,
   createIncidentProductionIssue,
+  severityForPriority,
 } from '../services/incidentTriageAdo';
 
 const SYS_ID = 'a'.repeat(32);
@@ -50,6 +51,7 @@ const INCIDENT_DETAIL = {
     project: 'MaxView',
     sysId: SYS_ID,
     number: 'INC0516091',
+    priority: '4 - Low',
     serviceNowUrl: `https://sn.example/nav_to.do?uri=incident.do?sys_id=${SYS_ID}`,
   },
   analyses: [],
@@ -177,11 +179,14 @@ describe('incidentTriageAdo', () => {
       incidentId: 'inc-1',
       title: '[INC0516091] Approver change',
       description: 'Investigate approver sync',
+      reportedBy: 'lan.le@amergis.com',
     });
 
     expect(ado.createProductionIssueWorkItem).toHaveBeenCalledWith(
       expect.objectContaining({
         title: '[INC0516091] Approver change',
+        severity: '4 - Low (Minimal impact, low urgency)',
+        reportedBy: 'lan.le@amergis.com',
         assignedTo: 'default-owner@amergis.com',
       }),
     );
@@ -194,6 +199,12 @@ describe('incidentTriageAdo', () => {
       url: 'https://dev.azure.com/amergis/MaxView/_workitems/edit/77701',
       assignedTo: 'default-owner@amergis.com',
     });
+  });
+
+  it('maps the ServiceNow priority to the Production Issue severity', () => {
+    expect(severityForPriority('1 - Critical')).toBe('1 - Critical (Business-critical failure; users blocked)');
+    expect(severityForPriority('2 - High')).toBe('2 - High (Significant impact on operations)');
+    expect(severityForPriority(null)).toBe('3 - Medium (Moderate impact, limited scope)');
   });
 
   it('validates title and description', async () => {

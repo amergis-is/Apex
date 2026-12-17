@@ -178,6 +178,7 @@ export async function confirmIncidentProposal(input: {
   userId: string;
   project: string;
   actorName: string;
+  actorEmail?: string;
   ado: () => Promise<IncidentAdoClient>;
 }): Promise<IncidentAssistantProposal> {
   const thread = await requireOwnIncidentThread(input.threadId, input.userId, input.project);
@@ -191,6 +192,7 @@ export async function confirmIncidentProposal(input: {
         title: row.adoIssue.title,
         description: row.adoIssue.description,
         assignedTo: row.adoIssue.assignedTo ?? undefined,
+        reportedBy: input.actorEmail,
       });
       if (!created) throw new IncidentProposalError('The incident was not found', 404);
       return toProposal(await decide(row.id, {

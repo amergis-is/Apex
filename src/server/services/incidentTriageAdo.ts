@@ -42,6 +42,17 @@ function toDescriptionHtml(description: string, incidentNumber: string, serviceN
   return `${link}<div>${body}</div>`;
 }
 
+const ADO_SEVERITY_BY_PRIORITY_DIGIT: Record<string, string> = {
+  '1': '1 - Critical (Business-critical failure; users blocked)',
+  '2': '2 - High (Significant impact on operations)',
+  '3': '3 - Medium (Moderate impact, limited scope)',
+  '4': '4 - Low (Minimal impact, low urgency)',
+};
+
+export function severityForPriority(priority: string | null | undefined): string {
+  return ADO_SEVERITY_BY_PRIORITY_DIGIT[priority?.trim().charAt(0) ?? ''] ?? ADO_SEVERITY_BY_PRIORITY_DIGIT['3'];
+}
+
 function hasNumericHttpStatus(err: unknown): boolean {
   if (typeof err !== 'object' || err === null) return false;
   const record = err as { statusCode?: unknown; status?: unknown };
@@ -56,6 +67,7 @@ export async function createIncidentProductionIssue(
     title: string;
     description: string;
     assignedTo?: string;
+    reportedBy?: string;
   },
 ): Promise<IncidentAdoIssueResponse | null> {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -79,6 +91,8 @@ export async function createIncidentProductionIssue(
     created = await ado.createProductionIssueWorkItem({
       title,
       descriptionHtml: toDescriptionHtml(description, detail.incident.number, detail.incident.serviceNowUrl),
+      severity: severityForPriority(detail.incident.priority),
+      reportedBy: input.reportedBy,
       assignedTo: resolvedAssignee,
     });
   } catch (err) {

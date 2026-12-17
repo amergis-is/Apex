@@ -342,12 +342,14 @@ describe('confirmIncidentProposal for an Azure DevOps ticket', () => {
       userId: 'user-1',
       project: 'Maxim',
       actorName: 'Lan Le',
+      actorEmail: 'lan.le@amergis.com',
       ado: mockAdo,
     });
 
     expect(createProductionIssueWorkItem).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Timecard PDF fails',
       assignedTo: 'Default Person',
+      reportedBy: 'lan.le@amergis.com',
     }));
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(proposal).toMatchObject({

@@ -7501,6 +7501,8 @@ export class AzureDevOpsService {
   async createProductionIssueWorkItem(spec: {
     title: string;
     descriptionHtml: string;
+    severity: string;
+    reportedBy?: string | null;
     assignedTo?: string | null;
   }): Promise<{ id: number; url: string }> {
     const witApi = await this.connection.getWorkItemTrackingApi();
@@ -7508,7 +7510,12 @@ export class AzureDevOpsService {
     const patch: any[] = [
       { op: 'add', path: '/fields/System.Title', value: spec.title },
       { op: 'add', path: '/fields/System.Description', value: spec.descriptionHtml },
+      { op: 'add', path: '/fields/Microsoft.VSTS.Common.Severity', value: spec.severity },
+      { op: 'add', path: '/fields/Custom.CustomerImpact', value: 'None' },
     ];
+    if (typeof spec.reportedBy === 'string' && spec.reportedBy.trim() !== '') {
+      patch.push({ op: 'add', path: '/fields/Custom.ReportedBy', value: spec.reportedBy.trim() });
+    }
     if (typeof spec.assignedTo === 'string' && spec.assignedTo.trim() !== '') {
       patch.push({ op: 'add', path: '/fields/System.AssignedTo', value: spec.assignedTo.trim() });
     }
