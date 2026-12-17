@@ -1,4 +1,5 @@
 import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths } from '../services/azureDevOps';
+import { resetAdoConnectionCache } from '../services/adoConnection';
 import { TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
 import * as azdev from 'azure-devops-node-api';
 import { retryWithBackoff } from '../utils/retry';
@@ -21,6 +22,7 @@ describe('AzureDevOpsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAdoConnectionCache();
     
     // Set up environment variables
     process.env = {
