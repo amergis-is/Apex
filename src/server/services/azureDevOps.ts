@@ -7472,7 +7472,7 @@ export class AzureDevOpsService {
   async getBugParentFields(
     id: number,
   ): Promise<{ areaPath: string; teamProject: string; workItemType: string } | null> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     let wi: { fields?: Record<string, unknown> } | null | undefined;
     try {
       wi = await witApi.getWorkItem(
