@@ -213,12 +213,24 @@ export interface IncidentAdoIssueResponse {
 
 export type IncidentAssistantProposalStatus = 'pending' | 'applied' | 'discarded' | 'failed';
 
-/** A ServiceNow change Ask AI proposed. Nothing changes in ServiceNow until the user confirms it. */
+/** An Azure DevOps Production Issue Ask AI drafted. Nothing is created until the user confirms it. */
+export interface IncidentAssistantAdoIssue {
+  title: string;
+  description: string;
+  assignedTo: string | null;
+}
+
+/**
+ * A change Ask AI proposed for one incident: a ServiceNow update, or an Azure DevOps Production Issue.
+ * Nothing changes in ServiceNow or Azure DevOps until the user confirms it.
+ */
 export interface IncidentAssistantProposal {
   id: string;
   status: IncidentAssistantProposalStatus;
   fields: Record<string, string>;
   workNote: string | null;
+  adoIssue: IncidentAssistantAdoIssue | null;
+  adoWorkItem: { id: number; url: string } | null;
   reason: string;
   error: string | null;
   createdAt: string;

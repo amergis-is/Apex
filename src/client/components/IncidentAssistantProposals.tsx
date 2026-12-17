@@ -32,7 +32,19 @@ function ProposalChange({ proposal }: { proposal: IncidentAssistantProposal }) {
   );
 }
 
-/** ServiceNow changes Ask AI proposed, each with Confirm and Discard. Nothing changes until Confirm. */
+function AdoTicketDraft({ issue }: { issue: NonNullable<IncidentAssistantProposal['adoIssue']> }) {
+  return (
+    <>
+      <p className={styles.adoTitle}>{issue.title}</p>
+      <p className={styles.adoDescription}>{issue.description}</p>
+      <p className={styles.adoAssignee}>
+        {issue.assignedTo ? `Assigned to ${issue.assignedTo}` : 'Assigned to the project default'}
+      </p>
+    </>
+  );
+}
+
+/** Changes Ask AI proposed, each with Confirm and Discard. Nothing changes until Confirm. */
 export const IncidentAssistantProposals: React.FC<IncidentAssistantProposalsProps> = ({
   project,
   incidentId,
@@ -50,48 +62,65 @@ export const IncidentAssistantProposals: React.FC<IncidentAssistantProposalsProp
   return (
     <section
       className={styles.proposals}
-      aria-label="ServiceNow changes to review"
+      aria-label="Changes to review"
       {...{ 'data-testid': 'incident-assistant-proposals' }}
     >
       <span className={styles.heading}>
         {pendingCount > 0
-          ? `${pendingCount} ServiceNow change${pendingCount === 1 ? '' : 's'} to review`
-          : 'ServiceNow changes that could not be applied'}
+          ? `${pendingCount} change${pendingCount === 1 ? '' : 's'} to review`
+          : 'Changes that could not be applied'}
       </span>
       {error && <p className={styles.error} role="alert">{error}</p>}
       <ol className={styles.list}>
         {proposals.map((proposal) => {
           const testId = `incident-assistant-proposal-${proposal.id}`;
+          const isTicket = proposal.adoIssue !== null;
+          const isCreated = proposal.status === 'applied' && proposal.adoWorkItem !== null;
           return (
             <li key={proposal.id} className={styles.card} {...{ 'data-testid': testId }}>
-              <span className={styles.kind}>ServiceNow change</span>
+              <span className={styles.kind}>{isTicket ? 'Azure DevOps ticket' : 'ServiceNow change'}</span>
               {proposal.reason && <p className={styles.reason}>{proposal.reason}</p>}
-              <ProposalChange proposal={proposal} />
+              {proposal.adoIssue ? <AdoTicketDraft issue={proposal.adoIssue} /> : <ProposalChange proposal={proposal} />}
+              {isCreated && proposal.adoWorkItem && (
+                <p className={styles.created} {...{ 'data-testid': `${testId}-created` }}>
+                  Created work item{' '}
+                  <a
+                    href={proposal.adoWorkItem.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    {...{ 'data-testid': `${testId}-created-link` }}
+                  >
+                    #{proposal.adoWorkItem.id}
+                  </a>
+                </p>
+              )}
               {proposal.status === 'failed' && proposal.error && (
                 <p className={styles.error} role="alert" {...{ 'data-testid': `${testId}-error` }}>
                   {proposal.error}
                 </p>
               )}
-              <div className={styles.cardActions}>
-                <button
-                  type="button"
-                  className={styles.secondaryBtn}
-                  disabled={busy}
-                  onClick={() => actions.discard.mutate(proposal.id)}
-                  {...{ 'data-testid': `${testId}-discard` }}
-                >
-                  {proposal.status === 'failed' ? 'Dismiss' : 'Discard'}
-                </button>
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  disabled={busy || isRunning}
-                  onClick={() => actions.confirm.mutate(proposal.id)}
-                  {...{ 'data-testid': `${testId}-confirm` }}
-                >
-                  {proposal.status === 'failed' ? 'Try again' : 'Confirm'}
-                </button>
-              </div>
+              {!isCreated && (
+                <div className={styles.cardActions}>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    disabled={busy}
+                    onClick={() => actions.discard.mutate(proposal.id)}
+                    {...{ 'data-testid': `${testId}-discard` }}
+                  >
+                    {proposal.status === 'failed' ? 'Dismiss' : 'Discard'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    disabled={busy || isRunning}
+                    onClick={() => actions.confirm.mutate(proposal.id)}
+                    {...{ 'data-testid': `${testId}-confirm` }}
+                  >
+                    {proposal.status === 'failed' ? 'Try again' : isTicket ? 'Create ticket' : 'Confirm'}
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}

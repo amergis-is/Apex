@@ -102,6 +102,7 @@ import type { ArtifactDoneEventType } from '../../shared/types/homeDashboard';
 import type { ProjectAccessRequestStatus } from '../../shared/types/platformAdmin';
 import type { FlagLifecycle, FlagRuleType, FlagAuditAction } from '../../shared/types/featureFlags';
 import type {
+  IncidentAssistantAdoIssue,
   IncidentAssistantProposalStatus,
   IncidentTriageAnalysisStatus,
   IncidentTriageCloseTemplate,
@@ -3705,6 +3706,8 @@ export const incidentTriageProposals = pgTable('incident_triage_proposals', {
   incidentId: uuid('incident_id').notNull().references(() => incidentTriageIncidents.id, { onDelete: 'cascade' }),
   fields: jsonb('fields').$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
   workNote: text('work_note'),
+  adoIssue: jsonb('ado_issue').$type<IncidentAssistantAdoIssue | null>(),
+  adoWorkItem: jsonb('ado_work_item').$type<{ id: number; url: string } | null>(),
   reason: text('reason').notNull().default(''),
   status: text('status').$type<IncidentAssistantProposalStatus>().notNull().default('pending'),
   error: text('error'),

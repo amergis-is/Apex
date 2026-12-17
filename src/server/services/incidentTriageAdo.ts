@@ -6,8 +6,8 @@ import type { IncidentAdoIssueResponse } from '../../shared/types/incidentTriage
 import type { AzureDevOpsService } from './azureDevOps';
 import { getIncidentDetail, getSettings, setIncidentAdoWorkItem } from './incidentTriageStore';
 
-const MAX_TITLE_LENGTH = 255;
-const MAX_DESCRIPTION_LENGTH = 20_000;
+export const MAX_TITLE_LENGTH = 255;
+export const MAX_DESCRIPTION_LENGTH = 20_000;
 
 export type IncidentAdoClient = Pick<AzureDevOpsService, 'createProductionIssueWorkItem'>;
 

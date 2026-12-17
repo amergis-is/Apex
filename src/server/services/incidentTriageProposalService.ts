@@ -6,10 +6,17 @@ import { and, asc, eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { incidentTriageProposals } from '../db/schema';
 import type {
+  IncidentAssistantAdoIssue,
   IncidentAssistantProposal,
   IncidentAssistantProposalStatus,
 } from '../../shared/types/incidentTriage';
 import { getThread } from './chatAgentService';
+import {
+  createIncidentProductionIssue,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
+  type IncidentAdoClient,
+} from './incidentTriageAdo';
 import { MAX_NOTE_LENGTH, updateIncidentInServiceNow } from './incidentTriageWorkbench';
 
 const MAX_FIELDS_PER_PROPOSAL = 20;
@@ -60,15 +67,69 @@ export async function proposeServiceNowUpdate(input: {
     throw new IncidentProposalError('A proposal needs at least one field change or a work note', 400);
   }
 
+  return saveProposal({
+    threadId: input.threadId,
+    incidentId,
+    createdBy: thread.userId,
+    fields,
+    workNote: workNote === '' ? null : workNote,
+    adoIssue: null,
+    reason: input.reason,
+  });
+}
+
+export async function proposeAdoTicket(input: {
+  threadId: string;
+  title?: string;
+  description?: string;
+  assignedTo?: string;
+  reason?: string;
+}): Promise<IncidentProposalReceipt> {
+  const thread = await getThread(input.threadId);
+  const incidentId = thread?.kickoff.incidentTriageIncidentId;
+  if (!thread || !incidentId) {
+    throw new IncidentProposalError('This is not an incident Ask AI chat', 404);
+  }
+
+  const title = (input.title ?? '').trim();
+  if (title === '' || title.length > MAX_TITLE_LENGTH) {
+    throw new IncidentProposalError(`Title must be between 1 and ${MAX_TITLE_LENGTH} characters`, 400);
+  }
+  const description = (input.description ?? '').trim();
+  if (description === '' || description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new IncidentProposalError(`Description must be between 1 and ${MAX_DESCRIPTION_LENGTH} characters`, 400);
+  }
+
+  return saveProposal({
+    threadId: input.threadId,
+    incidentId,
+    createdBy: thread.userId,
+    fields: {},
+    workNote: null,
+    adoIssue: { title, description, assignedTo: (input.assignedTo ?? '').trim() || null },
+    reason: input.reason,
+  });
+}
+
+async function saveProposal(input: {
+  threadId: string;
+  incidentId: string;
+  createdBy: string;
+  fields: Record<string, string>;
+  workNote: string | null;
+  adoIssue: IncidentAssistantAdoIssue | null;
+  reason: string | undefined;
+}): Promise<IncidentProposalReceipt> {
   const [row] = await db
     .insert(incidentTriageProposals)
     .values({
       threadId: input.threadId,
-      incidentId,
-      fields,
-      workNote: workNote === '' ? null : workNote,
+      incidentId: input.incidentId,
+      fields: input.fields,
+      workNote: input.workNote,
+      adoIssue: input.adoIssue,
       reason: (input.reason ?? '').trim().slice(0, MAX_REASON_LENGTH),
-      createdBy: thread.userId,
+      createdBy: input.createdBy,
     })
     .returning({ id: incidentTriageProposals.id });
   if (!row) throw new Error('Failed to save the proposal');
@@ -91,7 +152,7 @@ function validateFields(fields: Record<string, string>): Record<string, string> 
   return Object.fromEntries(entries);
 }
 
-/** Pending and failed proposals of the user's incident chat, oldest first. */
+/** Pending and failed proposals, and created Azure DevOps tickets, of the user's incident chat, oldest first. */
 export async function listIncidentProposals(
   threadId: string,
   userId: string,
@@ -103,22 +164,42 @@ export async function listIncidentProposals(
     orderBy: [asc(incidentTriageProposals.createdAt)],
   });
   return rows
-    .filter((row) => row.status === 'pending' || row.status === 'failed')
+    .filter((row) => row.status === 'pending' || row.status === 'failed' || Boolean(row.adoWorkItem))
     .map(toProposal);
 }
 
-/** Applies one pending or failed proposal. A failure is saved on the proposal and returned. */
+/**
+ * Applies one pending or failed proposal. A ServiceNow change updates the incident. An ADO draft
+ * creates the Production Issue. A failure is saved on the proposal and returned.
+ */
 export async function confirmIncidentProposal(input: {
   threadId: string;
   proposalId: string;
   userId: string;
   project: string;
   actorName: string;
+  ado: () => Promise<IncidentAdoClient>;
 }): Promise<IncidentAssistantProposal> {
   const thread = await requireOwnIncidentThread(input.threadId, input.userId, input.project);
   const row = await findDecidable(input.threadId, input.proposalId);
   const incidentId = thread.kickoff.incidentTriageIncidentId as string;
   try {
+    if (row.adoIssue) {
+      const created = await createIncidentProductionIssue(await input.ado(), {
+        project: input.project,
+        incidentId,
+        title: row.adoIssue.title,
+        description: row.adoIssue.description,
+        assignedTo: row.adoIssue.assignedTo ?? undefined,
+      });
+      if (!created) throw new IncidentProposalError('The incident was not found', 404);
+      return toProposal(await decide(row.id, {
+        status: 'applied',
+        decidedBy: input.userId,
+        error: null,
+        adoWorkItem: { id: created.id, url: created.url },
+      }));
+    }
     const updated = await updateIncidentInServiceNow(
       input.project,
       incidentId,
@@ -176,7 +257,12 @@ async function findDecidable(threadId: string, proposalId: string): Promise<Prop
 
 async function decide(
   id: string,
-  values: { status: IncidentAssistantProposalStatus; decidedBy: string; error?: string | null },
+  values: {
+    status: IncidentAssistantProposalStatus;
+    decidedBy: string;
+    error?: string | null;
+    adoWorkItem?: { id: number; url: string };
+  },
 ): Promise<ProposalRow> {
   const [row] = await db
     .update(incidentTriageProposals)
@@ -193,6 +279,8 @@ function toProposal(row: ProposalRow): IncidentAssistantProposal {
     status: row.status,
     fields: row.fields,
     workNote: row.workNote,
+    adoIssue: row.adoIssue ?? null,
+    adoWorkItem: row.adoWorkItem ?? null,
     reason: row.reason,
     error: row.error,
     createdAt: row.createdAt,

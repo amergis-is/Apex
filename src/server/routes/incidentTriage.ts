@@ -373,12 +373,14 @@ router.post('/assistant-threads/:threadId/proposals/:proposalId/confirm', access
       res.status(404).json({ error: 'Not found' });
       return;
     }
+    const project = projectOf(req);
     const proposal = await confirmIncidentProposal({
       threadId,
       proposalId,
       userId: getUserId(req),
-      project: projectOf(req),
+      project,
       actorName: getDisplayName(req),
+      ado: () => adoWriteForRequest(req, project),
     });
     res.json(proposal);
   } catch (err) {

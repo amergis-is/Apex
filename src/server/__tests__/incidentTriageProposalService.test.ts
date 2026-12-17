@@ -1,9 +1,11 @@
 import { getThread } from '../services/chatAgentService';
+import { getIncidentDetail, getSettings } from '../services/incidentTriageStore';
 import {
   confirmIncidentProposal,
   discardIncidentProposal,
   IncidentProposalError,
   listIncidentProposals,
+  proposeAdoTicket,
   proposeServiceNowUpdate,
 } from '../services/incidentTriageProposalService';
 import { updateIncidentInServiceNow } from '../services/incidentTriageWorkbench';
@@ -55,12 +57,21 @@ jest.mock('../services/incidentTriageWorkbench', () => ({
   updateIncidentInServiceNow: jest.fn(),
 }));
 
+jest.mock('../services/incidentTriageStore', () => ({
+  getIncidentDetail: jest.fn(),
+  getSettings: jest.fn(),
+  setIncidentAdoWorkItem: jest.fn(),
+}));
+
 const INCIDENT_ID = '11111111-1111-4111-8111-111111111111';
 const THREAD_ID = '22222222-2222-4222-8222-222222222222';
 const PROPOSAL_ID = '33333333-3333-4333-8333-333333333333';
 
 const mockGetThread = getThread as jest.Mock;
 const mockUpdate = updateIncidentInServiceNow as jest.Mock;
+const mockGetIncidentDetail = getIncidentDetail as jest.Mock;
+const mockGetSettings = getSettings as jest.Mock;
+const mockAdo = jest.fn();
 const dbState = (jest.requireMock('../db/drizzle') as {
   __proposalDbMock: ProposalDbState;
 }).__proposalDbMock;
@@ -100,7 +111,21 @@ beforeEach(() => {
   dbState.inserts = [];
   dbState.updates = [];
   mockGetThread.mockResolvedValue(thread());
+  mockGetIncidentDetail.mockResolvedValue({
+    incident: { number: 'INC0516093', serviceNowUrl: 'https://maximstaffingtest.service-now.com/x' },
+  });
+  mockGetSettings.mockResolvedValue({ adoProductionIssueAssignee: 'Default Person' });
+  mockAdo.mockReset();
 });
+
+function adoRow(overrides: Record<string, unknown> = {}) {
+  return row({
+    fields: {},
+    workNote: null,
+    adoIssue: { title: 'Timecard PDF fails', description: '500 on approved shifts.', assignedTo: null },
+    ...overrides,
+  });
+}
 
 describe('proposeServiceNowUpdate', () => {
   it('stores a pending proposal with trimmed text and returns a receipt', async () => {
@@ -143,6 +168,43 @@ describe('proposeServiceNowUpdate', () => {
   });
 });
 
+describe('proposeAdoTicket', () => {
+  it('stores a pending Azure DevOps draft with trimmed text and no ServiceNow fields', async () => {
+    const receipt = await proposeAdoTicket({
+      threadId: THREAD_ID,
+      title: '  Timecard PDF fails  ',
+      description: '  500 on approved shifts.  ',
+      assignedTo: '   ',
+      reason: 'The fix needs the dev team.',
+    });
+
+    expect(receipt).toMatchObject({ proposalId: 'proposal-new', status: 'pending' });
+    expect(dbState.inserts[0]).toMatchObject({
+      incidentId: INCIDENT_ID,
+      fields: {},
+      workNote: null,
+      adoIssue: { title: 'Timecard PDF fails', description: '500 on approved shifts.', assignedTo: null },
+      reason: 'The fix needs the dev team.',
+    });
+  });
+
+  it('rejects a draft with an empty or too long title', async () => {
+    await expect(proposeAdoTicket({ threadId: THREAD_ID, title: '  ', description: 'x' }))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(proposeAdoTicket({ threadId: THREAD_ID, title: 'x'.repeat(256), description: 'x' }))
+      .rejects.toMatchObject({ status: 400 });
+    expect(dbState.inserts).toHaveLength(0);
+  });
+
+  it('rejects a thread that is not an incident chat', async () => {
+    mockGetThread.mockResolvedValue(thread({ incidentId: undefined }));
+
+    await expect(proposeAdoTicket({ threadId: THREAD_ID, title: 'Title', description: 'Body' }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(dbState.inserts).toHaveLength(0);
+  });
+});
+
 describe('listIncidentProposals', () => {
   it('returns pending and failed proposals and hides applied and discarded ones', async () => {
     dbState.rows = [
@@ -179,7 +241,7 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-1',
       project: 'Maxim',
-      actorName: 'Lan Le',
+      actorName: 'Lan Le',      ado: mockAdo,
     });
 
     expect(mockUpdate).toHaveBeenCalledWith(
@@ -201,7 +263,7 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-1',
       project: 'Maxim',
-      actorName: 'Lan Le',
+      actorName: 'Lan Le',      ado: mockAdo,
     });
 
     expect(mockUpdate.mock.calls[0][2]).toEqual({ fields: { short_description: 'New summary' } });
@@ -216,7 +278,7 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-1',
       project: 'Maxim',
-      actorName: 'Lan Le',
+      actorName: 'Lan Le',      ado: mockAdo,
     });
 
     expect(proposal).toMatchObject({ status: 'failed', error: 'Field "state" is read-only in ServiceNow' });
@@ -232,7 +294,7 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-1',
       project: 'Maxim',
-      actorName: 'Lan Le',
+      actorName: 'Lan Le',      ado: mockAdo,
     });
 
     expect(proposal).toMatchObject({ status: 'failed', error: 'The incident was not found' });
@@ -246,7 +308,7 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-1',
       project: 'Maxim',
-      actorName: 'Lan Le',
+      actorName: 'Lan Le',      ado: mockAdo,
     })).rejects.toMatchObject({ status: 409 });
     expect(mockUpdate).not.toHaveBeenCalled();
   });
@@ -259,9 +321,70 @@ describe('confirmIncidentProposal', () => {
       proposalId: PROPOSAL_ID,
       userId: 'user-2',
       project: 'Maxim',
-      actorName: 'Other',
+      actorName: 'Other',      ado: mockAdo,
     })).rejects.toMatchObject({ status: 404 });
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('confirmIncidentProposal for an Azure DevOps ticket', () => {
+  it('creates the Production Issue with the project default assignee and marks the proposal applied', async () => {
+    dbState.rows = [adoRow()];
+    const createProductionIssueWorkItem = jest.fn().mockResolvedValue({
+      id: 63200,
+      url: 'https://dev.azure.com/amergis/MaxView/_workitems/edit/63200',
+    });
+    mockAdo.mockResolvedValue({ createProductionIssueWorkItem });
+
+    const proposal = await confirmIncidentProposal({
+      threadId: THREAD_ID,
+      proposalId: PROPOSAL_ID,
+      userId: 'user-1',
+      project: 'Maxim',
+      actorName: 'Lan Le',
+      ado: mockAdo,
+    });
+
+    expect(createProductionIssueWorkItem).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Timecard PDF fails',
+      assignedTo: 'Default Person',
+    }));
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(proposal).toMatchObject({
+      status: 'applied',
+      adoWorkItem: { id: 63200, url: 'https://dev.azure.com/amergis/MaxView/_workitems/edit/63200' },
+    });
+    expect(dbState.updates[0]).toMatchObject({ status: 'applied', decidedBy: 'user-1' });
+  });
+
+  it('saves the error and marks the proposal failed when Azure DevOps rejects the ticket', async () => {
+    dbState.rows = [adoRow()];
+    mockAdo.mockResolvedValue({
+      createProductionIssueWorkItem: jest.fn().mockRejectedValue(new Error('TF401019: work item type not found')),
+    });
+
+    const proposal = await confirmIncidentProposal({
+      threadId: THREAD_ID,
+      proposalId: PROPOSAL_ID,
+      userId: 'user-1',
+      project: 'Maxim',
+      actorName: 'Lan Le',
+      ado: mockAdo,
+    });
+
+    expect(proposal).toMatchObject({ status: 'failed', error: 'TF401019: work item type not found', adoWorkItem: null });
+    expect(dbState.updates[0]).toMatchObject({ status: 'failed' });
+  });
+
+  it('keeps a created ticket in the list so its link stays visible', async () => {
+    dbState.rows = [
+      adoRow({ id: 'ticket', status: 'applied', adoWorkItem: { id: 63200, url: 'https://x/63200' } }),
+      adoRow({ id: 'old-draft', status: 'applied', adoWorkItem: null }),
+    ];
+
+    const proposals = await listIncidentProposals(THREAD_ID, 'user-1', 'Maxim');
+
+    expect(proposals.map((proposal) => proposal.id)).toEqual(['ticket']);
   });
 });
 
