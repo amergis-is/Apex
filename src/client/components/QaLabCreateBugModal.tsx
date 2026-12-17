@@ -7,7 +7,7 @@ import {
   QA_LAB_BUG_MAX_TITLE_LENGTH,
   type QaLabWorkItemBug,
 } from '../../shared/types/qaLab';
-import { useCreateWorkItemBug } from '../hooks/useQaLab';
+import { useCreateWorkItemBug, useQaLabAssignableUsers } from '../hooks/useQaLab';
 import styles from './QaLabCreateBugModal.module.css';
 
 export interface QaLabCreateBugModalProps {
@@ -36,6 +36,7 @@ export const QaLabCreateBugModal: React.FC<QaLabCreateBugModalProps> = ({
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [assignedTo, setAssignedTo] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export const QaLabCreateBugModal: React.FC<QaLabCreateBugModalProps> = ({
   const successHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const mutation = useCreateWorkItemBug(project, workItemId);
+  const assignableUsers = useQaLabAssignableUsers(project);
   const isPending = mutation.isPending;
 
   useEffect(() => {
@@ -166,6 +168,7 @@ export const QaLabCreateBugModal: React.FC<QaLabCreateBugModalProps> = ({
       const bug = await mutation.mutateAsync({
         title: trimmedTitle,
         description,
+        assignedTo: assignedTo || undefined,
         files,
       });
       setCreatedBug(bug);
@@ -322,6 +325,39 @@ export const QaLabCreateBugModal: React.FC<QaLabCreateBugModalProps> = ({
                   disabled={isPending}
                   {...{ 'data-testid': 'qa-lab-create-bug-description' }}
                 />
+              </div>
+
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="qa-lab-create-bug-assignee">
+                  Assign to <span className={styles.optional}>(optional)</span>
+                </label>
+                <select
+                  id="qa-lab-create-bug-assignee"
+                  className={styles.input}
+                  value={assignedTo}
+                  onChange={(event) => setAssignedTo(event.target.value)}
+                  disabled={isPending}
+                  {...{ 'data-testid': 'qa-lab-create-bug-assignee' }}
+                >
+                  <option value="">Unassigned</option>
+                  {(assignableUsers.data?.users ?? []).map((user) => (
+                    <option key={user.email} value={user.email}>
+                      {user.name}
+                    </option>
+                  ))}
+                </select>
+                {assignableUsers.isLoading && (
+                  <p className={styles.fileError} aria-live="polite">Loading people…</p>
+                )}
+                {assignableUsers.isError && (
+                  <p
+                    className={styles.fileError}
+                    role="status"
+                    {...{ 'data-testid': 'qa-lab-create-bug-assignee-error' }}
+                  >
+                    Could not load people. You can still create the Bug unassigned.
+                  </p>
+                )}
               </div>
 
               <div

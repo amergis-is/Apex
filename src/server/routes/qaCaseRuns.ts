@@ -4,6 +4,7 @@ import { requirePermission, requireProjectAccess } from '../middleware/rbac';
 import { getDisplayName, getUserId } from '../utils/requestUser';
 import { adoWriteForRequest, isAdoUserAuthError } from '../services/adoFactory';
 import { AdoTestSuiteConflictError, getLatestAdoTestSuite } from '../services/adoTestCaseSuiteService';
+import { AzureDevOpsService } from '../services/azureDevOps';
 import { QaCaseNotFoundError } from '../services/qaCaseRegenerationService';
 import {
   MAX_RUN_ATTACHMENT_BYTES,
@@ -154,10 +155,49 @@ router.delete(`${RUN_PATH}/attachments/:fileId`, requirePermission('interviews:m
   }
 });
 
+/**
+ * QA Lab: people a Bug can be assigned to, the members of every team in the
+ * selected Azure DevOps project.
+ */
+router.get('/work-items/assignable-users', requirePermission('planning:qa'), async (req, res, next) => {
+  try {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim() : '';
+    if (!project) {
+      res.status(400).json({ error: 'A project query parameter is required' });
+      return;
+    }
+    if (project.toLowerCase() === 'apex') {
+      res.json({ users: [] });
+      return;
+    }
+
+    res.json({ users: await new AzureDevOpsService(project).listProjectAssignableUsers() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Azure DevOps refused the request for a reason the tester can read, such as an assignee it does not accept. */
+function isAdoRejection(err: unknown): err is Error {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { statusCode?: number }).statusCode ?? (err as { status?: number }).status;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 401 && status !== 403;
+}
+
 router.post(`${RUN_PATH}/bug`, requirePermission('interviews:manage'), async (req, res, next) => {
   try {
-    res.status(201).json(await createRunBug(req.params.suiteId, req.params.localCaseId, await runAdo(req)));
+    const body = (req.body ?? {}) as { assignedTo?: unknown };
+    res.status(201).json(await createRunBug(
+      req.params.suiteId,
+      req.params.localCaseId,
+      await runAdo(req),
+      { assignedTo: body.assignedTo },
+    ));
   } catch (err) {
+    if (isAdoRejection(err)) {
+      res.status(422).json({ error: err.message });
+      return;
+    }
     sendRunError(err, res, next);
   }
 });
@@ -247,7 +287,11 @@ router.post(
         return;
       }
 
-      const body = (req.body ?? {}) as { title?: unknown; description?: unknown };
+      const body = (req.body ?? {}) as {
+        title?: unknown;
+        description?: unknown;
+        assignedTo?: unknown;
+      };
       const title = typeof body.title === 'string' ? body.title.trim() : '';
       if (title.length === 0 || title.length > 255) {
         res.status(400).json({ error: 'Title must be between 1 and 255 characters' });
@@ -259,6 +303,12 @@ router.post(
         res.status(400).json({ error: `Description must be at most ${MAX_RUN_COMMENT_LENGTH} characters` });
         return;
       }
+
+      if (body.assignedTo !== undefined && typeof body.assignedTo !== 'string') {
+        res.status(400).json({ error: 'Assignee must be a string' });
+        return;
+      }
+      const assignedTo = typeof body.assignedTo === 'string' ? body.assignedTo.trim() : '';
 
       const uploadedFiles = (req.files as Express.Multer.File[] | undefined) ?? [];
       for (const file of uploadedFiles) {
@@ -281,6 +331,7 @@ router.post(
           parentId: workItemId,
           title,
           description: rawDescription,
+          ...(assignedTo ? { assignedTo } : {}),
           files,
         });
         console.info('qa-lab.work-item-bug.created', {

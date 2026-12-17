@@ -160,12 +160,24 @@ export interface QaLabWorkItemSummary {
   title: string;
   state: string;
   workItemType: string;
+  /** Display name of the person the item is assigned to. Null when unassigned. */
+  assignedTo?: string | null;
 }
 
 export interface QaLabWorkItemList {
   items: QaLabWorkItemSummary[];
   /** True when Azure DevOps returned its 20,000-item cap and older items were left out. */
   truncated: boolean;
+}
+
+/** A person a Bug can be assigned to. `email` is the Azure DevOps unique name. */
+export interface QaLabAssignableUser {
+  name: string;
+  email: string;
+}
+
+export interface QaLabAssignableUsers {
+  users: QaLabAssignableUser[];
 }
 
 export interface QaAdoGenerationItem {
