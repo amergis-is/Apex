@@ -858,59 +858,6 @@ function App() {
   if (!isAuthenticated) return <Login />;
   if (devAccessDenied) return <DevEnvAccessDenied onLogout={() => { void handleLogout(); }} />;
 
-  const isDesktopApp = typeof window !== 'undefined'
-    && Boolean((window as Window & { apexDesktop?: unknown }).apexDesktop);
-
-  if (isDesktopApp) {
-    return (
-      <ErrorBoundary FallbackComponent={ViewErrorFallback}>
-        <NotificationWrapper can={can}>
-          <div className="app">
-            <div className="agent-home-keepalive">
-              <AgentHome
-                selectedProject={selectedProject}
-                isActive
-                onHomeViewChange={handleHomeViewChange}
-                onRestoreThread={handleRestoreHomeThread}
-              />
-              {/* data-testid-exempt — ChatAgentPanel API has no data-testid prop */}
-              <ChatAgentPanel
-                thread={projectScopedActiveThread}
-                activeThreadId={projectScopedActiveThread?.id ?? null}
-                isLoadingThread={
-                  Boolean(activeThreadId)
-                  && activeThreadProject === selectedProject
-                  && (isFetchingActiveThread || !projectScopedActiveThread)
-                }
-                isOpen
-                onClose={() => setChatOpen(false)}
-                onNewChat={handleStartPanelChat}
-                onSelectThread={(id) => {
-                  setActiveThreadId(id || null);
-                  setActiveThreadProject(id ? selectedProject : null);
-                  syncHomeThreadUrl(id || null);
-                }}
-                selectedProject={selectedProject}
-                canStartNewChat={!!panelRepo && !isLoadingSkillRepos && !startChat.isPending}
-                isStartingNewChat={startChat.isPending}
-                newChatError={
-                  startChat.error?.message
-                  ?? (firstMessageError?.threadId === activeThreadId
-                    ? firstMessageError.message
-                    : undefined)
-                }
-                onClearNewChatError={() => setFirstMessageError(null)}
-                launchedFromHome
-                selectedSkillSettingsId={selectedSkillSettingsId}
-              />
-            </div>
-          </div>
-          <ToastContainer />
-        </NotificationWrapper>
-      </ErrorBoundary>
-    );
-  }
-
   if (currentView === 'project-selector') {
     // Restricted users never see the project picker — show a brief loader while redirecting.
     if (!permissionsLoaded) {
