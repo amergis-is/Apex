@@ -293,7 +293,7 @@ export async function launchCursorContainerCli(input: {
   const jobName = requireEnv('CURSOR_CONTAINER_JOB_NAME');
   const resourceGroup = requireEnv('CURSOR_CONTAINER_JOB_RESOURCE_GROUP');
   const image = requireEnv('CURSOR_CONTAINER_JOB_IMAGE');
-  const adoCredential = await adoCredentialIfConfigured();
+  const adoCredential = await adoCredentialIfConfigured(process.env, { forceRefresh: true });
   if (!adoCredential) {
     throw new Error('Azure DevOps is not configured on this server: set ADO_PAT, or ADO_AUTH_MODE for a managed identity.');
   }

@@ -93,9 +93,11 @@ async function fetchBearer(
 
 async function bearerToken(
   mode: Exclude<AdoAuthMode, 'pat'>,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
+  forceRefresh = false,
 ): Promise<string> {
   if (
+    !forceRefresh &&
     cachedToken &&
     cachedToken.expiresOnMs - Date.now() > REFRESH_BEFORE_EXPIRY_MS
   ) {
@@ -117,8 +119,16 @@ async function bearerToken(
  */
 export type AdoCredential = { kind: 'pat'; pat: string } | { kind: 'bearer'; token: string };
 
+export interface AdoCredentialOptions {
+  /** Bypass the in-memory token cache and fetch a fresh Entra token (used before launching long-lived containers). */
+  forceRefresh?: boolean;
+}
+
 /** The credential for one request. In `pat` mode a missing PAT throws, so an empty credential is never sent. */
-export async function adoCredential(env: NodeJS.ProcessEnv = process.env): Promise<AdoCredential> {
+export async function adoCredential(
+  env: NodeJS.ProcessEnv = process.env,
+  options: AdoCredentialOptions = {},
+): Promise<AdoCredential> {
   const mode = adoAuthMode(env);
   if (mode === 'pat') {
     const pat = (env.ADO_PAT ?? '').trim();
@@ -129,7 +139,7 @@ export async function adoCredential(env: NodeJS.ProcessEnv = process.env): Promi
     }
     return { kind: 'pat', pat };
   }
-  return { kind: 'bearer', token: await bearerToken(mode, env) };
+  return { kind: 'bearer', token: await bearerToken(mode, env, options.forceRefresh === true) };
 }
 
 function headerFor(credential: AdoCredential): string {
@@ -148,10 +158,11 @@ export async function adoAuthorizationHeader(env: NodeJS.ProcessEnv = process.en
  * an empty result or a clearer error instead of failing. Token-request failures still throw.
  */
 export async function adoCredentialIfConfigured(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  options: AdoCredentialOptions = {},
 ): Promise<AdoCredential | null> {
   try {
-    return await adoCredential(env);
+    return await adoCredential(env, options);
   } catch (error) {
     if (error instanceof AdoAuthConfigError) return null;
     throw error;

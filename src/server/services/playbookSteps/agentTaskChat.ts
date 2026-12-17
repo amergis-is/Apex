@@ -1,14 +1,14 @@
 /**
- * The interactive side of the `cursor-agent` step (the Agent task).
+ * The `interactive-agent` step type (human-in-the-loop Agent task).
  *
- * An Agent task whose Skill declares `skill-type: interactive` does not run on its own. The step
- * opens one thread, parks, and stays parked while the assignee chats. Each turn is its own agent
- * run on that thread. A finished turn updates the proposal and does not resume the Playbook. The
- * step completes only when the assignee approves a proposal that passes both checks.
+ * Unlike autonomous `cursor-agent` steps (which run on the isolated V2 document worker), an
+ * `interactive-agent` step opens one thread on `ai-runs-interactive`, parks, and stays parked
+ * while the assignee chats through the shared Chat Harness. Each turn is its own agent run on that
+ * thread. A finished turn updates the proposal and does not resume the Playbook. The step completes
+ * only when the assignee approves a proposal that passes its checks.
  *
- * `executeCursorAgentStep` decides the mode from the pinned Skill and calls `startAgentTaskChat`.
- * Every later call here finds its step by the draft kept on the row, so an autonomous task that
- * shares the step type is never touched.
+ * Every later call here finds its step by the draft kept on the row, so an autonomous `cursor-agent`
+ * step is never touched.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';

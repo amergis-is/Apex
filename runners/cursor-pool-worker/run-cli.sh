@@ -47,9 +47,17 @@ git config --global credential.useHttpPath true
 # only authenticates the push.
 git config --global user.email "${AGENT_AUTHOR_EMAIL:-apex-cloud-agent@local}"
 git config --global user.name "${AGENT_AUTHOR_NAME:-Apex Cloud Agent}"
-# A managed-identity token is sent as a header on each git request. A PAT goes through the credential helper.
+# A managed-identity token is sent as a host-scoped header only on Azure DevOps git requests
+# (never globally, so GitHub submodules or other HTTPS hosts never receive the Entra token).
+# A PAT goes through the credential helper.
 if [ -n "${ADO_BEARER_TOKEN:-}" ]; then
-  git config --global http.extraHeader "Authorization: Bearer ${ADO_BEARER_TOKEN}"
+  git config --global "http.https://dev.azure.com/.extraHeader" "Authorization: Bearer ${ADO_BEARER_TOKEN}"
+  repo_host="$(printf '%s' "${REPO_URL}" | sed -nE 's#^https://([^/@]+)(/.*)?$#\1#p')"
+  case "${repo_host}" in
+    *.dev.azure.com|*.visualstudio.com)
+      git config --global "http.https://${repo_host}/.extraHeader" "Authorization: Bearer ${ADO_BEARER_TOKEN}"
+      ;;
+  esac
 fi
 
 emit_activity() {

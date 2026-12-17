@@ -678,6 +678,11 @@ router.post(
   '/plan-subgraph',
   requirePermission('playbooks:author'),
   async (req: Request, res: Response): Promise<void> => {
+    if (requestProjectsDisagree(req)) {
+      res.status(400).json({ error: 'Project in the query string and request body do not match.' });
+      return;
+    }
+    const project = resolveRequestProject(req);
     const body = (req.body ?? {}) as {
       project?: unknown;
       definitionId?: unknown;
@@ -685,7 +690,7 @@ router.post(
       graph?: unknown;
       selectedNodeId?: unknown;
     };
-    if (!isNonBlankString(body.project)) {
+    if (!isNonBlankString(project)) {
       res.status(400).json({ error: 'project is required' });
       return;
     }
@@ -717,7 +722,6 @@ router.post(
       return;
     }
 
-    const project = body.project;
     const definitionId = body.definitionId;
     try {
       // Confirms the definition belongs to this project before the planner runs.

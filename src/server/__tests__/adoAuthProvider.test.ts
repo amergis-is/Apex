@@ -138,6 +138,24 @@ describe('adoAuthorizationHeader in managed_identity mode', () => {
     expect(mockGetToken).toHaveBeenCalledTimes(2);
   });
 
+  it('fetches a fresh token when forceRefresh is true even if the cached token is still valid', async () => {
+    const env = { ADO_AUTH_MODE: 'managed_identity' };
+    mockGetToken.mockResolvedValueOnce({
+      token: 'cached-token',
+      expiresOnTimestamp: Date.now() + HOUR_MS,
+    });
+    mockGetToken.mockResolvedValueOnce({
+      token: 'forced-fresh-token',
+      expiresOnTimestamp: Date.now() + HOUR_MS,
+    });
+    expect(await adoCredential(env)).toEqual({ kind: 'bearer', token: 'cached-token' });
+    expect(await adoCredential(env, { forceRefresh: true })).toEqual({
+      kind: 'bearer',
+      token: 'forced-fresh-token',
+    });
+    expect(mockGetToken).toHaveBeenCalledTimes(2);
+  });
+
   it('shares one token request between concurrent callers', async () => {
     mockGetToken.mockResolvedValue({
       token: 'shared',

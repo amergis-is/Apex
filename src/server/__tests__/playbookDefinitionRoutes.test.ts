@@ -699,6 +699,16 @@ describe('Item #10 prompt-to-subgraph planner route', () => {
     expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
   });
 
+  it('rejects mismatched query and body projects (BOLA guard)', async () => {
+    const res = await request(buildApp())
+      .post(`/api/playbooks/plan-subgraph?project=${PROJECT}`)
+      .send({ ...body, project: 'OtherProject' });
+
+    expect(res.status).toBe(400);
+    expect(getDefinitionDetail).not.toHaveBeenCalled();
+    expect(mockPlanPlaybookSubgraph).not.toHaveBeenCalled();
+  });
+
   it('answers 502 with the planner message when no usable plan comes back', async () => {
     const { PlaybookPlannerError } = jest.requireMock('../services/playbookSubgraphPlannerService');
     mockPlanPlaybookSubgraph.mockRejectedValue(new PlaybookPlannerError('No plan.'));

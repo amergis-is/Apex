@@ -20,11 +20,9 @@ jest.mock('../services/featureFlagService', () => ({
   isFeatureEnabled: (...a: unknown[]) => isFeatureEnabled(...a),
 }));
 
-const admitInteractiveTurn = jest.fn();
-jest.mock('../services/durableInteractiveTurnService', () => ({
-  durableInteractiveTurnService: {
-    admit: (...a: unknown[]) => admitInteractiveTurn(...a),
-  },
+const routeBackgroundWorkflow = jest.fn();
+jest.mock('../services/backgroundWorkflowRouter', () => ({
+  routeBackgroundWorkflow: (...a: unknown[]) => routeBackgroundWorkflow(...a),
 }));
 
 const getSkillConfig = jest.fn();
@@ -190,26 +188,28 @@ describe('any other Skill runs the agent on its own, as before', () => {
     expect(createThread.mock.calls[0][1].freeformContext).toBe(expected);
   });
 
-  it('hands the same prompt to ai-runs-interactive when V2 transport is enabled', async () => {
+  it('hands the same prompt to the isolated V2 document worker when V2 transport is enabled', async () => {
     isFeatureEnabled.mockResolvedValue(true);
-    admitInteractiveTurn.mockResolvedValue({
-      turnId: 'turn-1',
-      runId: 'v2-run-1',
-      status: 'queued',
-      interactiveClass: 'agentic',
+    prepareBackgroundWorkflowTurn.mockResolvedValue({
+      prompt: 'Summarise the failure.',
+      skillPath: AUTONOMOUS_PATH,
+      skillContent: 'body',
+      model: 'claude-4',
     });
+    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
 
     await executeCursorAgentStep(context({ skillPath: AUTONOMOUS_PATH, prompt: 'Summarise the failure.' }));
 
     expect(enqueue).not.toHaveBeenCalled();
-    expect(admitInteractiveTurn).toHaveBeenCalledWith(
+    expect(routeBackgroundWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({
         workflowClass: 'playbook-step',
         threadId: 'thread-1',
-        text: 'Summarise the failure.',
-        hidden: true,
       }),
     );
+    const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
+    expect(prepareBackgroundWorkflowTurn).toHaveBeenCalledWith('thread-1', 'Summarise the failure.');
+    expect(prepared.prompt).toBe('Summarise the failure.');
   });
 
   it('runs on its own when no Skill is named (the default is non-interactive)', async () => {

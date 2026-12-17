@@ -230,6 +230,14 @@
   text-align: center;
 }
 
+.cursorHarnessWrap {
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+
 .chatMessage {
   display: flex;
   flex-direction: column;

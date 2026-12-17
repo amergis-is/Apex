@@ -191,6 +191,7 @@ export function placeableSuitePaths(suites: TestSuite[]): QaAdoTestSuiteOption[]
 
 export class AzureDevOpsService {
   private connectionOptions: { bearerToken?: string; socketTimeout: number };
+  private perUserClient: azdev.WebApi | null = null;
   private organization: string;
   private project: string;
   private areaPath: string;
@@ -230,8 +231,18 @@ export class AzureDevOpsService {
     };
   }
 
-  /** A client for one call. The credential is resolved on each call; see adoConnection. */
-  private api(): Promise<azdev.WebApi> {
+  /**
+   * Returns a WebApi client that reuses VsoClient's resource-location cache.
+   * Per-user bearer tokens are cached on this instance for the lifetime of the request;
+   * server credentials are cached in `adoConnection` and rotate automatically on Entra refresh.
+   */
+  private async api(): Promise<azdev.WebApi> {
+    if (this.connectionOptions.bearerToken) {
+      if (!this.perUserClient) {
+        this.perUserClient = await adoConnection(this.organization, this.connectionOptions);
+      }
+      return this.perUserClient;
+    }
     return adoConnection(this.organization, this.connectionOptions);
   }
 

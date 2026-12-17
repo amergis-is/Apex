@@ -352,6 +352,8 @@ export interface PlaybookStepActivityEntry {
 export interface PlaybookStepActivity {
   stepRunId: string;
   status: PlaybookStepRunStatus;
+  /** The chat thread backing this agent step, used by the live Chat Harness viewer/composer. */
+  threadId?: string | null;
   agentRun: {
     status: string;
     phase: string | null;

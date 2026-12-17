@@ -22,16 +22,20 @@ jest.mock('../services/adoAuthProvider', () => ({
   adoCredential: (...args: unknown[]) => mockAdoCredential(...args),
 }));
 
-import { adoConnection } from '../services/adoConnection';
+import { adoConnection, resetAdoConnectionCache } from '../services/adoConnection';
 
 describe('adoConnection', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAdoConnectionCache();
   });
 
-  it('builds a PAT handler from the server credential by default', async () => {
+  it('builds a PAT handler from the server credential by default and caches the client', async () => {
     mockAdoCredential.mockResolvedValue({ kind: 'pat', pat: 'secret' });
-    await adoConnection('https://dev.azure.com/org', { socketTimeout: 30000 });
+    const first = await adoConnection('https://dev.azure.com/org', { socketTimeout: 30000 });
+    const second = await adoConnection('https://dev.azure.com/org', { socketTimeout: 30000 });
+    expect(first).toBe(second);
+    expect(mockWebApi).toHaveBeenCalledTimes(1);
     expect(mockPat).toHaveBeenCalledWith('secret');
     expect(mockWebApi).toHaveBeenCalledWith(
       'https://dev.azure.com/org',
@@ -40,15 +44,27 @@ describe('adoConnection', () => {
     );
   });
 
-  it('builds a bearer handler from the managed-identity credential', async () => {
-    mockAdoCredential.mockResolvedValue({ kind: 'bearer', token: 'mi-token' });
-    await adoConnection('https://dev.azure.com/org');
-    expect(mockBearer).toHaveBeenCalledWith('mi-token');
+  it('rebuilds the cached server client when the bearer token rotates', async () => {
+    mockAdoCredential.mockResolvedValueOnce({ kind: 'bearer', token: 'mi-token-1' });
+    mockAdoCredential.mockResolvedValueOnce({ kind: 'bearer', token: 'mi-token-1' });
+    mockAdoCredential.mockResolvedValueOnce({ kind: 'bearer', token: 'mi-token-2' });
+
+    const first = await adoConnection('https://dev.azure.com/org');
+    const second = await adoConnection('https://dev.azure.com/org');
+    const third = await adoConnection('https://dev.azure.com/org');
+
+    expect(first).toBe(second);
+    expect(third).not.toBe(first);
+    expect(mockWebApi).toHaveBeenCalledTimes(2);
+    expect(mockBearer).toHaveBeenCalledWith('mi-token-1');
+    expect(mockBearer).toHaveBeenCalledWith('mi-token-2');
     expect(mockPat).not.toHaveBeenCalled();
   });
 
-  it('uses a per-user bearer token in place of the server credential', async () => {
-    await adoConnection('https://dev.azure.com/org', { bearerToken: 'user-token' });
+  it('uses a per-user bearer token in place of the server credential without polluting the global cache', async () => {
+    const first = await adoConnection('https://dev.azure.com/org', { bearerToken: 'user-token' });
+    const second = await adoConnection('https://dev.azure.com/org', { bearerToken: 'user-token' });
+    expect(first).not.toBe(second);
     expect(mockBearer).toHaveBeenCalledWith('user-token');
     expect(mockAdoCredential).not.toHaveBeenCalled();
   });
