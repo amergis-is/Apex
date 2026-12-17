@@ -5,6 +5,7 @@ import {
   MAX_RUN_ATTACHMENTS,
   MAX_RUN_COMMENT_LENGTH,
   multiline,
+  parseBugAssignee,
 } from './qaCaseRunService';
 
 const MAX_BUG_TITLE_LENGTH = 255;
@@ -52,6 +53,8 @@ export async function createWorkItemBug(
     parentId: number;
     title: string;
     description: string;
+    /** Email of the person to assign the Bug to. Omit to leave it unassigned. */
+    assignedTo?: unknown;
     files: Array<{ fileName: string; content: Buffer }>;
   },
 ): Promise<QaLabWorkItemBug> {
@@ -75,6 +78,11 @@ export async function createWorkItemBug(
     throw new QaWorkItemBugInputError(
       `Description must be at most ${MAX_RUN_COMMENT_LENGTH} characters`,
     );
+  }
+
+  const { assignedTo, error: assigneeError } = parseBugAssignee(input.assignedTo);
+  if (assigneeError) {
+    throw new QaWorkItemBugInputError(assigneeError);
   }
 
   if (input.files.length > MAX_RUN_ATTACHMENTS) {
@@ -127,6 +135,7 @@ export async function createWorkItemBug(
       reproStepsHtml,
       parentId: input.parentId,
       areaPath: parent.areaPath,
+      ...(assignedTo ? { assignedTo } : {}),
       attachments,
     });
   } catch (err) {

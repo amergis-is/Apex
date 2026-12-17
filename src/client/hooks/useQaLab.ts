@@ -17,6 +17,7 @@ import type {
   QaLabNewPlacementApproval,
   QaLabPublishedCase,
   QaLabRunPublishResult,
+  QaLabAssignableUsers,
   QaLabWorkItemBug,
   QaLabWorkItemList,
   QaLabWorkItemTestCases,
@@ -38,6 +39,20 @@ export function useQaLabWorkItems(project: string | null) {
       ),
     enabled: isAdoProject,
     staleTime: 60_000,
+  });
+}
+
+/** People a Bug in the selected project can be assigned to. */
+export function useQaLabAssignableUsers(project: string | null, enabled = true) {
+  const isAdoProject = !!project && project.toLowerCase() !== 'apex';
+  return useQuery<QaLabAssignableUsers>({
+    queryKey: ['qa-lab', 'assignable-users', project],
+    queryFn: () =>
+      apiFetch(
+        `/api/interviews/work-items/assignable-users?project=${encodeURIComponent(project ?? '')}`,
+      ),
+    enabled: enabled && isAdoProject,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -354,8 +369,12 @@ export function useCaseRunActions(suiteId: string, localCaseId: string) {
     mutationFn: (attachmentId) => apiFetch(`${url}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' }),
     onSettled,
   });
-  const createBug = useMutation<QaLabCaseRun, Error, void>({
-    mutationFn: () => apiFetch(`${url}/bug`, { method: 'POST' }),
+  const createBug = useMutation<QaLabCaseRun, Error, { assignedTo?: string } | void>({
+    mutationFn: (options) => apiFetch(`${url}/bug`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options && options.assignedTo ? { assignedTo: options.assignedTo } : {}),
+    }),
     onSettled,
   });
   const publish = useMutation<QaLabCaseRun, Error, void>({
@@ -436,12 +455,15 @@ export function useCreateWorkItemBug(project: string, workItemId: number) {
   return useMutation<
     QaLabWorkItemBug,
     QaLabCreateBugError,
-    { title: string; description: string; files: File[] }
+    { title: string; description: string; assignedTo?: string; files: File[] }
   >({
-    mutationFn: async ({ title, description, files }) => {
+    mutationFn: async ({ title, description, assignedTo, files }) => {
       const form = new FormData();
       form.append('title', title);
       form.append('description', description);
+      if (assignedTo) {
+        form.append('assignedTo', assignedTo);
+      }
       for (const file of files) {
         form.append('files', file);
       }
