@@ -1,4 +1,4 @@
-﻿-- Up Migration
+-- Up Migration
 
 ALTER TABLE incident_triage_proposals
   ADD COLUMN IF NOT EXISTS ado_issue JSONB,

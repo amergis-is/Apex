@@ -74,8 +74,9 @@ export const IncidentAssistantProposals: React.FC<IncidentAssistantProposalsProp
       <ol className={styles.list}>
         {proposals.map((proposal) => {
           const testId = `incident-assistant-proposal-${proposal.id}`;
-          const isTicket = proposal.adoIssue !== null;
-          const isCreated = proposal.status === 'applied' && proposal.adoWorkItem !== null;
+          const isTicket = Boolean(proposal.adoIssue);
+          const isCreated = proposal.status === 'applied' && Boolean(proposal.adoWorkItem);
+          const isDone = proposal.status === 'applied' || proposal.status === 'discarded';
           return (
             <li key={proposal.id} className={styles.card} {...{ 'data-testid': testId }}>
               <span className={styles.kind}>{isTicket ? 'Azure DevOps ticket' : 'ServiceNow change'}</span>
@@ -99,7 +100,7 @@ export const IncidentAssistantProposals: React.FC<IncidentAssistantProposalsProp
                   {proposal.error}
                 </p>
               )}
-              {!isCreated && (
+              {!isDone && (
                 <div className={styles.cardActions}>
                   <button
                     type="button"
