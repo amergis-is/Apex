@@ -30,11 +30,11 @@ import type {
 } from '../../../shared/types/platformAdmin';
 import type { FeatureFlagWithRules } from '../../../shared/types/featureFlags';
 
-const mockUseFeatureFlag = jest.fn(() => false);
+const mockUseFeatureFlag = jest.fn((_key?: string): boolean => false);
 const mockUseAppShell = jest.fn(() => ({ selectedProject: 'MaxView', isSuperAdmin: true }));
 
 jest.mock('../../hooks/useFeatureFlags', () => ({
-  useFeatureFlag: () => mockUseFeatureFlag(),
+  useFeatureFlag: (key?: string) => mockUseFeatureFlag(key),
   useFeatureFlags: () => ({ flags: {}, isLoading: false }),
 }));
 
@@ -44,6 +44,10 @@ jest.mock('../../hooks/useAppShell', () => ({
 
 jest.mock('../ObservabilityWorkspace', () => ({
   ObservabilityWorkspace: () => <div data-testid="observability-workspace">workspace</div>,
+}));
+
+jest.mock('../PlatformAdminUserFeedback', () => ({
+  PlatformAdminUserFeedback: () => <div data-testid="user-feedback-admin">user feedback</div>,
 }));
 
 jest.mock('../UserMenu', () => ({
@@ -695,5 +699,44 @@ describe('PlatformAdmin observability tab', () => {
     await user.click(screen.getByTestId('platform-admin-tab-observability'));
     expect(screen.getByTestId('platform-admin-panel-observability')).toBeInTheDocument();
     expect(screen.getByTestId('observability-workspace')).toBeInTheDocument();
+  });
+});
+
+describe('PlatformAdmin user feedback tab', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseFeatureFlag.mockImplementation((key) => key === 'user-feedback');
+    mockUseAppShell.mockReturnValue({ selectedProject: 'MaxView', isSuperAdmin: true });
+  });
+
+  it('hides the User Feedback tab and panel when the user-feedback flag is off', () => {
+    mockUseFeatureFlag.mockReturnValue(false);
+    setupPlatformAdmin();
+    expect(screen.queryByTestId('platform-admin-tab-user-feedback')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('user-feedback-admin')).not.toBeInTheDocument();
+  });
+
+  it('hides the User Feedback tab when the caller is not a Super Admin', () => {
+    mockUseAppShell.mockReturnValue({ selectedProject: 'MaxView', isSuperAdmin: false });
+    setupPlatformAdmin();
+    expect(screen.queryByTestId('platform-admin-tab-user-feedback')).not.toBeInTheDocument();
+  });
+
+  it('shows the tab for a Super Admin when the flag is on, without turning on Observability', () => {
+    setupPlatformAdmin();
+    expect(screen.getByTestId('platform-admin-tab-user-feedback')).toBeInTheDocument();
+    expect(screen.queryByTestId('platform-admin-tab-observability')).not.toBeInTheDocument();
+  });
+
+  it('opens the User Feedback panel when the tab is clicked', async () => {
+    const user = userEvent.setup();
+    setupPlatformAdmin();
+    expect(screen.queryByTestId('user-feedback-admin')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('platform-admin-tab-user-feedback'));
+
+    expect(screen.getByTestId('platform-admin-panel-user-feedback')).toBeInTheDocument();
+    expect(screen.getByTestId('user-feedback-admin')).toBeInTheDocument();
+    expect(screen.getByTestId('platform-admin-tab-user-feedback')).toHaveAttribute('aria-selected', 'true');
   });
 });

@@ -91,6 +91,7 @@ import type { DesignPlanFeature, DesignPlanHistoryEntry } from '../../shared/typ
 import type { QuickSkillPill, QuickMcpPill, InterviewSkillOption, PrototypeEngine } from '../../shared/types/projectSettings';
 import type { EffortLevel } from '../../shared/types/effort';
 import type { WorkflowMessageFeedbackSurface, WorkflowMessageRating } from '../../shared/types/workflowMessageFeedback';
+import type { UserFeedbackEventType } from '../../shared/types/userFeedback';
 import type {
   SkillRegressionCaseReason,
   SkillRegressionCaseStatus,
@@ -4426,6 +4427,45 @@ export const workflowMessageFeedback = pgTable('workflow_message_feedback', {
       (${t.surface} = 'interview' AND ${t.rating} IN ('up', 'down') AND ${t.comment} IS NULL)
       OR (${t.surface} = 'chat' AND ${t.rating} IN ('good', 'needs_improvement', 'bad'))
     )`,
+  ),
+}));
+
+/**
+ * User Feedback module (issue #335): one overall 1 to 5 rating plus an optional
+ * comment from the Agent Home prompt. Separate from the Apex Backlog and from
+ * per-message feedback.
+ */
+export const userFeedbackResponses = pgTable('user_feedback_responses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull()
+    .references(() => appUsers.oid, { onDelete: 'cascade' }),
+  rating: smallint('rating').notNull(),
+  comment: text('comment'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  createdIdx: index('idx_user_feedback_responses_created').on(t.createdAt),
+  ratingCreatedIdx: index('idx_user_feedback_responses_rating_created').on(t.rating, t.createdAt),
+  userCreatedIdx: index('idx_user_feedback_responses_user_created').on(t.userId, t.createdAt),
+  ratingCheck: check('user_feedback_responses_rating_check', sql`${t.rating} BETWEEN 1 AND 5`),
+  commentLengthCheck: check(
+    'user_feedback_responses_comment_length_check',
+    sql`${t.comment} IS NULL OR char_length(${t.comment}) <= 2000`,
+  ),
+}));
+
+/** Prompt events for the User Feedback module. Drives the 30-day rule and the response rate. */
+export const userFeedbackPromptEvents = pgTable('user_feedback_prompt_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull()
+    .references(() => appUsers.oid, { onDelete: 'cascade' }),
+  eventType: text('event_type').$type<UserFeedbackEventType>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  userTypeCreatedIdx: index('idx_user_feedback_prompt_events_user_type_created')
+    .on(t.userId, t.eventType, t.createdAt),
+  typeCheck: check(
+    'user_feedback_prompt_events_type_check',
+    sql`${t.eventType} IN ('shown', 'dismissed', 'submitted')`,
   ),
 }));
 
