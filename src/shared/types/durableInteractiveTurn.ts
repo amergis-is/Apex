@@ -114,6 +114,8 @@ export type FrozenHarnessSafety = Readonly<{
 export type FrozenHarnessSpec = Readonly<{
   area: HarnessAreaId;
   version: number;
+  /** Saved revision used to ground the turn. Never supplied by the model. */
+  productIntakeRevision?: number;
   operation?: 'summarize';
   toolAllowlist: ReadonlyArray<string>;
   customTools: ReadonlyArray<FrozenHarnessCustomTool>;
@@ -504,6 +506,8 @@ export function isFrozenHarnessSpec(value: unknown): value is FrozenHarnessSpec 
     isHarnessAreaId(value.area) &&
     Number.isSafeInteger(value.version) &&
     (value.version as number) > 0 &&
+    (value.productIntakeRevision === undefined ||
+      (value.area === 'product-intake' && Number.isSafeInteger(value.productIntakeRevision) && (value.productIntakeRevision as number) >= 0)) &&
     (value.operation === undefined || value.operation === 'summarize') &&
     Array.isArray(value.toolAllowlist) &&
     value.toolAllowlist.every(isNonEmptyString) &&

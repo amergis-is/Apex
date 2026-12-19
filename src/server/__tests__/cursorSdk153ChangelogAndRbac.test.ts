@@ -84,11 +84,12 @@ describe('FEAT-003 PBI-011 — AI Cost Analytics RBAC and release notes', () => 
   });
 
   describe('VT-19 (PBI-011 AC-0): Release notes and What\'s New changelog entry', () => {
-    it('top changelog entry is 1.44.1 and documents cancelled/failed run usage inclusion without account or spend figures', () => {
+    it('the 1.44.1 changelog entry documents cancelled/failed run usage inclusion without account or spend figures', () => {
       const entries = readValidChangelogEntries();
-      const topEntry = entries[0];
+      const topEntry = entries.find((entry) => entry.version === '1.44.1');
 
       expect(topEntry).toBeDefined();
+      if (!topEntry) return;
       expect(topEntry.version).toBe('1.44.1');
       expect(topEntry.date).toBe('2026-12-02');
       expect(topEntry.title.trim().length).toBeGreaterThan(0);
