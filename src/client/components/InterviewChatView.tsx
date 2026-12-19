@@ -39,6 +39,9 @@ import {
   useDeleteInterview,
 } from '../hooks/useInterviews';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { interviewLoadHttpStatus } from '../utils/interviewLoadStatus';
+import { CopyInterviewLinkButton } from './CopyInterviewLinkButton';
+import { InterviewUnavailableState } from './InterviewUnavailableState';
 import { BuildBriefReview } from './BuildBriefReview';
 import { InterviewBriefReview } from './InterviewBriefReview';
 import { SectionOwnerModal } from './SectionOwnerModal';
@@ -1161,7 +1164,11 @@ export const ExistingInterviewView: React.FC<{ id: string }> = ({ id }) => {
   const linkedContextLocationState =
     location.state as ExistingInterviewLocationState | null;
 
-  const { data: interview, isLoading, isError } = useInterview(id);
+  const { data: interview, isLoading, isError, error } = useInterview(id);
+  const copyInterviewLinkEnabled = useFeatureFlag(
+    'copy-interview-link',
+    interview?.project,
+  );
   const { projectRoles: interviewProjectRoles } = useMyPermissions(interview?.project);
   const isPlaybookInterview = Boolean(interview?.playbookRunId);
   const isBuildIntake = interview?.playbookProfileKey === BUILD_INTAKE_OPTION_KEY;
@@ -1579,7 +1586,13 @@ export const ExistingInterviewView: React.FC<{ id: string }> = ({ id }) => {
       </div>
     );
   }
-  if (isError || !interview) return <div className={styles.errorState}>Interview not found.</div>;
+  if (isError || !interview) {
+    const status = interviewLoadHttpStatus(error);
+    if (status === 403 || status === 404) {
+      return <InterviewUnavailableState />;
+    }
+    return <div className={styles.errorState}>Interview not found.</div>;
+  }
 
   const visibleMessages = messages.filter((m) =>
     !(m.role === 'user' && m.text === 'Begin.') &&
@@ -1949,6 +1962,23 @@ export const ExistingInterviewView: React.FC<{ id: string }> = ({ id }) => {
               )}
             </div>
           )}
+          {isAuthor && (() => {
+            // @feature-flag:copy-interview-link start winner=enabled
+            if (!copyInterviewLinkEnabled) {
+              // @feature-flag:copy-interview-link disabled-start
+              return null;
+              // @feature-flag:copy-interview-link disabled-end
+            }
+            // @feature-flag:copy-interview-link enabled-start
+            return (
+              <CopyInterviewLinkButton
+                interviewId={interview.id}
+                {...{ 'data-testid': 'copy-interview-link-btn' }}
+              />
+            );
+            // @feature-flag:copy-interview-link enabled-end
+            // @feature-flag:copy-interview-link end
+          })()}
         </div>
       </div>
 

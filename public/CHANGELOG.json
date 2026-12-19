@@ -1,7 +1,7 @@
 [
   {
-    "version": "1.45.0",
-    "date": "2026-12-17",
+    "version": "1.46.0",
+    "date": "2026-12-18",
     "title": "Request a Product",
     "changes": [
       {
@@ -23,6 +23,29 @@
       {
         "type": "improvement",
         "description": "Column headers in admin data grids are easier to read in dark themes"
+      }
+    ]
+  },
+  {
+    "version": "1.45.0",
+    "date": "2026-12-17",
+    "title": "Playbooks Part 4: Run Console, Loops, Teams Approvals, and Live Agent Harness",
+    "changes": [
+      {
+        "type": "feature",
+        "description": "Added the Playbook Run Console with live step inspection, per-run AI cost and token tracking, version overviews, and In Progress status labels"
+      },
+      {
+        "type": "feature",
+        "description": "Added Playbook burst admission queueing with per-project concurrency limits, SESE loop blocks (foreach, until, loop-end), and cross-team template showcase metadata"
+      },
+      {
+        "type": "feature",
+        "description": "Added per-playbook lifecycle notification rules, user subscriptions, and signed Teams Adaptive Card approve/reject actions"
+      },
+      {
+        "type": "improvement",
+        "description": "Restored Interactive Agent as its own Playbook step type, removed skill-type and output-kind fields, and connected Interactive Agent and Cursor Agent steps to the shared Chat Harness for live streaming, tool progress, and thought process inspection"
       }
     ]
   },

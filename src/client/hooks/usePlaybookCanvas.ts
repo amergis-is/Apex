@@ -4,10 +4,16 @@ import type {
   PlaybookDryRunResult,
   PlaybookGraph,
   PlaybookLayoutPositions,
+  PlaybookNotificationRule,
+  PlaybookNotificationRuleInput,
+  PlaybookRunLimits,
+  PlaybookRunLimitsView,
   PlaybookSkillOption,
+  PlaybookSubscriptionMode,
   PlaybookStepTypePaletteItem,
   PlaybookVersionLayout,
 } from '../../shared/types/playbook';
+import type { PlaybookStepTelemetry } from '../../shared/types/playbookTelemetry';
 import { PlaybookApiError } from './usePlaybookDefinitions';
 import { useDebouncedValue } from './useDebouncedValue';
 
@@ -114,6 +120,119 @@ export function usePlaybookVersionGraph(
       ),
     enabled: Boolean(project && definitionId && versionId && enabled),
     staleTime: 0,
+  });
+}
+
+/** Live and recent step counts for the dashboard canvas. Polls while enabled, so running counts stay current. */
+export function usePlaybookStepTelemetry(
+  project: string | undefined,
+  definitionId: string | null,
+  days: number,
+  enabled: boolean,
+) {
+  return useQuery<PlaybookStepTelemetry>({
+    queryKey: ['playbook-step-telemetry', project, definitionId, days],
+    queryFn: () =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId!)}/step-telemetry?project=${encodeURIComponent(project!)}&days=${days}`,
+      ),
+    enabled: Boolean(project && definitionId && enabled),
+    staleTime: 15_000,
+    refetchInterval: enabled ? 30_000 : false,
+  });
+}
+
+function notificationRulesQueryKey(project: string | undefined, definitionId: string | null) {
+  return ['playbook-notification-rules', project, definitionId] as const;
+}
+
+/** The lifecycle notification rules for one Playbook. */
+export function usePlaybookNotificationRules(project: string | undefined, definitionId: string | null) {
+  return useQuery<{ rules: PlaybookNotificationRule[] }>({
+    queryKey: notificationRulesQueryKey(project, definitionId),
+    queryFn: () =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId!)}/notification-rules?project=${encodeURIComponent(project!)}`,
+      ),
+    enabled: Boolean(project && definitionId),
+  });
+}
+
+/** Saves the whole rule list. The server replaces every rule for the Playbook. */
+export function useSavePlaybookNotificationRules(project: string, definitionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<{ rules: PlaybookNotificationRule[] }, PlaybookApiError, PlaybookNotificationRuleInput[]>({
+    mutationFn: (rules) =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId)}/notification-rules?project=${encodeURIComponent(project)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, rules }),
+        },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: notificationRulesQueryKey(project, definitionId) }),
+  });
+}
+
+function runLimitsQueryKey(project: string | undefined) {
+  return ['playbook-run-limits', project] as const;
+}
+
+/** Project-wide Playbook concurrency limits: the values in use, the built-in values, and usage. */
+export function usePlaybookRunLimits(project: string | undefined) {
+  return useQuery<PlaybookRunLimitsView>({
+    queryKey: runLimitsQueryKey(project),
+    queryFn: () => apiRequest(`/api/playbooks/limits?project=${encodeURIComponent(project!)}`),
+    enabled: Boolean(project),
+  });
+}
+
+/** Saves the project's limit overrides. A field left out of the body takes its built-in value. */
+export function useSavePlaybookRunLimits(project: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PlaybookRunLimitsView, PlaybookApiError, PlaybookRunLimits>({
+    mutationFn: (limits) =>
+      apiRequest(`/api/playbooks/limits?project=${encodeURIComponent(project)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(limits),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: runLimitsQueryKey(project) }),
+  });
+}
+
+function mutedDefinitionsQueryKey(project: string | undefined) {
+  return ['playbook-muted-definitions', project] as const;
+}
+
+/** The Playbooks the signed-in user muted in this project. */
+export function usePlaybookMutedDefinitions(project: string | undefined) {
+  return useQuery<{ mutedDefinitionIds: string[] }>({
+    queryKey: mutedDefinitionsQueryKey(project),
+    queryFn: () => apiRequest(`/api/playbooks/subscriptions?project=${encodeURIComponent(project!)}`),
+    enabled: Boolean(project),
+  });
+}
+
+/** Sets the signed-in user's watch or mute setting for one Playbook. */
+export function useSetPlaybookSubscription(project: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { definitionId: string; mode: PlaybookSubscriptionMode },
+    PlaybookApiError,
+    { definitionId: string; mode: PlaybookSubscriptionMode }
+  >({
+    mutationFn: ({ definitionId, mode }) =>
+      apiRequest(
+        `/api/playbooks/definitions/${encodeURIComponent(definitionId)}/subscription?project=${encodeURIComponent(project)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        },
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mutedDefinitionsQueryKey(project) }),
   });
 }
 

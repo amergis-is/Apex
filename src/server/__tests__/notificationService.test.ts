@@ -154,6 +154,48 @@ describe('createNotification', () => {
     );
   });
 
+  it('skips the Teams push when channels leaves out teams', async () => {
+    const { sendTeamsNotification } = jest.requireMock('../services/teamsBotService') as {
+      sendTeamsNotification: jest.Mock;
+    };
+    const row = makeNotificationRow();
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    const valuesMock = jest.fn().mockReturnValue({ returning: returningMock });
+    mockDb.insert.mockReturnValue({ values: valuesMock });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    await createNotification(
+      'user-1',
+      { type: 'background', title: 'In app only' },
+      { channels: ['in_app'] },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mockDb.insert).toHaveBeenCalledTimes(1);
+    expect(sendTeamsNotification).not.toHaveBeenCalled();
+  });
+
+  it('waits for the Teams result when the caller asks, and returns it', async () => {
+    const { sendTeamsNotification } = jest.requireMock('../services/teamsBotService') as {
+      sendTeamsNotification: jest.Mock;
+    };
+    sendTeamsNotification.mockResolvedValueOnce('not_installed');
+    const row = makeNotificationRow();
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    const valuesMock = jest.fn().mockReturnValue({ returning: returningMock });
+    mockDb.insert.mockReturnValue({ values: valuesMock });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    const created = await createNotification(
+      'user-1',
+      { type: 'background', title: 'Awaited' },
+      { channels: ['in_app', 'teams'], awaitTeams: true },
+    );
+
+    expect(sendTeamsNotification).toHaveBeenCalledTimes(1);
+    expect(created).toMatchObject({ id: 'notif-1', teamsResult: 'not_installed' });
+  });
+
   it('does not push SSE when preference enabled=false', async () => {
     const row = makeNotificationRow();
     const returningMock = jest.fn().mockResolvedValue([row]);
@@ -226,6 +268,25 @@ describe('createNotification', () => {
     expect(res.write).toHaveBeenCalledTimes(1);
     const payload = JSON.parse((res.write as jest.Mock).mock.calls[0][0].replace(/^data: /, '').trim());
     expect(payload.toast).toBe(true);
+    unsubscribe('user-1', res);
+  });
+
+  it.each([
+    ['playbook-update', false],
+    ['playbook-action', true],
+  ] as const)('defaults the toast for %s to %s when no preference row exists', async (type, toast) => {
+    const row = makeNotificationRow({ type });
+    const returningMock = jest.fn().mockResolvedValue([row]);
+    mockDb.insert.mockReturnValue({ values: jest.fn().mockReturnValue({ returning: returningMock }) });
+    mockDb.query.notificationPreferences.findFirst.mockResolvedValue(null);
+
+    const res = { write: jest.fn() } as any;
+    subscribe('user-1', res);
+
+    await createNotification('user-1', { type, title: 'Playbook' });
+
+    const payload = JSON.parse((res.write as jest.Mock).mock.calls[0][0].replace(/^data: /, '').trim());
+    expect(payload.toast).toBe(toast);
     unsubscribe('user-1', res);
   });
 

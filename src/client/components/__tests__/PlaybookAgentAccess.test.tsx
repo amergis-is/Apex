@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PlaybookStepInspector } from '../PlaybookStepInspector';
 
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
@@ -51,5 +51,23 @@ describe('agent step access', () => {
   it('does not edit a step the author cannot change', () => {
     const onChange = renderAgent({ prompt: 'Look at it.' }, false);
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('shows external writes off by default and stores it when the author turns it on', () => {
+    const onChange = renderAgent({ prompt: 'Look at it.', mcpProfile: 'repository-read-only' });
+    const toggle = screen.getByTestId('playbook-inspector-field-allowExternalWrites');
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(toggle);
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowExternalWrites: true }),
+    );
+  });
+
+  it('shows external writes on when the step already allows them', () => {
+    renderAgent({ prompt: 'Look at it.', mcpProfile: 'repository-read-only', allowExternalWrites: true });
+
+    expect(screen.getByTestId('playbook-inspector-field-allowExternalWrites')).toBeChecked();
   });
 });

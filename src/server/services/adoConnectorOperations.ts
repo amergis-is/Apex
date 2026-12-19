@@ -5,6 +5,7 @@
  * DevOps. The credentials never reach a step's config, its output, or an agent prompt.
  * Nothing here knows about a branch naming scheme: the playbook supplies the refs and prefixes.
  */
+import { adoAuthorizationHeader } from './adoAuthProvider';
 import { AzureDevOpsService } from './azureDevOps';
 import { markdownToAdoHtml } from './playbookSteps/adoDescriptionHtml';
 
@@ -21,18 +22,12 @@ export class AdoConnectorError extends Error {
   }
 }
 
-interface AdoCredentials {
-  organizationUrl: string;
-  pat: string;
-}
-
-function credentials(): AdoCredentials {
-  const organizationUrl = (process.env.ADO_ORG ?? '').trim().replace(/\/+$/, '');
-  const pat = (process.env.ADO_PAT ?? '').trim();
-  if (!organizationUrl || !pat) {
-    throw new AdoConnectorError('Azure DevOps is not configured on this server (ADO_ORG and ADO_PAT).');
+function adoOrganizationUrl(): string {
+  const url = (process.env.ADO_ORG ?? '').trim().replace(/\/+$/, '');
+  if (!url) {
+    throw new AdoConnectorError('Azure DevOps is not configured on this server (ADO_ORG).');
   }
-  return { organizationUrl, pat };
+  return url;
 }
 
 /**
@@ -75,12 +70,14 @@ async function adoRequest(
   relativePath: string,
   options: AdoRequestOptions,
 ): Promise<unknown> {
-  const { organizationUrl, pat } = credentials();
-  const url = buildProjectUrl(organizationUrl, project, relativePath);
+  const url = buildProjectUrl(adoOrganizationUrl(), project, relativePath);
+  const authorization = await adoAuthorizationHeader().catch((error: unknown) => {
+    throw new AdoConnectorError(error instanceof Error ? error.message : String(error));
+  });
   const response = await fetch(url, {
     method: options.method,
     headers: {
-      Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+      Authorization: authorization,
       Accept: 'application/json',
       ...(options.body !== undefined ? { 'Content-Type': options.contentType ?? 'application/json' } : {}),
     },
@@ -233,7 +230,7 @@ export const ADO_OPERATIONS: Readonly<Record<string, AdoOperation>> = {
     if (target) query.set('searchCriteria.targetRefName', `refs/heads/${target}`);
     if (source) query.set('searchCriteria.sourceRefName', `refs/heads/${source}`);
 
-    const { organizationUrl } = credentials();
+    const organizationUrl = adoOrganizationUrl();
     const body = await adoGet(project, `${repositoryPath(parameters)}/pullrequests?${query.toString()}`);
     return json(listOf(body).map((item) => summarizePullRequest(organizationUrl, project, repository, item)));
   },
@@ -242,7 +239,7 @@ export const ADO_OPERATIONS: Readonly<Record<string, AdoOperation>> = {
     const repository = required(parameters, 'repository', 'Repository');
     const id = positiveInteger(required(parameters, 'pullRequestId', 'Pull request'), 'Pull request');
     const base = `${repositoryPath(parameters)}/pullrequests/${id}`;
-    const { organizationUrl } = credentials();
+    const organizationUrl = adoOrganizationUrl();
     const pullRequest = (await adoGet(project, base)) as Record<string, unknown>;
     // Linked work items are a second call. A pull request is still useful without them.
     let workItemIds: number[] = [];

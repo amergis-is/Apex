@@ -21,6 +21,9 @@ import {
 } from '../db/schema';
 import { createDefinition } from './playbookDefinitionService';
 import { projectSkillVersionIdFromPath } from './playbookProjectSkillService';
+import { PLAYBOOK_SHOWCASE_MODULES } from '../../shared/types/playbookShowcase';
+
+const VALID_SHOWCASE_MODULES = new Set<string>(PLAYBOOK_SHOWCASE_MODULES);
 
 export const SHARED_TEMPLATE_KEY_PREFIX = 'shared:';
 
@@ -191,6 +194,8 @@ export async function sharePlaybookAsTemplate(input: {
   actorUserId: string;
   name?: string;
   summary?: string;
+  moduleTags?: string[];
+  showcaseOptIn?: boolean;
 }): Promise<{ template: PlaybookTemplateSummary; notes: string[] }> {
   const [definition] = await db
     .select()
@@ -237,6 +242,10 @@ export async function sharePlaybookAsTemplate(input: {
         sourceProject: input.project,
         sourceDefinitionId: definition.id,
         sourceVersionNumber: version.versionNumber,
+        moduleTags: Array.isArray(input.moduleTags)
+          ? [...new Set(input.moduleTags.map((t) => t.trim().toLowerCase()).filter((t) => VALID_SHOWCASE_MODULES.has(t)))]
+          : [],
+        showcaseOptIn: input.showcaseOptIn ?? true,
         createdBy: input.actorUserId,
       })
       .returning();

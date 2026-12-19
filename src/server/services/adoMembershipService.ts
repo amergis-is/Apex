@@ -13,6 +13,7 @@
  */
 
 import https from 'node:https';
+import { adoAuthorizationHeader } from './adoAuthProvider';
 
 /* ── Config ─────────────────────────────────────────────────── */
 
@@ -43,12 +44,12 @@ const userProjectsCache = new Map<string, CacheEntry<string[]>>();
 
 /* ── Helpers ────────────────────────────────────────────────── */
 
-function getAdoConfig(): { orgUrl: string; pat: string; orgName: string } {
+async function getAdoConfig(): Promise<{ orgUrl: string; authorization: string; orgName: string }> {
   const orgUrl = process.env.ADO_ORG || '';
-  const pat = process.env.ADO_PAT || '';
-  if (!orgUrl || !pat) {
+  if (!orgUrl) {
     throw new Error('ADO_ORG and ADO_PAT must be set');
   }
+  const authorization = await adoAuthorizationHeader();
 
   let orgName: string;
   try {
@@ -67,10 +68,10 @@ function getAdoConfig(): { orgUrl: string; pat: string; orgName: string } {
     throw new Error(`Could not parse organization name from ADO_ORG: ${orgUrl}`);
   }
 
-  return { orgUrl, pat, orgName };
+  return { orgUrl, authorization, orgName };
 }
 
-function adoGet<T>(url: string, pat: string): Promise<T> {
+function adoGet<T>(url: string, authorization: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const parsedUrl = new URL(url);
     const options: https.RequestOptions = {
@@ -78,7 +79,7 @@ function adoGet<T>(url: string, pat: string): Promise<T> {
       path: parsedUrl.pathname + parsedUrl.search,
       method: 'GET',
       headers: {
-        Authorization: 'Basic ' + Buffer.from(':' + pat).toString('base64'),
+        Authorization: authorization,
         Accept: 'application/json',
       },
     };
@@ -124,18 +125,18 @@ async function fetchAllProjectTeams(): Promise<ProjectTeams[]> {
     return projectTeamsCache.data;
   }
 
-  const { orgUrl, pat } = getAdoConfig();
+  const { orgUrl, authorization } = await getAdoConfig();
 
   const projectsResp = await adoGet<AdoProjectsResponse>(
     `${orgUrl}/_apis/projects?api-version=7.1`,
-    pat,
+    authorization,
   );
 
   const results: ProjectTeams[] = await Promise.all(
     projectsResp.value.map(async (project) => {
       const teamsResp = await adoGet<AdoTeamsResponse>(
         `${orgUrl}/_apis/projects/${encodeURIComponent(project.name)}/teams?api-version=7.1`,
-        pat,
+        authorization,
       );
       return {
         projectId: project.id,
@@ -154,7 +155,7 @@ async function checkUserMembership(
   email: string,
   projectTeams: ProjectTeams[],
 ): Promise<string[]> {
-  const { orgUrl, pat } = getAdoConfig();
+  const { orgUrl, authorization } = await getAdoConfig();
   const lowerEmail = email.toLowerCase();
 
   const checks = await Promise.all(
@@ -163,7 +164,7 @@ async function checkUserMembership(
         try {
           const membersResp = await adoGet<AdoMembersResponse>(
             `${orgUrl}/_apis/projects/${encodeURIComponent(pt.projectName)}/teams/${encodeURIComponent(team.id)}/members?api-version=7.1`,
-            pat,
+            authorization,
           );
           const found = membersResp.value.some(
             (m) => m.identity.uniqueName.toLowerCase() === lowerEmail,
@@ -233,13 +234,13 @@ export async function listProjectMembers(projectName: string): Promise<AdoProjec
     (candidate) => candidate.projectName.toLowerCase() === cacheKey,
   );
   if (!project) return [];
-  const { orgUrl, pat } = getAdoConfig();
+  const { orgUrl, authorization } = await getAdoConfig();
   const byEmail = new Map<string, AdoProjectMember>();
   for (const team of project.teams) {
     try {
       const membersResp = await adoGet<AdoMembersResponse>(
         `${orgUrl}/_apis/projects/${encodeURIComponent(project.projectName)}/teams/${encodeURIComponent(team.id)}/members?api-version=7.1`,
-        pat,
+        authorization,
       );
       for (const { identity } of membersResp.value) {
         const email = identity.uniqueName?.trim();

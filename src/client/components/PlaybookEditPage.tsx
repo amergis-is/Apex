@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useAppShell } from '../hooks/useAppShell';
 import { usePlaybookDefinition } from '../hooks/usePlaybookDefinitions';
+import { PlaybookConnectorDraftBanner } from './PlaybookConnectorDraftBanner';
 import { PlaybookDraftEditor } from './PlaybookDraftEditor';
 import { PlaybookTemplateUpdateBanner } from './PlaybookTemplateUpdateBanner';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
@@ -22,7 +23,6 @@ export const PlaybookEditPage: React.FC<PlaybookEditPageProps> = ({
   const canAuthor = can('playbooks:author');
   const canManageTriggers = can('playbooks:triggers:manage');
   const detail = usePlaybookDefinition(project, definitionId);
-
   if (!canAuthor) return <Navigate to={`/playbooks/${definitionId}`} replace />;
   if (detail.isPending) return <p className={styles.loading}>Loading Playbook editor…</p>;
   if (detail.isError || !detail.data) {
@@ -48,6 +48,7 @@ export const PlaybookEditPage: React.FC<PlaybookEditPageProps> = ({
       </header>
 
       <PlaybookTemplateUpdateBanner project={project} detail={data} data-testid="playbook-template-update" />
+      <PlaybookConnectorDraftBanner detail={data} data-testid="playbook-connector-draft-banner" />
 
       <section className={styles.section} aria-labelledby="playbook-edit-details">
         <h2 id="playbook-edit-details">Details</h2>

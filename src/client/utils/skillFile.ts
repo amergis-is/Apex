@@ -180,15 +180,12 @@ export function updateSkillFile(
   return `---${eol}${lines.join(eol)}${eol}---${eol}${body}`;
 }
 
-/** A new skill: frontmatter with an empty name and description, a type, and no instructions. */
-export function blankSkillFile(skillType: ProjectSkillType = 'autonomous'): string {
+/** A new skill: frontmatter with an empty name and description and no instructions. */
+export function blankSkillFile(): string {
   return [
     '---',
     'name: ""',
     'description: ""',
-    'metadata:',
-    '  apex:',
-    `    skill-type: ${skillType}`,
     '---',
     '',
     '',

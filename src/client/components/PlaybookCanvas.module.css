@@ -239,6 +239,46 @@
   border-color: var(--error-color);
 }
 
+/* Live counts under a step (dashboard canvas only). Sits below the node, so it does not cover the status pill. */
+.nodeBadges {
+  position: absolute;
+  bottom: -0.6rem;
+  left: 50%;
+  z-index: 1;
+  display: inline-flex;
+  gap: 0.25rem;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.nodeBadge {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.nodeBadge[data-tone='active'] {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+  animation: nodeBadgePulse 1.8s ease-in-out infinite;
+}
+
+.nodeBadge[data-tone='waiting'] { color: var(--warning-color); border-color: var(--warning-color); }
+.nodeBadge[data-tone='danger'] { color: var(--error-color); border-color: var(--error-color); }
+
+@keyframes nodeBadgePulse {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-color) 25%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nodeBadge[data-tone='active'] { animation: none; }
+}
+
 .nodeIssue {
   position: absolute;
   top: -0.6rem;

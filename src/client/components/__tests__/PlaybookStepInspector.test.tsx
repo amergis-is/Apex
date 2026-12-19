@@ -138,6 +138,74 @@ it('shows no problem card for a step with nothing wrong', () => {
   expect(screen.queryByTestId('playbook-inspector-issues')).not.toBeInTheDocument();
 });
 
+function renderNotify(config: Record<string, unknown>) {
+  const onChange = jest.fn();
+  render(
+    <PlaybookStepInspector
+      project="Apex"
+      node={{ id: 'notify-1', stepType: 'notify', config }}
+      paletteItem={palette[0]}
+      otherNodeIds={[]}
+      priorNodeIds={[]}
+      nextNodeIds={[]}
+      allNodes={[{ id: 'notify-1', stepType: 'notify' }]}
+      paletteItems={palette}
+      canAuthor
+      onChange={onChange}
+      onDelete={jest.fn()}
+      onClose={jest.fn()}
+    />,
+  );
+  return onChange;
+}
+
+it('sends a notice to the initiator when no recipient is set', () => {
+  renderNotify({});
+
+  expect(screen.getByTestId('playbook-notify-recipient-initiator')).toHaveAttribute('aria-checked', 'true');
+  expect(screen.queryByTestId('playbook-inspector-field-recipientUserId')).not.toBeInTheDocument();
+});
+
+it('asks for a person once the author picks one person', () => {
+  const onChange = renderNotify({ title: 'Ship' });
+
+  fireEvent.click(screen.getByTestId('playbook-notify-recipient-user'));
+
+  expect(onChange).toHaveBeenLastCalledWith({ title: 'Ship', recipientKind: 'user' });
+});
+
+it('saves the user ID typed for one person', () => {
+  const onChange = renderNotify({ recipientKind: 'user' });
+
+  fireEvent.change(screen.getByTestId('playbook-inspector-field-recipientUserId'), {
+    target: { value: 'user-9' },
+  });
+
+  expect(onChange).toHaveBeenLastCalledWith({ recipientKind: 'user', recipientUserId: 'user-9' });
+});
+
+it('drops the group name when the author switches away from a group', () => {
+  const onChange = renderNotify({ recipientKind: 'group', groupName: 'QA' });
+
+  fireEvent.click(screen.getByTestId('playbook-notify-recipient-owner'));
+
+  expect(onChange).toHaveBeenLastCalledWith({ recipientKind: 'owner' });
+});
+
+it('turns Teams off and keeps In app on', () => {
+  const onChange = renderNotify({});
+
+  fireEvent.click(screen.getByTestId('playbook-notify-channel-teams'));
+
+  expect(onChange).toHaveBeenLastCalledWith({ channels: ['in_app'] });
+});
+
+it('will not clear the last channel', () => {
+  renderNotify({ channels: ['in_app'] });
+
+  expect(screen.getByTestId('playbook-notify-channel-in_app')).toBeDisabled();
+});
+
 it('leaves approver routing unset until the author asks for a reviewer group', () => {
   const onChange = renderGate({ subject: 'Ship it' });
 

@@ -77,6 +77,7 @@ import { issueInteractiveToolProxyToken } from './interactiveToolProxyToken';
 import {
   DEFAULT_INTERACTIVE_RECONNECT_GRACE_MS,
   deriveInteractiveCursorExecutionFields,
+  deriveWorkerCursorExecutionFields,
   mergeDisallowedTools,
 } from './cursorExecutionSpecification';
 import { getAreaProfile } from './chatHarness/areaProfiles';
@@ -1026,7 +1027,23 @@ async function getInteractiveActorBootstrap(
     interviewPhase: attempt.specSnapshot.guidedInterview?.phase ?? null,
   });
 
+  let toolAllowlist = explicitExecution.toolAllowlist;
   let disallowedTools = explicitExecution.disallowedTools;
+  let settingSources = explicitExecution.settingSources;
+  let sandbox = explicitExecution.sandbox;
+  if (attempt.specSnapshot.playbookAgentPolicy) {
+    const playbookExecution = deriveWorkerCursorExecutionFields({
+      skillPath: attempt.specSnapshot.skill?.path ?? '',
+      playbookAgentPolicy: attempt.specSnapshot.playbookAgentPolicy,
+    });
+    toolAllowlist = playbookExecution.toolAllowlist;
+    disallowedTools = mergeDisallowedTools(
+      playbookExecution.disallowedTools,
+      disallowedTools,
+    );
+    settingSources = playbookExecution.settingSources;
+    sandbox = playbookExecution.sandbox;
+  }
   if (attempt.specSnapshot.harness) {
     const profile = getAreaProfile(attempt.specSnapshot.harness.area);
     if (profile.version !== attempt.specSnapshot.harness.version) {
@@ -1037,7 +1054,7 @@ async function getInteractiveActorBootstrap(
     }
     disallowedTools = mergeDisallowedTools(
       profile.disallowedTools,
-      explicitExecution.disallowedTools,
+      disallowedTools,
     );
   }
 
@@ -1056,9 +1073,10 @@ async function getInteractiveActorBootstrap(
     mcpServers,
     projectId: existing.projectId,
     requestId: existing.id,
-    ...explicitExecution,
-    ...(proposal ? { toolAllowlist: getAreaProfile('product-intake').toolAllowlist } : {}),
+    toolAllowlist: proposal ? getAreaProfile('product-intake').toolAllowlist : toolAllowlist,
     disallowedTools,
+    settingSources,
+    sandbox,
   };
 }
 

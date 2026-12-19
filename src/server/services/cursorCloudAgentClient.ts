@@ -134,15 +134,15 @@ function buildGitHubCloudRepoUrl(skillRepo: string): string {
 }
 
 /** Public HTTPS URL Cursor clones. No local credentials. */
-export function buildCloudRepoUrl(
+export async function buildCloudRepoUrl(
   skillProvider: SkillProvider,
   project: string,
   skillRepo: string,
-): string {
+): Promise<string> {
   if (skillProvider === 'github') {
     return buildGitHubCloudRepoUrl(skillRepo);
   }
-  const remote = resolveGitRemote(skillProvider, project, skillRepo);
+  const remote = await resolveGitRemote(skillProvider, project, skillRepo);
   return toCloudRepoUrl(remote.url);
 }
 
@@ -274,7 +274,7 @@ export async function launchCloudAgent(
   input: LaunchCloudAgentInput,
 ): Promise<LaunchCloudAgentResult> {
   const target = resolveLaunchTarget(input);
-  const repoUrl = buildCloudRepoUrl(input.skillProvider, input.project, input.skillRepo);
+  const repoUrl = await buildCloudRepoUrl(input.skillProvider, input.project, input.skillRepo);
   const agent = await Agent.create({
     apiKey: cursorUserLevelApiKey(),
     model: { id: target.model },

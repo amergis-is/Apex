@@ -143,6 +143,7 @@ jest.mock('../middleware/rbac', () => ({
     if (groups.some((group) => granted.has(`group:${group}`))) next();
     else res.status(403).json({ error: 'Group required' });
   },
+  requireProjectAccess: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   attachPermissions: (_req: unknown, _res: unknown, next: () => void) => next(),
   resolveRequestProject: () => undefined,
 }));

@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { QaLabCaseRun as QaLabCaseRunRecord, QaLabCaseRunState } from '../../../shared/types/qaLab';
 import { QaLabCaseRun, suggestedOutcome } from '../QaLabCaseRun';
-import { useCaseRun, useCaseRunActions } from '../../hooks/useQaLab';
+import { useCaseRun, useCaseRunActions, useQaLabAssignableUsers } from '../../hooks/useQaLab';
 
 jest.mock('../../hooks/useQaLab', () => ({
   caseRunUrl: (suiteId: string, localCaseId: string) => `/api/interviews/ado-test-suites/${suiteId}/cases/${localCaseId}/run`,
   useCaseRun: jest.fn(),
   useCaseRunActions: jest.fn(),
+  useQaLabAssignableUsers: jest.fn(),
 }));
 
 function mutation() {
@@ -43,7 +44,13 @@ let actions: Record<'save' | 'attach' | 'removeAttachment' | 'createBug' | 'publ
 
 function renderRun(state: QaLabCaseRunState) {
   jest.mocked(useCaseRun).mockReturnValue({ data: state, isLoading: false, error: null } as unknown as ReturnType<typeof useCaseRun>);
-  render(<QaLabCaseRun suiteId="suite-1" localCaseId="TC-1" open onClose={jest.fn()} />);
+  render(<QaLabCaseRun project="MaxView" suiteId="suite-1" localCaseId="TC-1" open onClose={jest.fn()} />);
+}
+
+function failCaseAndOpenBugConfirm() {
+  fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-step-2-fail'));
+  fireEvent.change(screen.getByTestId('qa-lab-run-TC-1-step-2-comment'), { target: { value: 'Spinner never stops' } });
+  fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-create-bug'));
 }
 
 beforeEach(() => {
@@ -55,6 +62,16 @@ beforeEach(() => {
     publish: mutation(),
   };
   jest.mocked(useCaseRunActions).mockReturnValue(actions as unknown as ReturnType<typeof useCaseRunActions>);
+  jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+    data: {
+      users: [
+        { name: 'Ada Lovelace', email: 'ada@example.com' },
+        { name: 'Grace Hopper', email: 'grace@example.com' },
+      ],
+    },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
 });
 
 describe('QaLabCaseRun', () => {
@@ -94,6 +111,56 @@ describe('QaLabCaseRun', () => {
       comment: '',
       stepResults: [{ order: 2, outcome: 'failed', comment: 'Spinner never stops' }],
     });
+  });
+
+  it('creates the Bug with the person chosen in Assign to', async () => {
+    renderRun(runState());
+    failCaseAndOpenBugConfirm();
+
+    const assignee = screen.getByTestId('qa-lab-run-TC-1-bug-assignee');
+    expect(assignee).toHaveValue('');
+    fireEvent.change(assignee, { target: { value: 'grace@example.com' } });
+    fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-bug-submit'));
+
+    await waitFor(() => expect(actions.createBug.mutateAsync).toHaveBeenCalledWith({ assignedTo: 'grace@example.com' }));
+  });
+
+  it('creates the Bug unassigned when Assign to is left on Unassigned', async () => {
+    renderRun(runState());
+    failCaseAndOpenBugConfirm();
+
+    fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-bug-submit'));
+
+    await waitFor(() => expect(actions.createBug.mutateAsync).toHaveBeenCalledWith(undefined));
+  });
+
+  it('lets the tester set Assign to back to Unassigned and create the Bug again after a refusal', async () => {
+    actions.createBug.mutateAsync.mockRejectedValueOnce(new Error('TF401232: assignee not accepted'));
+    renderRun(runState());
+    failCaseAndOpenBugConfirm();
+
+    fireEvent.change(screen.getByTestId('qa-lab-run-TC-1-bug-assignee'), { target: { value: 'ada@example.com' } });
+    fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-bug-submit'));
+    await waitFor(() => expect(actions.createBug.mutateAsync).toHaveBeenCalledWith({ assignedTo: 'ada@example.com' }));
+    // The confirm panel stays open after a refusal, with the choice intact.
+    expect(screen.getByTestId('qa-lab-run-TC-1-bug-assignee')).toHaveValue('ada@example.com');
+
+    fireEvent.change(screen.getByTestId('qa-lab-run-TC-1-bug-assignee'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-bug-submit'));
+    await waitFor(() => expect(actions.createBug.mutateAsync).toHaveBeenLastCalledWith(undefined));
+  });
+
+  it('shows a note and keeps Create Bug available when the people list fails to load', () => {
+    jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
+    renderRun(runState());
+    failCaseAndOpenBugConfirm();
+
+    expect(screen.getByTestId('qa-lab-run-TC-1-bug-assignee-error')).toBeInTheDocument();
+    expect(screen.getByTestId('qa-lab-run-TC-1-bug-submit')).not.toBeDisabled();
   });
 
   it('publishes on its own once the case is in Azure DevOps', async () => {

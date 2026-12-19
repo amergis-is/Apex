@@ -17,6 +17,7 @@ import {
   SquarePen,
   Ticket,
   UserCheck,
+  UserRound,
   Users,
   X,
 } from 'lucide-react';
@@ -282,19 +283,12 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const skills = usePlaybookSkills(project);
   const models = useAvailableModels();
   const skillPath = typeof config.skillPath === 'string' ? config.skillPath.replace(/^[/\\]+/, '') : undefined;
-  // The Skill decides how this task runs. An interactive Skill chats with an assignee and waits
-  // for approval; any other Skill, or none, runs on its own.
-  const interactive = (skills.data?.skills ?? []).some(
-    (skill) => skill.path.replace(/^[/\\]+/, '') === skillPath && skill.skillType === 'interactive',
-  );
+  const interactive = node.stepType === 'interactive-agent';
   const skillOptions: PlaybookPickerOption[] = (skills.data?.skills ?? []).map((skill) => ({
     value: skill.path,
     label: skillTitle(skill.name),
     description: skill.description,
-    badges: [
-      ...(skill.skillType === 'interactive' ? ['Interactive'] : []),
-      ...(skill.capabilities ?? []),
-    ],
+    badges: [...(skill.capabilities ?? [])],
     disabled: !skill.runnable,
     ...(skill.group ? { group: skill.group } : {}),
     ...(skill.unavailableReason ? { disabledReason: skill.unavailableReason } : {}),
@@ -317,8 +311,8 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
         label="Skill"
         htmlFor={`${node.id}-skill`}
         hint={interactive
-          ? 'This Skill is interactive. The assignee chats with the agent and approves its result.'
-          : 'Optional. A procedure the agent follows on top of your prompt. An interactive Skill makes this task a chat with a person.'}
+          ? 'Optional. A procedure the agent follows while chatting with the assignee.'
+          : 'Optional. A procedure the agent follows on top of your prompt.'}
         {...{ 'data-testid': `playbook-field-${node.id}-skill` }}
       >
         <PlaybookOptionPicker
@@ -361,6 +355,27 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           disabled={disabled}
           onChange={(value) => setField('outcomes', value)}
         />
+      </Field>
+      <Field
+        label="External writes"
+        htmlFor={`${node.id}-allowExternalWrites`}
+        hint="Off by default. When on, publish fails unless an approval gate sits on every path into this step."
+        {...{ 'data-testid': `playbook-field-${node.id}-allowExternalWrites` }}
+      >
+        <label className={styles.checkOption}>
+          <input
+            id={`${node.id}-allowExternalWrites`}
+            type="checkbox"
+            className={styles.fieldCheckbox}
+            checked={config.allowExternalWrites === true}
+            disabled={disabled}
+            onChange={(event) =>
+              setField('allowExternalWrites', event.target.checked ? true : undefined)
+            }
+            {...{ 'data-testid': 'playbook-inspector-field-allowExternalWrites' }}
+          />
+          This step may change systems outside Apex
+        </label>
       </Field>
       <Field label="Model" htmlFor={`${node.id}-model`} {...{ 'data-testid': `playbook-field-${node.id}-model` }}>
         <PlaybookOptionPicker
@@ -1358,12 +1373,142 @@ const ConnectorFields: React.FC<PlaybookStepFieldsProps> = ({
   );
 };
 
+type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';
+const NOTIFY_CHANNEL_KEYS = ['in_app', 'teams'] as const;
+type NotifyChannelKey = (typeof NOTIFY_CHANNEL_KEYS)[number];
+const NOTIFY_CHANNEL_TITLES: Record<NotifyChannelKey, string> = { in_app: 'In app', teams: 'Teams' };
+
+/** The recipient kind in effect. With none set, the engine uses a user ID when one is set, else the initiator. */
+function effectiveNotifyKind(config: Config): NotifyRecipientKind {
+  const kind = config.recipientKind;
+  if (kind === 'initiator' || kind === 'owner' || kind === 'user' || kind === 'group') return kind;
+  return typeof config.recipientUserId === 'string' && config.recipientUserId !== '' ? 'user' : 'initiator';
+}
+
+const NotifyFields: React.FC<PlaybookStepFieldsProps> = ({ node, config, disabled, setConfig, setField }) => {
+  const kind = effectiveNotifyKind(config);
+  // No channels saved means both channels, which is what the engine does.
+  const channels: readonly string[] = Array.isArray(config.channels) ? (config.channels as string[]) : NOTIFY_CHANNEL_KEYS;
+
+  const chooseKind = (next: NotifyRecipientKind) => {
+    const updated: Config = { ...config, recipientKind: next };
+    if (next !== 'user') delete updated.recipientUserId;
+    if (next !== 'group') delete updated.groupName;
+    setConfig(updated);
+  };
+
+  const toggleChannel = (channel: NotifyChannelKey, checked: boolean) => {
+    const next = checked ? [...channels, channel] : channels.filter((key) => key !== channel);
+    const ordered = NOTIFY_CHANNEL_KEYS.filter((key) => next.includes(key));
+    setField('channels', ordered.length === NOTIFY_CHANNEL_KEYS.length ? undefined : ordered);
+  };
+
+  return (
+    <>
+      <div className={styles.field} role="radiogroup" aria-label="Who gets the notice">
+        <span className={styles.fieldLabel}>Who gets the notice</span>
+        <div className={styles.choiceCards}>
+          {([
+            ['initiator', UserCheck, 'Whoever started the run', 'The person who started the run. Automatic runs use the trigger owner.'],
+            ['owner', ShieldCheck, 'The Playbook owner', 'The person who owns this Playbook.'],
+            ['user', UserRound, 'One person', 'A single user you name below.'],
+            ['group', Users, 'A project group', 'Every member of a group in this project.'],
+          ] as const).map(([value, Icon, title, description]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={kind === value}
+              disabled={disabled}
+              className={`${styles.choiceCard} ${kind === value ? styles.choiceCardActive : ''}`}
+              onClick={() => chooseKind(value)}
+              {...{ 'data-testid': `playbook-notify-recipient-${value}` }}
+            >
+              <Icon size={15} aria-hidden />
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>{title}</span>
+                <span className={styles.choiceDescription}>{description}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {kind === 'user' ? (
+        <Field
+          label="Person"
+          htmlFor={`${node.id}-recipient`}
+          required
+          hint="The user ID of the person to tell."
+          {...{ 'data-testid': `playbook-field-${node.id}-recipient` }}
+        >
+          <input
+            id={`${node.id}-recipient`}
+            className={styles.fieldInput}
+            value={typeof config.recipientUserId === 'string' ? config.recipientUserId : ''}
+            disabled={disabled}
+            onChange={(event) => setField('recipientUserId', event.target.value === '' ? undefined : event.target.value)}
+            {...{ 'data-testid': 'playbook-inspector-field-recipientUserId' }}
+          />
+        </Field>
+      ) : null}
+      {kind === 'group' ? (
+        <Field
+          label="Group name"
+          htmlFor={`${node.id}-group`}
+          required
+          hint="Each member gets their own notice."
+          {...{ 'data-testid': `playbook-field-${node.id}-group` }}
+        >
+          <input
+            id={`${node.id}-group`}
+            className={styles.fieldInput}
+            value={typeof config.groupName === 'string' ? config.groupName : ''}
+            disabled={disabled}
+            onChange={(event) => setField('groupName', event.target.value === '' ? undefined : event.target.value)}
+            {...{ 'data-testid': 'playbook-inspector-field-groupName' }}
+          />
+        </Field>
+      ) : null}
+      <div className={styles.field} role="group" aria-label="Channels" {...{ 'data-testid': `playbook-field-${node.id}-channels` }}>
+        <span className={styles.fieldLabel}>Channels</span>
+        {NOTIFY_CHANNEL_KEYS.map((channel) => {
+          const checked = channels.includes(channel);
+          return (
+            <label key={channel} className={styles.fieldLabel}>
+              <input
+                type="checkbox"
+                className={styles.fieldCheckbox}
+                checked={checked}
+                disabled={disabled || (checked && channels.length === 1)}
+                onChange={(event) => toggleChannel(channel, event.target.checked)}
+                {...{ 'data-testid': `playbook-notify-channel-${channel}` }}
+              />{' '}
+              {NOTIFY_CHANNEL_TITLES[channel]}
+            </label>
+          );
+        })}
+        <span className={styles.fieldHint}>
+          Teams sends a direct message through the Apex bot. Someone without the bot gets the in-app notice only.
+        </span>
+      </div>
+    </>
+  );
+};
+
 export const STEP_FIELD_RENDERERS: Record<string, {
   handledKeys: readonly string[];
   Component: React.FC<PlaybookStepFieldsProps>;
 }> = {
+  notify: {
+    handledKeys: ['recipientKind', 'recipientUserId', 'groupName', 'channels'],
+    Component: NotifyFields,
+  },
   'cursor-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes'],
+    Component: CursorAgentFields,
+  },
+  'interactive-agent': {
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
     Component: CursorAgentFields,
   },
   'approval-gate': {

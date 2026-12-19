@@ -16,6 +16,7 @@ export function turnReadSources(
     case 'home-chat':
     case 'ask-apex':
     case 'assistant':
+    case 'playbook-step':
       return undefined;
     default: {
       const unhandled: never = specification.workflowClass;

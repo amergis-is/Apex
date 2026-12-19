@@ -160,12 +160,24 @@ export interface QaLabWorkItemSummary {
   title: string;
   state: string;
   workItemType: string;
+  /** Display name of the person the item is assigned to. Null when unassigned. */
+  assignedTo?: string | null;
 }
 
 export interface QaLabWorkItemList {
   items: QaLabWorkItemSummary[];
   /** True when Azure DevOps returned its 20,000-item cap and older items were left out. */
   truncated: boolean;
+}
+
+/** A person a Bug can be assigned to. `email` is the Azure DevOps unique name. */
+export interface QaLabAssignableUser {
+  name: string;
+  email: string;
+}
+
+export interface QaLabAssignableUsers {
+  users: QaLabAssignableUser[];
 }
 
 export interface QaAdoGenerationItem {
@@ -408,6 +420,29 @@ export interface QaLabRunBug {
   title: string;
   /** False until the case has a Test Case in Azure DevOps to link the Bug to. */
   linkedToTestCase: boolean;
+}
+
+export interface QaLabWorkItemBug {
+  id: number;
+  url: string;
+  title: string;
+}
+
+export const QA_LAB_BUG_MAX_ATTACHMENTS = 20;
+export const QA_LAB_BUG_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const QA_LAB_BUG_MAX_TITLE_LENGTH = 255;
+export const QA_LAB_BUG_MAX_DESCRIPTION_LENGTH = 4000;
+export const QA_LAB_BUG_PARENT_TYPES: readonly string[] = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+];
+
+export interface QaLabCreateBugErrorBody {
+  error: string;
+  outcome?: 'unknown';
 }
 
 /** Where a case runs in Azure DevOps. */

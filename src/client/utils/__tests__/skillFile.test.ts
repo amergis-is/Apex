@@ -103,7 +103,7 @@ describe('skill file helpers', () => {
 
   it('builds a blank file the fields can fill in', () => {
     const blank = blankSkillFile();
-    expect(readSkillFile(blank)).toEqual({ name: '', description: '', skillType: 'autonomous', tools: [], body: '' });
+    expect(readSkillFile(blank)).toEqual({ name: '', description: '', skillType: null, tools: [], body: '' });
     const filled = updateSkillFile(blank, { name: 'new-skill', description: 'Does a thing', body: 'Do it.' });
     expect(readSkillFile(filled)).toMatchObject({ name: 'new-skill', description: 'Does a thing', body: 'Do it.' });
   });

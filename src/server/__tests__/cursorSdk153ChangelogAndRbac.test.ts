@@ -84,17 +84,15 @@ describe('FEAT-003 PBI-011 — AI Cost Analytics RBAC and release notes', () => 
   });
 
   describe('VT-19 (PBI-011 AC-0): Release notes and What\'s New changelog entry', () => {
-    it('the 1.44.1 changelog entry documents cancelled/failed run usage inclusion without account or spend figures', () => {
+    it('changelog includes 1.44.1 entry documenting cancelled/failed run usage inclusion without account or spend figures', () => {
       const entries = readValidChangelogEntries();
-      const topEntry = entries.find((entry) => entry.version === '1.44.1');
+      const entry1441 = entries.find((entry) => entry.version === '1.44.1');
 
-      expect(topEntry).toBeDefined();
-      if (!topEntry) return;
-      expect(topEntry.version).toBe('1.44.1');
-      expect(topEntry.date).toBe('2026-12-02');
-      expect(topEntry.title.trim().length).toBeGreaterThan(0);
+      expect(entry1441).toBeDefined();
+      expect(entry1441!.date).toBe('2026-12-02');
+      expect(entry1441!.title.trim().length).toBeGreaterThan(0);
 
-      const usageChange = topEntry.changes.find(
+      const usageChange = entry1441!.changes.find(
         (change) =>
           change.type === 'improvement' &&
           /usage totals/i.test(change.description) &&
@@ -111,7 +109,7 @@ describe('FEAT-003 PBI-011 — AI Cost Analytics RBAC and release notes', () => 
       expect(description).toMatch(/may rise slightly/i);
 
       // NFR security: no spend figures, percentages, or account numbers
-      for (const change of topEntry.changes) {
+      for (const change of entry1441!.changes) {
         expect(change.description).not.toMatch(/[$€£¥]/);
         expect(change.description).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:%|percent|usd|dollars?)\b/i);
         expect(change.description).not.toMatch(/\baccount(?:\s*(?:id|number|#))?\s*[:#]?\s*[a-z0-9_-]*\d/i);

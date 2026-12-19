@@ -142,10 +142,15 @@ export interface ExecutionSnapshot {
      */
     userTokenInstance?: string;
     /**
-     * Set by Playbook runs: Apex, not Cursor, opens the pull request, using this
-     * user's saved Azure DevOps token, so the Playbook author is its creator.
+     * Set by Playbook runs that name a person: Apex, not Cursor, opens the pull request,
+     * using this user's saved Azure DevOps token, so that person is its creator.
      */
     pullRequestAuthorId?: string;
+    /**
+     * Set by Playbook runs: Apex, not Cursor, opens the pull request as the Apex identity.
+     * No person is the author, and the commits name Apex.
+     */
+    apexAuthored?: boolean;
     /**
      * First time the run was seen finished with a pushed branch but no
      * autoCreatePR url. Bounds how long the run waits for that url.

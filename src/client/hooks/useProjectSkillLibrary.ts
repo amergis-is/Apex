@@ -113,7 +113,6 @@ export function useGenerateProjectSkillDraft(project: string) {
   return useMutation({
     mutationFn: (input: {
       title: string;
-      skillType: 'autonomous' | 'interactive';
       request: string;
       modelId?: string;
     }) =>
