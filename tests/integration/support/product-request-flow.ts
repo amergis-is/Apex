@@ -131,7 +131,7 @@ export async function withDraft(services: FlowServices, fixture: FixtureName = '
   await services.intake.saveDraft({ id: draft.id, requesterOid: OWNER, answers });
   const submitted = await services.intake.submit({ id: draft.id, requesterOid: OWNER, submissionIntentKey: `key-${draft.id}` });
   if (!submitted.ok) throw new Error('submit failed');
-  const started = await services.runs.start({ requestId: draft.id, requestedBy: null, allowFileText: false });
+  const started = await services.runs.start({ requestId: draft.id, requestedBy: ADMIN, allowFileText: false });
   if (!started.ok) throw new Error('evaluation did not start');
   await services.runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES[fixture] });
   return draft.id;

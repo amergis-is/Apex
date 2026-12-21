@@ -799,7 +799,7 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     expect(
       screen.queryByTestId('run-without-attachments')
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and run evaluation' }));
     await waitFor(() =>
       expect(mockMutations.runEvaluation.mutateAsync).toHaveBeenCalledWith({
         allowFileText: false,

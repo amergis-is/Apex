@@ -145,7 +145,7 @@ describe('start (EVAL-01, EVAL-02)', () => {
 
   it('does not start a second run while one is in flight', async () => {
     const id = await submitted();
-    await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     expect(await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false })).toEqual({ ok: false, reason: 'in-progress' });
     expect(await runRows(id)).toHaveLength(1);
   });
@@ -153,7 +153,7 @@ describe('start (EVAL-01, EVAL-02)', () => {
   it('starts one run when two starts race', async () => {
     const id = await submitted();
     const results = await Promise.all([
-      runs.start({ requestId: id, requestedBy: null, allowFileText: false }),
+      runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false }),
       runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false }),
     ]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
@@ -298,7 +298,7 @@ describe('start (EVAL-01, EVAL-02)', () => {
 describe('results', () => {
   it('writes a build result to the draft and records nothing else', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     expect(await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build })).toBe('evaluation');
 
@@ -320,7 +320,7 @@ describe('results', () => {
 
   it('records a clarification without a draft', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     invokeText.mockResolvedValueOnce(JSON.stringify(EVALUATION_FIXTURES.clarification));
     await runs.processNextEvaluation();
@@ -347,7 +347,7 @@ describe('results', () => {
 
   it('recovers from a malformed response only after an explicit retry', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     invokeText.mockResolvedValueOnce('Invalid model text');
     await runs.processNextEvaluation();
@@ -364,7 +364,7 @@ describe('results', () => {
 
   it('ignores a second result for a finished run', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build });
     expect(await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.decline })).toBe('already-finished');
@@ -431,7 +431,7 @@ describe('recovery (EVAL-04)', () => {
   it('records a provider failure without storing error details and lets an admin retry', async () => {
     const id = await submitted();
     invokeText.mockRejectedValueOnce(new Error('Sensitive provider error text'));
-    const first = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const first = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     expect(first).toMatchObject({ ok: true, status: 'pending' });
     await runs.processNextEvaluation();
 
@@ -503,7 +503,7 @@ describe('recovery (EVAL-04)', () => {
 
   it('records a harvest failure on the run', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     expect(await runs.recordFailure({ runId: started.runId, reason: 'Document generation failed.' })).toBe('evaluation');
     const [run] = await runRows(id);
@@ -512,7 +512,7 @@ describe('recovery (EVAL-04)', () => {
 
   it('records a late result from an older attempt but keeps the newer draft', async () => {
     const id = await submitted();
-    const first = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const first = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!first.ok) throw new Error('not started');
     await runs.recordFailure({ runId: first.runId, reason: 'timed out' });
     const second = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
@@ -533,7 +533,7 @@ describe('recovery (EVAL-04)', () => {
 
   it('never replaces a draft an admin edited', async () => {
     const id = await submitted();
-    const first = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const first = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!first.ok) throw new Error('not started');
     await runs.recordResult({ runId: first.runId, raw: EVALUATION_FIXTURES.build });
     await pool.query(`UPDATE product_proposal_drafts SET source_evaluation_run_id = NULL, revision = 2 WHERE request_id = $1`, [id]);
@@ -548,7 +548,7 @@ describe('recovery (EVAL-04)', () => {
 
   it('keeps the draft out of the requester view', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build });
     const own = await intake.getOwn(id, OWNER);
@@ -600,7 +600,7 @@ describe('AI edit suggestions (AGR-01)', () => {
 
   it('stages a single Ask Apex edit for review without a background call and applies only the requested field', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build });
     const original = await draftOf(id);
@@ -626,7 +626,7 @@ describe('AI edit suggestions (AGR-01)', () => {
 
   it('invalidates a ready chat suggestion when a new evaluation starts, even with the same draft revision', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build });
     const original = await draftOf(id);
@@ -644,7 +644,7 @@ describe('AI edit suggestions (AGR-01)', () => {
 
   it('stores a suggestion without changing the draft', async () => {
     const id = await submitted();
-    const started = await runs.start({ requestId: id, requestedBy: null, allowFileText: false });
+    const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     if (!started.ok) throw new Error('not started');
     await runs.recordResult({ runId: started.runId, raw: EVALUATION_FIXTURES.build });
 
