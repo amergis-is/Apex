@@ -26,6 +26,8 @@ interface AppSidebarProps {
   currentView: string;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  /** When true (e.g. desktop shell), render an empty sidebar rail with no navigation items. */
+  empty?: boolean;
   can: (key: string) => boolean;
   isInAnyGroup?: (groups: string[]) => boolean;
   menuEnabledViews?: string[];
@@ -253,6 +255,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   currentView,
   collapsed,
   onToggleCollapsed,
+  empty = false,
   can,
   isInAnyGroup,
   menuEnabledViews = [],
@@ -401,6 +404,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     if (view === 'work-board') return currentView === 'work-board';
     return currentView === view;
   };
+
+  if (empty) {
+    return (
+      <nav
+        className={`${styles.sidebar} ${collapsed ? styles.collapsed : styles.expanded}`}
+        aria-label="Main navigation"
+        {...{ 'data-testid': 'desktop-empty-sidebar' }}
+      />
+    );
+  }
 
   return (
     <nav

@@ -1,14 +1,18 @@
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { getChannelConfig } from './channel';
+import { HomeChatStreamSubscribers, registerHomeChatHandlers } from './homeChatIpc';
 import { registerIpcHandlers } from './ipc';
+import { registerOnboardingHandlers } from './onboardingIpc';
 import { APEX_PROTOCOL_SCHEME, hasApexProtocolArg } from './protocol';
+import { createDesktopServices, type DesktopServices } from './services';
 import { createMainWindow, focusMainWindow, getLoadFailedFileUrl } from './window';
 
 const config = getChannelConfig();
 const loadFailedFileUrl = getLoadFailedFileUrl();
 
 let mainWindow: BrowserWindow | null = null;
+let desktopServices: DesktopServices | null = null;
 
 function registerProtocolForDev(): void {
   if (app.isPackaged) return;
@@ -45,6 +49,35 @@ if (!gotSingleInstanceLock) {
       }
     });
 
+    const streamSubscribers = new HomeChatStreamSubscribers();
+
+    desktopServices = createDesktopServices({
+      userDataDir: app.getPath('userData'),
+      appVersion: app.getVersion(),
+      env: process.env,
+      broadcastHomeChatFrame: (threadId, frame) => {
+        streamSubscribers.broadcast(threadId, frame);
+      },
+      onOpenExternal: (url) => {
+        if (/^https:\/\//i.test(url)) {
+          void shell.openExternal(url);
+        }
+      },
+    });
+    registerOnboardingHandlers(ipcMain, desktopServices.onboarding, config, loadFailedFileUrl);
+    registerHomeChatHandlers(
+      ipcMain,
+      desktopServices.homeChat,
+      streamSubscribers,
+      () => mainWindow,
+      config,
+      loadFailedFileUrl,
+    );
+
+    desktopServices.homeChat.prewarm().catch((error: unknown) => {
+      console.log(`[apex-desktop] event=home-chat-prewarm result=failed error=${String(error)}`);
+    });
+
     if (hasApexProtocolArg(process.argv)) {
       console.log(`[apex-desktop] channel=${config.channel} event=cold-launch result=apex-link`);
     }
@@ -53,6 +86,10 @@ if (!gotSingleInstanceLock) {
     mainWindow.on('closed', () => {
       mainWindow = null;
     });
+  });
+
+  app.on('before-quit', () => {
+    void desktopServices?.close();
   });
 
   app.on('window-all-closed', () => {

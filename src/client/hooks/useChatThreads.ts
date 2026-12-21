@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types/chat';
 import type { InteractiveTurnAcceptedResponse } from '../../shared/types/durableInteractiveTurn';
 import { useDebouncedValue } from './useDebouncedValue';
+import { getDesktopHomeChatBridge } from '../utils/desktopHomeChatBridge';
 
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, { credentials: 'include', ...options });
@@ -69,9 +70,19 @@ export function useChatThreadList(
 
   const query = useQuery<ChatThreadSummary[] | ChatThreadSearchResult[]>({
     queryKey: ['chat-thread-list', limit, project, effectiveQ, effectiveQ ? flaggedOnly : false],
-    queryFn: () =>
-      apiFetch(buildThreadListUrl(limit, project, effectiveQ, flaggedOnly)),
-    enabled: !!project,
+    queryFn: async () => {
+      const desktop = getDesktopHomeChatBridge();
+      if (desktop?.listHomeChatThreads) {
+        return desktop.listHomeChatThreads({
+          limit,
+          project,
+          q: effectiveQ,
+          flaggedOnly: effectiveQ ? flaggedOnly : false,
+        });
+      }
+      return apiFetch(buildThreadListUrl(limit, project, effectiveQ, flaggedOnly));
+    },
+    enabled: Boolean(project || getDesktopHomeChatBridge()),
     staleTime: 30_000,
     // Keep prior rows while searching within one project, but never render one
     // project's history under another project's heading during a project switch.
@@ -89,7 +100,15 @@ export function useChatThreadList(
 export function useChatThread(threadId: string | null) {
   return useQuery<ChatThread>({
     queryKey: ['chat-thread', threadId],
-    queryFn: () => apiFetch(`/api/chat/threads/${threadId}`),
+    queryFn: async () => {
+      const desktop = getDesktopHomeChatBridge();
+      if (desktop?.getHomeChatThread) {
+        const thread = await desktop.getHomeChatThread(threadId!);
+        if (!thread) throw new Error('Thread not found');
+        return thread;
+      }
+      return apiFetch(`/api/chat/threads/${threadId}`);
+    },
     enabled: !!threadId,
     staleTime: 5_000,
   });
@@ -98,12 +117,18 @@ export function useChatThread(threadId: string | null) {
 export function useStartChat() {
   const queryClient = useQueryClient();
   return useMutation<{ threadId: string }, Error, StartChatRequest>({
-    mutationFn: (body) =>
-      apiFetch('/api/chat/threads', {
+    mutationFn: async (body) => {
+      const desktop = getDesktopHomeChatBridge();
+      if (desktop?.startHomeChatThread) {
+        const res = await desktop.startHomeChatThread(body);
+        return { threadId: res.threadId };
+      }
+      return apiFetch('/api/chat/threads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      }),
+      });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['chat-threads'] });
       queryClient.invalidateQueries({ queryKey: ['chat-thread-list'] });
@@ -155,7 +180,13 @@ export function useCloseThread() {
 export function useDeleteThread() {
   const queryClient = useQueryClient();
   return useMutation<{ ok: boolean }, Error, string>({
-    mutationFn: (id) => apiFetch(`/api/chat/threads/${id}`, { method: 'DELETE' }),
+    mutationFn: (id) => {
+      const desktop = getDesktopHomeChatBridge();
+      if (desktop?.deleteHomeChatThread) {
+        return desktop.deleteHomeChatThread(id);
+      }
+      return apiFetch(`/api/chat/threads/${id}`, { method: 'DELETE' });
+    },
     onSuccess: (_data, id) => {
       // Remove the deleted thread from all list caches (any project/limit combo)
       queryClient.setQueriesData<ChatThreadSummary[]>(
@@ -175,12 +206,17 @@ export function useFlagThread() {
     Error,
     { threadId: string; flagged: boolean }
   >({
-    mutationFn: ({ threadId, flagged }) =>
-      apiFetch(`/api/chat/threads/${threadId}/flag`, {
+    mutationFn: ({ threadId, flagged }) => {
+      const desktop = getDesktopHomeChatBridge();
+      if (desktop?.flagHomeChatThread) {
+        return desktop.flagHomeChatThread(threadId, flagged);
+      }
+      return apiFetch(`/api/chat/threads/${threadId}/flag`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ flagged }),
-      }),
+      });
+    },
     onSuccess: (data, { threadId }) => {
       queryClient.setQueriesData<ChatThreadSummary[]>(
         { queryKey: ['chat-thread-list'] },
