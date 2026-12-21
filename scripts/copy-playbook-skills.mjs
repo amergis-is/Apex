@@ -18,9 +18,10 @@ fs.mkdirSync(path.dirname(destination), { recursive: true });
 fs.cpSync(source, destination, { recursive: true });
 console.log(`Copied foundation skills to ${destination}`);
 
-// Request a Product loads its evaluation skill from disk at runtime; deploy zips ship dist/ but not .cursor/.
+// Request a Product loads its evaluation skill from disk at runtime; deploy zips ship dist/*
+// (and actions/upload-artifact skips dotfiles by default), so copy it under a non-hidden path in dist/.
 const productIntakeSkillSource = path.resolve('.cursor', 'skills', 'product-intake-evaluation', 'SKILL.md');
-const productIntakeSkillDest = path.resolve('dist', '.cursor', 'skills', 'product-intake-evaluation', 'SKILL.md');
+const productIntakeSkillDest = path.resolve('dist', 'skills', 'product-intake-evaluation', 'SKILL.md');
 if (!fs.existsSync(productIntakeSkillSource)) {
   console.error(`${productIntakeSkillSource} was not found`);
   process.exit(1);

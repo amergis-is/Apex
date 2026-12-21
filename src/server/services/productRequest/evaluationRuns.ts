@@ -814,10 +814,13 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
 
 export type EvaluationRunService = ReturnType<typeof createEvaluationRunService>;
 
+const BUNDLED_PRODUCT_REQUEST_SKILL_PATH = 'skills/product-intake-evaluation/SKILL.md';
+
 function loadProductIntakeSkill(): string {
   const candidates = [
     path.join(process.cwd(), PRODUCT_REQUEST_SKILL_PATH),
-    path.join(process.cwd(), 'dist', PRODUCT_REQUEST_SKILL_PATH),
+    path.join(process.cwd(), 'dist', BUNDLED_PRODUCT_REQUEST_SKILL_PATH),
+    path.resolve(__dirname, '../../..', BUNDLED_PRODUCT_REQUEST_SKILL_PATH),
     path.resolve(__dirname, '../../../..', PRODUCT_REQUEST_SKILL_PATH),
   ];
   for (const candidate of candidates) {
@@ -825,7 +828,9 @@ function loadProductIntakeSkill(): string {
       return fs.readFileSync(candidate, 'utf8');
     }
   }
-  throw new Error(`Product intake evaluation skill not found at ${PRODUCT_REQUEST_SKILL_PATH}`);
+  const err = new Error(`Product intake evaluation skill not found at ${PRODUCT_REQUEST_SKILL_PATH}`) as NodeJS.ErrnoException;
+  err.code = 'SKILL_NOT_FOUND';
+  throw err;
 }
 
 export const defaultEvaluationInputs = {
