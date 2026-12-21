@@ -51,8 +51,8 @@ export const AUDIENCE_LABELS: Record<string, string> = {
 
 export function submittedReviewText(regulated: boolean, hasAttachments: boolean): string {
   if (regulated) return 'The Apex team reviews regulated requests and attachments by hand, without AI.';
-  if (hasAttachments) return 'A Platform Admin reviews your attachments before deciding whether to include readable text in an AI evaluation.';
-  return 'The Apex team is reviewing your request.';
+  if (hasAttachments) return 'A Platform Admin reviews your attachments and request before deciding whether to run AI with any file text.';
+  return 'A Platform Admin reviews your request before deciding whether to run AI.';
 }
 
 export const formatDate = (value: string | null | undefined): string =>

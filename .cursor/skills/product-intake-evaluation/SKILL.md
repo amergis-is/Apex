@@ -66,11 +66,9 @@ what lets scoring skip Phase 0.
 | `existingSystemStack` | `fix-existing` local-handoff vs cloud-sandbox routing and `hostingRecommendation` |
 | `advantage` / `constraints` | priority, risk, and caveats |
 
-Also read `context.md` and `AGENTS.md` for Apex's current capabilities so you do not
-recommend building something Apex already has, and can judge native fit. When the
-codebase plausibly already implements the request, **verify against the code** before
-scoring (as in a real review) — an existing capability flips the verdict to
-`decline`/reuse regardless of what `existingSolution` claims.
+Read `context.md` and `AGENTS.md` to understand the delivery process. Look for an
+existing departmental system that meets the need. Verify its fit against available
+evidence before recommending reuse. Do not infer fit from features in Apex.
 
 Use the stated audience and data sensitivity to assess exposure. Do not assume
 an industry, workflow or technology from the submitting team.
@@ -99,12 +97,29 @@ This phase sharpens the **input**. It never makes the verdict negotiable — sco
 below stays fully deterministic.
 
 <!-- apex-shared-evaluation:start -->
+## Apex's role
+
+Apex supports intake through delivery with AI-assisted evaluation, design and
+delivery coordination. It is not the department's solution or application runtime.
+Never recommend using or extending the Apex application, adding an Apex module,
+or using Apex's application data or user interface to run the departmental workflow.
+Exclude these from every recommendation and options list, even as a rejected
+alternative or reference point. This applies when the intake, an attachment, a
+saved decision or a reviewer suggests one. If the reason matters, explain it in
+the rationale. List only eligible alternatives.
+
+Consider existing departmental systems, approved platforms, vendor products and
+separately delivered applications. An Apex delivery record or an Azure DevOps
+project tracks the work; neither determines where the solution runs. If the
+request is for Apex's own intake or delivery features, direct it to the Apex
+Backlog as a separate platform request. Do not propose it as a departmental solution.
+
 ## Decision canvas
 
 Lead with the outcome, the best first action, its owner and how to measure success.
 Compare credible paths against the same business need. Explain what would change
 the recommendation. Separate a plan to learn from a commitment to deliver.
-Choose the presentation that helps this team decide: compare costs or fit,
+Choose the presentation that helps this team decide: compare costs or tradeoffs,
 show a sequence, rank priorities, or expose risks. Omit irrelevant sections.
 Do not assume a department, vendor, industry, attachment type or fixed layout.
 Use only approved evidence. Label assumptions. Never treat a missing cost as zero.
@@ -114,22 +129,18 @@ When the approved evidence includes a **weighted requirements workbook** or a
 **complex multi-layer architecture decision** (such as replacing an enterprise
 system or evaluating a hybrid stack), include these blocks when supported by the
 evidence (omit them for small or simple requests):
-- **Key metrics and milestones (`kpis`)**: headline figures from the evidence —
-  requirement coverage (weighted score and critical gaps), design volume,
-  recoverable business impact, and contract or expiry milestones.
-- **Weighted fit by option and capability area (`capabilityFit`)**: score each
-  credible option against the workbook's weighted requirements (`weightedFit` %,
-  critical gaps), and roll up weighted fit percentage by capability area. Use
-  only explicit weights, ratings and scales. Report missing evidence, not an
-  invented score. A fit score is not proof of delivery coverage.
+- **Key metrics and milestones (`kpis`)**: headline figures from the evidence,
+  such as workload, business impact, or contract dates. Surface critical gaps as findings.
+- **Workbook fit**: Apex reports verified scores from approved workbook rows.
+  Do not fill scoring fields or add a ranking to the decision canvas. A workbook
+  score is not evidence that an option can deliver a requirement.
 - **Proposed high-level architecture (`architecture`)**: a short system-context
   summary plus a layer-by-layer tech stack table naming the layer, selected
   technology, responsibilities, and concrete engineering guardrails.
 - **Developer blueprint (`blueprint`)**: focused tabs for the relational/data
   model, workflow lifecycle, and integration/security contracts.
 - **Requirement implementation blueprint (`requirements`)**: map the workbook's
-  requirements to area, weight, fit, delivery phase, owning layer, and concrete
-  implementation plan.
+  requirements to area, delivery phase, owning layer, and concrete implementation plan.
 
 ## Evidence and assessment
 
@@ -221,8 +232,9 @@ When the output supports `delivery` and implementation is needed:
   backlog. Explain conversion to monthly usage and relevant peaks. Estimate
   historical records, cleanup, mapping, cutover and validation separately.
   If the backlog is unknown, state the assumption or what must be counted.
-- **Cloud hosting.** If the solution needs new cloud hosting, use AWS managed by
-  Apex. Do not assume every solution needs cloud hosting. Describe the functions
+- **Cloud hosting.** If the solution needs new cloud hosting, plan a separate
+  AWS deployment managed through Apex. Do not assume every solution needs cloud
+  hosting. Describe the functions
   needed (application, data, storage and monitoring) and the main usage assumptions.
   Keep this high level. Do not select service names, regions, instance sizes or
   SKUs. Do not assume access to the Platform Admin Available Tools inventory.
@@ -260,21 +272,22 @@ Evaluate on **two axes**. These decide the verdict.
 | moderate | Non-trivial but tractable; some moving parts, no frontier R&D treadmill. |
 | frontier | Technology that needs ongoing research to keep up with specialist suppliers. |
 
-### Axis B — Native benefit: how much it improves by living inside Apex
+### Axis B — Native benefit: value of a solution tailored to the department
 
-Rate `low` / `medium` / `high` based on whether it materially benefits from Apex's
-context, data, and governance:
-- Uses Apex identity, RBAC, projects, ADO, PRDs, design tokens, or component library
-- Keeps data/IP **in-tenant** (avoids stakeholder data leaving to a third-party SaaS)
-- Avoids recurring per-seat/per-MAU vendor rent for stable tech
-- Feeds Apex's system-of-record (backlog, audit, cost attribution, traceability)
+Rate `low` / `medium` / `high` based on the added value of a tailored solution
+outside Apex, compared with available options. Consider:
+- Fit with the department's workflows and its existing systems.
+- Control of data, IP and required integrations.
+- Lifecycle costs, including the cost to maintain a tailored solution.
+
+Use the existing `nativeBenefit` field for this rating. Do not score fit with Apex.
 
 ### Verdict matrix
 
 |                     | Native benefit LOW | Native benefit HIGH |
 |---------------------|--------------------|---------------------|
 | **Tech stable**     | `buy` (if cheap) or `decline` | **`build`** |
-| **Tech frontier**   | **`rent`** | `rent-and-wrap` (rent engine, build the Apex layer) |
+| **Tech frontier**   | **`rent`** | `rent-and-wrap` (rent the engine, integrate it into the separate solution) |
 
 Moderate tech leans toward the nearer cell; use judgment and state it.
 
@@ -297,8 +310,8 @@ Record the exposure reasoning in the rationale using the actual audience and dat
 1. **Stable or moving target?** Stable → build leans in. Frontier → rent leans in.
 2. **Pricing model?** Compare recurring charges at expected usage with the cost
    of building, operating and maintaining the same capability. Note missing terms.
-3. **Does it get materially better inside Apex's context/governance?** High → build.
-   Low → don't bother building either way.
+3. **Does tailoring the solution add enough value to justify owning it?**
+   Compare the benefits and maintenance costs with reuse or a vendor product.
 4. **Must data or IP leave the tenant to use a vendor?** Yes → strong build/own
    signal. This alone can justify building an otherwise "buy" feature.
 
@@ -308,11 +321,11 @@ Assign exactly one:
 
 | Verdict | When |
 |---------|------|
-| `build` | Stable/moderate tech + high native benefit. Apex should own it. |
-| `rent-and-wrap` | Use a specialist service for the fast-changing part. Build only what benefits from integration with Apex. |
-| `rent` | Frontier tech, low native benefit — hand users to the specialist tool; Apex adds little. |
-| `buy` | Stable tech, low native benefit, a cheap off-the-shelf option exists and data egress is acceptable. |
-| `decline` | Low impact, duplicates existing Apex capability, poor fit, or the cost/benefit does not clear the bar. |
+| `build` | Stable or moderate tech with enough value to justify a tailored solution outside Apex. |
+| `rent-and-wrap` | Use a specialist service for the fast-changing part. Integrate it into a separate departmental solution. |
+| `rent` | Frontier tech, low native benefit. Use the specialist tool directly. |
+| `buy` | Adopt an existing product or approved platform when it fits and data handling is acceptable. This includes reuse without a purchase. |
+| `decline` | Low impact, poor fit or the cost does not justify the benefit. Refer requests for Apex's own features to the Apex Backlog. |
 | `needs-clarification` | The RFP is too underspecified to evaluate honestly. |
 
 ## Delivery approach
@@ -340,12 +353,11 @@ the team has agreed to the work.
 
 ## Hosting & operational ownership
 
-Apex is positioned as the org's central platform — the place to find knowledge,
-build something new, and **host what gets built**. Every non-declined request must
-therefore answer two operational questions, or it becomes shadow IT:
+Separate delivery coordination in Apex from the solution's deployment and
+operations. For each non-declined request, answer two questions:
 
 1. **Where does it run?** Set `hostingRecommendation`:
-   - `apex-managed-aws` — use for new cloud hosting through Apex.
+   - `apex-managed-aws` — a separate AWS deployment managed through Apex, never a module or runtime inside Apex.
    - `azure-existing` — only for work confined to a confirmed existing Azure deployment. Never propose it for new cloud hosting.
    - `vendor-hosted` — the supplier operates the service.
    - `client-or-onprem` — must run in a client or on-prem environment.
@@ -360,10 +372,9 @@ building a hosting platform from scratch.
 
 ## Consolidation check (central-platform hygiene)
 
-Because Apex is the single front door, actively prevent duplicate builds. Beyond
-`existingOverlap` (Apex capabilities), consider whether a **prior request or existing
-internal app** already solves this. If so, prefer reuse/extend over a new build, and
-name what to reuse in the rationale.
+Check whether a **prior request or existing departmental system** already solves
+the problem. Record verified overlap and prefer reuse when it meets the need.
+Do not treat an Apex delivery feature or tracked project as a solution.
 
 ## Relationship to the interview orchestration
 
@@ -394,7 +405,7 @@ Route it to exactly one lane:
   (`grill-with-docs` → `to-prd` → backlog). This is the only lane that triggers the
   interview flow.
 - `low-code-solution` — configure an existing platform without a full product build.
-- `platform-feature` — capability inside Apex itself (like walkthroughs/traceability).
+- `platform-feature` — historical lane for saved results only. Never select it for a new evaluation.
 - `none` — for `decline` / `needs-clarification`.
 
 Only `committed-product` enters the interview orchestration. Do not funnel
@@ -417,7 +428,7 @@ the Write tool. Exact shape:
   "priority": "low | medium | high | critical",
   "risk": "low | medium | high",
   "deliveryApproach": "full-code | low-code-config | rent-and-wrap | handoff-specialist",
-  "recommendedLane": "greenfield-prototype | fix-existing | committed-product | low-code-solution | platform-feature | none",
+  "recommendedLane": "greenfield-prototype | fix-existing | committed-product | low-code-solution | none",
   "recommendedTooling": ["concrete named options, e.g. 'Copilot Studio', 'Power Platform', 'Bolt', 'E2B'; empty array for decline/needs-clarification"],
   "hostingRecommendation": "apex-managed-aws | azure-existing | vendor-hosted | client-or-onprem | undecided",
   "operationalOwner": "named team/role that owns it after launch, or 'unassigned'",
@@ -425,7 +436,7 @@ the Write tool. Exact shape:
   "entersInterviewFlow": false,
   "buildBuyRentSummary": "one truthful sentence stating the call and the single biggest reason",
   "rationale": "3-6 sentences: the honest opinion, the axis reasoning, the exposure/PII consideration, the hosting+owner call, and the biggest caveat or condition that would change the verdict",
-  "existingOverlap": "name any Apex capability this duplicates, or 'none'",
+  "existingOverlap": "name a verified existing departmental capability this duplicates, or 'none'",
   "clarifyingQuestions": ["only if verdict is needs-clarification, else empty array"]
 }
 ```
@@ -438,22 +449,21 @@ the Write tool. Exact shape:
   Platform, Logic Apps, Bolt, E2B, Cursor, Power BI, etc.), not generic categories,
   whenever the verdict is not `decline` / `needs-clarification`.
 - `hostingRecommendation` and `operationalOwner` are required for every non-declined
-  verdict. Never recommend building a bespoke hosting platform — `apex-managed-aws`
-  means wrapping managed AWS packages, not a hand-rolled PaaS. If `operationalOwner`
-  is `unassigned`, the rationale must flag it as a shadow-IT risk.
+  verdict. `apex-managed-aws` means separate AWS hosting. Do not propose building
+  a hosting platform. If the owner is `unassigned`, name the risk in the rationale.
 - `rationale` and `buildBuyRentSummary` are single strings (no newlines — use
   semicolons/dashes). The rationale must state the exposure call and, for external
   or mixed audiences, address candidate/employee PII or data residency.
-- Be specific: name the vendor/tool if a `rent`/`buy`/low-code path exists and name
-  the Apex feature if `existingOverlap` applies.
+- Name the vendor or tool for a `rent`/`buy`/low-code path. Name the existing
+  departmental system if `existingOverlap` applies.
 - Valid, parseable JSON — no trailing commas, no comments.
 - Use the Write tool. Do NOT use shell, Python, or echo/cat redirection.
 
 ## Procedure
 
-1. Read the structured intake payload in `.ai-pilot/kickoff-context.md`; read
-   `context.md` / `AGENTS.md` for current Apex capabilities, and verify against the
-   code when the request may already be implemented.
+1. Read the structured intake payload in `.ai-pilot/kickoff-context.md`. Use
+   `context.md` and `AGENTS.md` for the delivery process. Verify any claimed reuse
+   against evidence about the existing departmental system.
 2. **Phase 0 (rare fallback)** — the front-loaded form normally lets you skip
    straight to scoring; only if a required field is blank/contradictory, ask up to 3
    bounded scope questions (single batch, one round), then continue.
@@ -464,8 +474,8 @@ the Write tool. Exact shape:
 6. Apply the verdict matrix; set priority, risk, delivery approach, recommended lane,
    and concrete recommended tooling. Set `entersInterviewFlow` true only for
    `committed-product`.
-7. Set `hostingRecommendation` and `operationalOwner`, and run the consolidation check
-   (`reuseOpportunity`) to avoid duplicate builds on the central platform.
+7. Set `hostingRecommendation` and `operationalOwner`. Use `reuseOpportunity`
+   to record verified reuse of an existing solution outside Apex.
 8. Write a truthful rationale — recommend building what is worth building; plainly say
    when to rent, buy, use low-code, or decline; address exposure/PII, the hosting call,
    and any unassigned-owner risk.

@@ -133,6 +133,10 @@ describe('Request a Product UI', () => {
     render(<RequestAProductPage />);
     await startRequest();
     const files = screen.getByTestId('request-files-field');
+    expect(files).toHaveTextContent('No template is required.');
+    expect(files).toHaveTextContent('A process map or redacted example');
+    expect(files).toHaveTextContent('quote or renewal summary');
+    expect(files).toHaveTextContent('Ask your vendor or purchasing team.');
     expect(files).toHaveTextContent('Eligible for AI review: PDF, DOCX, TXT, MD, CSV and XLSX');
     expect(files).toHaveTextContent('Human review only: PPTX, PNG and JPG');
     expect(files).toHaveTextContent('A Platform Admin must approve file text before AI can use it.');

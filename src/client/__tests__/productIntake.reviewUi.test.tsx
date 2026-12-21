@@ -493,6 +493,45 @@ function adminView(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
+  it('leads with the next action, labels the matching source, and preserves a real zero workbook score', async () => {
+    const original = adminView().data;
+    const file = { ...original.attachments[0], fileName: 'Scope.xlsx' };
+    const sourceRun = {
+      ...original.evaluationRuns[0],
+      allowFileText: true,
+      fileContext: [{
+        attachmentId: file.id, fileName: file.fileName, status: 'included', truncated: false,
+        scores: [{ sheet: 'Access', label: 'Vendor fit', rows: 1, earned: 0, possible: 5, percent: 0 }],
+      }],
+      result: { evaluation: { ...evaluation, assessment: {
+        ...evaluation.assessment,
+        evidence: [{ attachmentId: file.id, page: null, sheet: 'Access', passageId: 'P19', quote: 'Access not supported', finding: 'Confirm access' }],
+      } } },
+    };
+    const setup = (fileTextApproved: boolean) => adminView({
+      fileTextApproved, evaluationRuns: [sourceRun], attachments: [file],
+      draft: { ...original.draft, fromAi: true, sourceEvaluationRunId: sourceRun.id,
+        content: { ...proposal, nextStep: 'Check [p19] before choosing an option. P41 still needs review.', dependencies: ['Confirm access with Support.'] } },
+    });
+    mockAdminDetail.mockReturnValue(setup(true));
+    const { rerender } = render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const next = await screen.findByTestId('decision-next-action');
+    expect(next).toBeVisible();
+    expect(next).toHaveTextContent('Scope.xlsx · Sheet Access');
+    expect(next).toHaveTextContent('source not verified');
+    expect(next).not.toHaveTextContent(/P19|P41/i);
+    expect(next).toHaveTextContent('Dependency to confirm: Confirm access with Support.');
+    expect(screen.getByTestId('decision-analysis')).not.toHaveAttribute('open');
+    expect(screen.getByTestId('decision-evidence')).toHaveTextContent('Access not supported');
+    expect(screen.getByTestId('decision-workbook-scores')).toHaveTextContent('0% (0/5 weighted points; 1 rated row)');
+
+    mockAdminDetail.mockReturnValue(setup(false));
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    expect(await screen.findByTestId('decision-workbook-scores')).toHaveTextContent('Not scored');
+    expect(screen.getByTestId('decision-evidence')).not.toHaveTextContent('Access not supported');
+    expect(screen.getByTestId('decision-next-action')).not.toHaveTextContent('Scope.xlsx');
+  });
+
   it('keeps the canvas stable through fractional reflows and resizes on expansion and collapse', () => {
     const original = window.ResizeObserver;
     let notify: ResizeObserverCallback;
@@ -665,6 +704,7 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
       adminView({
         evaluationRuns: [],
         draft: null,
+        answers: { problem: 'See PDF attachment', audience: 'internal', existingSolution: 'Spreadsheets' },
         attachments: [
           file,
           { ...file, id: 'a2', fileName: 'cost.pptx' },
@@ -695,19 +735,20 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
     expect(screen.getByRole('status')).toHaveTextContent('Awaiting AI review');
     expect(screen.queryByTestId('evaluation-run')).not.toBeInTheDocument();
-    expect(screen.getByText('1 of 3 ready for AI')).toBeInTheDocument();
+    const readiness = screen.getByTestId('request-review-readiness');
+    expect(readiness).toHaveTextContent('problem or desired outcome');
+    expect(readiness).toHaveTextContent('Readable text does not mean the file answers the review questions.');
+    expect(screen.getByText('1 of 3 readable by AI')).toBeInTheDocument();
     const files = screen.getByTestId('review-attachments');
     expect(files).not.toHaveTextContent(/sent to AI|reviewed by AI/);
     const rows = within(files).getAllByRole('listitem');
-    expect(rows[0]).toHaveTextContent(/scope.pdf.*Ready for AI.*shortened/);
+    expect(rows[0]).toHaveTextContent(/scope.pdf.*Readable by AI.*shortened/);
     expect(rows[1]).toHaveTextContent(/cost.pptx.*human review only/);
     expect(rows[2]).toHaveTextContent(/scan.pdf.*no readable text/);
     expect(
       within(files).getByRole('link', { name: 'scope.pdf' })
     ).toHaveAttribute('download');
-    expect(screen.getByTestId('review-evaluation')).toHaveTextContent(
-      'reruns and AI edits'
-    );
+    expect(screen.getByText(/Approval lets AI use readable text/)).toHaveTextContent('reruns and AI edits');
     expect(mockMutations.runEvaluation.mutateAsync).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole('button', {
@@ -742,6 +783,9 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
       );
       render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
       expect(screen.getByTestId('run-evaluation')).toBeDisabled();
+      const readiness = screen.getByTestId('request-review-readiness');
+      expect(readiness).toBeVisible();
+      if (!review) expect(readiness).toHaveTextContent('File readiness is unavailable for 1.');
       expect(screen.getByTestId('review-attachments')).toHaveTextContent(
         review ? 'could not be read' : 'readiness unavailable'
       );
@@ -793,9 +837,13 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
 
   it('runs a request with no files without asking for attachment approval', async () => {
     mockAdminDetail.mockReturnValue(
-      adminView({ attachments: [], fileReview: [], evaluationRuns: [] })
+      adminView({ attachments: [], fileReview: [], evaluationRuns: [], draft: null })
     );
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    expect(screen.getByTestId('request-review-readiness')).toHaveTextContent('No attachments');
+    expect(screen.getByRole('button', { name: 'Request clarification' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Decline request' })).toBeVisible();
+    expect(mockMutations.runEvaluation.mutateAsync).not.toHaveBeenCalled();
     expect(
       screen.queryByTestId('run-without-attachments')
     ).not.toBeInTheDocument();
@@ -1098,6 +1146,11 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     );
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
     expect(screen.queryByTestId('draft-view')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('decision-next-action')).toBeVisible();
+    expect(screen.queryByTitle('Interactive decision brief')).not.toBeInTheDocument();
+    const analysis = screen.getByTestId('decision-analysis');
+    analysis.setAttribute('open', '');
+    fireEvent(analysis, new Event('toggle'));
     expect(await screen.findByTitle('Interactive decision brief')).toBeVisible();
     const draft = screen.getByTestId('draft-view');
     expect(draft).not.toBeVisible();
@@ -1370,6 +1423,23 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     expect(screen.queryByTestId('document-findings')).not.toBeInTheDocument();
   });
 
+  it('shows gaps when the assessment has no findings or optional detail', () => {
+    const [previous] = adminView().data.evaluationRuns;
+    const assessed = { ...evaluation, assessment: {
+      ...evaluation.assessment, requirements: [], risks: [], technicalApproach: ' ', financialAnalysis: '',
+    } };
+    mockAdminDetail.mockReturnValue(adminView({
+      evaluationRuns: [{ ...previous, result: { evaluation: assessed } }],
+    }));
+    render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const summary = screen.getByTestId('evaluation-summary');
+    expect(summary).toHaveTextContent('No requirements were identified. Confirm the scope before sending a proposal.');
+    expect(summary).toHaveTextContent('No risks were identified in this assessment.');
+    expect(summary).toHaveTextContent('Technical approachNot assessed');
+    expect(summary).toHaveTextContent('Financial analysisNot assessed');
+    expect(screen.queryByTestId('evaluation-run-error')).not.toBeInTheDocument();
+  });
+
   it('keeps manual controls but offers no AI actions on regulated requests, even without a run', () => {
     mockAdminDetail.mockReturnValue(
       adminView({
@@ -1427,7 +1497,7 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     };
     mockAdminDetail.mockReturnValue(adminView({ draft: { revision: 3, content, fromAi: true } }));
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
-    await screen.findByTitle('Interactive decision brief');
+    expect(await screen.findByTestId('decision-next-action')).toBeVisible();
     expect(screen.getByTestId('preview-proposal')).toBeDisabled();
     fireEvent.click(screen.getByTestId('decline-toggle'));
     const reason = screen.getByLabelText('Reason shown to the requester') as HTMLTextAreaElement;

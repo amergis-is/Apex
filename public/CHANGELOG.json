@@ -4,7 +4,7 @@
     "date": "2026-12-18",
     "title": "Request a Product",
     "changes": [
-      {
+      { etc..... 
         "type": "feature",
         "description": "Anyone can request a new product from the project picker: answer a short questionnaire, attach files, submit, and follow the request on its own status page"
       },

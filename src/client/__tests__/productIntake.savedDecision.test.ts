@@ -144,7 +144,7 @@ describe('private delivery plan', () => {
 
   it('keeps the private plan out of the document and skips absent or mismatched plans', () => {
     expect(JSON.stringify(document)).not.toMatch(/Queue worker|Select languages|Routes a ticket/);
-    const legacy = decisionOpenUi(document, 1);
+    const legacy = decisionOpenUi(document, 1, draft);
     expect(legacy).toContain('Delivery phases');
     expect(decisionOpenUi(document, 1, draft)).toBe(legacy);
     expect(decisionOpenUi(document, 1, { ...proposal, phases: draft.phases })).toBe(legacy);
@@ -182,7 +182,7 @@ describe('savedDecision', () => {
   it('uses only current draft content and keeps empty layout positions', () => {
     const { document } = savedDecision(input)!;
     expect(document).toMatchObject({
-      recommendation: draft.solutionName, reason: draft.summary, owner: draft.actionOwner,
+      recommendation: draft.solutionName, reason: draft.rationale, owner: draft.actionOwner,
       action: draft.nextStep, success: draft.successCriteria, layout: evaluation.canvasLayout,
     });
     expect(document.sections.map((section) => section.items)).toEqual([

@@ -38,12 +38,12 @@ const LANE_LABELS: Record<IntakeEvaluation['recommendedLane'], string> = {
   'fix-existing': 'Improve an existing system',
   'committed-product': 'Committed product',
   'low-code-solution': 'Low-code solution',
-  'platform-feature': 'Platform feature',
+  'platform-feature': 'Apex feature (historical)',
   none: 'No delivery path recommended',
 };
 
 const HOSTING_LABELS: Record<IntakeEvaluation['hostingRecommendation'], string> = {
-  'apex-managed-aws': 'AWS managed by Apex',
+  'apex-managed-aws': 'Separate AWS deployment managed through Apex',
   'azure-existing': 'Existing Azure environment',
   'vendor-hosted': 'Hosted by the vendor',
   'client-or-onprem': 'Client environment or on premises',
@@ -112,8 +112,10 @@ const EvaluationSummary: React.FC<EvaluationSummaryProps> = ({ evaluation, files
         <>
           <details className={styles.history}>
             <summary>Business case and requirements ({assessment.requirements.length})</summary>
-            <p>{assessment.businessCase}</p>
-            <AssessmentList title="Requirements" items={assessment.requirements} />
+            <p>{assessment.businessCase?.trim() || 'No business case was recorded.'}</p>
+            {assessment.requirements.length > 0
+              ? <AssessmentList title="Requirements" items={assessment.requirements} />
+              : <p>No requirements were identified. Confirm the scope before sending a proposal.</p>}
           </details>
           {assessment.evidence.length > 0 && (
             <details className={styles.history} data-testid="document-findings">
@@ -147,13 +149,13 @@ const EvaluationSummary: React.FC<EvaluationSummaryProps> = ({ evaluation, files
           {assessment && (
             <>
               <dt>Technical approach</dt>
-              <dd>{assessment.technicalApproach}</dd>
+              <dd>{assessment.technicalApproach?.trim() || 'Not assessed'}</dd>
               <dt>Alternatives</dt>
-              <dd>{assessment.alternatives}</dd>
+              <dd>{assessment.alternatives?.trim() || 'Not assessed'}</dd>
               <dt>Delivery plan</dt>
-              <dd>{assessment.deliveryPlan}</dd>
+              <dd>{assessment.deliveryPlan?.trim() || 'Not assessed'}</dd>
               <dt>Financial analysis</dt>
-              <dd>{assessment.financialAnalysis}</dd>
+              <dd>{assessment.financialAnalysis?.trim() || 'Not assessed'}</dd>
             </>
           )}
           {evaluation.existingOverlap && (
@@ -174,7 +176,9 @@ const EvaluationSummary: React.FC<EvaluationSummaryProps> = ({ evaluation, files
         <details className={styles.history}>
           <summary>Risks and assumptions</summary>
           <div className={styles.assessmentLists}>
-            <AssessmentList title="Risks" items={assessment.risks} />
+            {assessment.risks.length > 0
+              ? <AssessmentList title="Risks" items={assessment.risks} />
+              : <p>No risks were identified in this assessment.</p>}
             <AssessmentList title="Assumptions" items={assessment.assumptions} />
           </div>
         </details>

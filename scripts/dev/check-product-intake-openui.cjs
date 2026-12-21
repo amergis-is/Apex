@@ -103,11 +103,11 @@ async function check() {
     const layout = ['section4', 'optionTabs', 'action', 'costTable', 'sensitivity', 'section2', 'section1', 'section3'];
     await render({ ...brief, layout }, 1, ['3,200', 'Decision list', brief.action, brief.changeIf, 'Decision checks']);
     const order = [
+      brief.action,
+      brief.changeIf,
       'Decision list',
       'Tradeoffs',
-      brief.action,
       '3,200',
-      brief.changeIf,
       'Decision matrix',
       'Decision steps',
       'Decision checks',

@@ -204,6 +204,50 @@ interface EvaluationControlsProps {
   onReviewDraft: () => void;
 }
 
+function ReviewReadiness({ data }: { data: AdminRequestView }) {
+  const { answers, attachments, fileReview } = data;
+  const hasAnswer = (key: string) => {
+    const value = answers[key];
+    return typeof value === 'string' && Boolean(value.trim()) &&
+      !/^(?:not sure|unknown|tbd|(?:please )?(?:see|refer to) (?:the )?(?:attached (?:file|document|pdf)|(?:pdf )?attachments?|(?:attached )?files?))[.!]?$/i.test(value.trim());
+  };
+  const missing = [
+    !hasAnswer('problem') && 'The problem or desired outcome. Ask the requester what should improve.',
+    !hasAnswer('audience') && 'Who uses the workflow. Ask the requester who needs it on day one.',
+    !hasAnswer('existingSolution') && 'How the work happens today. Ask for a short example or walkthrough.',
+  ].filter(Boolean);
+  const readable = attachments.filter((file) => fileReview?.some(
+    (review) => review.attachmentId === file.id && review.status === 'included',
+  )).length;
+  const unchecked = attachments.filter((file) => !fileReview?.some(
+    (review) => review.attachmentId === file.id,
+  )).length;
+  return (
+    <section className={styles.notice} aria-labelledby="request-readiness-heading" data-testid="request-review-readiness">
+      <h2 id="request-readiness-heading" className={styles.heading}>Before you run AI</h2>
+      <p>AI has not evaluated this request. Choose whether to run it, ask a question, or decline.</p>
+      {missing.length ? (
+        <>
+          <strong>Check before comparing options</strong>
+          <ul className={styles.bulletList}>{missing.map((item) => <li key={String(item)}>{item}</li>)}</ul>
+        </>
+      ) : <p>The form describes the problem, who it affects, and how the work happens today.</p>}
+      {attachments.length ? (
+        <p>
+          {readable} of {attachments.length} attachments have readable text for AI.{' '}
+          {unchecked > 0 && `File readiness is unavailable for ${unchecked}. `}
+          Readable text does not mean the file answers the review questions.
+        </p>
+      ) : <p>No attachments. You can start with the submitted answers.</p>}
+      {(!hasAnswer('budget') || !hasAnswer('targetDate')) && (
+        <p>Before judging feasibility, confirm {!hasAnswer('budget') && !hasAnswer('targetDate')
+          ? 'the budget and what sets the deadline'
+          : !hasAnswer('budget') ? 'the budget' : 'what sets the deadline'} with the requester. These are not required for initial discovery.</p>
+      )}
+    </section>
+  );
+}
+
 const EvaluationControls: React.FC<EvaluationControlsProps> = ({
   data,
   aiBlocked,
@@ -328,7 +372,7 @@ const EvaluationControls: React.FC<EvaluationControlsProps> = ({
                 <h3>Attachments</h3>
                 {!aiBlocked && (
                   <strong>
-                    {readyCount} of {files.length} ready for AI
+                    {readyCount} of {files.length} readable by AI
                   </strong>
                 )}
               </div>
@@ -349,7 +393,7 @@ const EvaluationControls: React.FC<EvaluationControlsProps> = ({
                       <span className={styles.hint}>Manual review only</span>
                     ) : review?.status === 'included' ? (
                       <span className={styles.readyLabel}>
-                        Ready for AI
+                        Readable by AI
                         {review.truncated && ' · Text will be shortened to fit'}
                       </span>
                     ) : (
@@ -479,6 +523,8 @@ export const ProposalReviewPage: React.FC<{
     (!latestRun || Date.parse(lastMessage.createdAt) > Date.parse(latestRun.createdAt));
   const evaluation = latestRun?.result?.evaluation;
   const submitted = data.status === 'submitted';
+  const awaitingFirstEvaluation = submitted && !latestRun && !aiBlocked;
+  const firstReview = awaitingFirstEvaluation && !data.draft;
   const preliminary = canEdit && submitted && !data.draft && !editing && !preparingDraft && evaluation;
   const openDraft = () => {
     document.getElementById('draft-heading')?.focus();
@@ -743,6 +789,16 @@ export const ProposalReviewPage: React.FC<{
     </>
   );
 
+  const evaluationControls = (
+    <EvaluationControls
+      data={data}
+      aiBlocked={aiBlocked}
+      pending={runEvaluation.isPending || preparing}
+      onReviewDraft={openDraft}
+      onEvaluate={(options) => void run(() => runEvaluation.mutateAsync(options))}
+    />
+  );
+
   return (
     <div className={styles.reviewLayout} data-testid="proposal-review-page">
       <section
@@ -785,7 +841,9 @@ export const ProposalReviewPage: React.FC<{
             )}
           </div>
         )}
+        {firstReview && <ReviewReadiness data={data} />}
         {!workspace && !preliminary && !preparingDraft && !editing && DECLINABLE.includes(data.status) && decisions(null, false)}
+        {firstReview && evaluationControls}
         {preliminary && (
           <ReviewFrame
             data={data}
@@ -900,13 +958,8 @@ export const ProposalReviewPage: React.FC<{
                   </details>
                 ))}
               {submitted && !preliminary && !preparingDraft && discoveryActions}
-              <EvaluationControls
-                data={data}
-                aiBlocked={aiBlocked}
-                pending={runEvaluation.isPending || preparing}
-                onReviewDraft={openDraft}
-                onEvaluate={(options) => void run(() => runEvaluation.mutateAsync(options))}
-              />
+              {awaitingFirstEvaluation && !firstReview && <ReviewReadiness data={data} />}
+              {!firstReview && evaluationControls}
               {latestRun && <EvaluationRun key={latestRun.id} run={latestRun} open showQuestions={false} />}
               {data.evaluationRuns.length > 1 && (
                 <details className={styles.reviewTools}>

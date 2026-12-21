@@ -89,7 +89,7 @@ export async function readWorkbook(bytes: Buffer) {
   const workbook = await xml('xl/workbook.xml');
   const links = elements(await xml('xl/_rels/workbook.xml.rels'), 'Relationship');
   const strings = zip.file('xl/sharedStrings.xml') ? elements(await xml('xl/sharedStrings.xml'), 'si').map(richText) : [];
-  const results: { page: null; text: string; scores: WorkbookScore[] }[] = [];
+  const results: { page: null; sheet: string; text: string; scores: WorkbookScore[] }[] = [];
   let size = 0;
   for (const sheet of elements(workbook, 'sheet')) {
     if (sheet.getAttribute('state') && sheet.getAttribute('state') !== 'visible') continue;
@@ -141,7 +141,7 @@ export async function readWorkbook(bytes: Buffer) {
       lines.push(
         `${name} · ${score.label} · Apex weighted fit for ${score.rows} visible rows: ${score.earned}/${score.possible} (${score.percent}%)`,
       );
-    if (lines.length) results.push({ page: null, text: lines.join('\n'), scores });
+    if (lines.length) results.push({ page: null, sheet: name, text: lines.join('\n'), scores });
     if (size > MAX_CHARACTERS) break;
   }
   return results;

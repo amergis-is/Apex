@@ -1,6 +1,6 @@
-import { decisionLayout, type DecisionDocument } from '../../../shared/types/intakeDecisionPreview';
+import { decisionLayout, type DecisionDocument, type DecisionPreview } from '../../../shared/types/intakeDecisionPreview';
 import type { ProductProposalContent } from '../../../shared/types/productRequestProposal';
-import { savedDelivery } from '../../../shared/utils/intakeDecision';
+import { decisionSourceText, savedDelivery } from '../../../shared/utils/intakeDecision';
 import { proposalCostTotal } from '../../../shared/utils/productRequestProposal';
 
 type Option = DecisionDocument['options'][number];
@@ -73,8 +73,8 @@ function details(items: [string, string][], tabs = false) {
   return `${group}([${rows.join(',')}])`;
 }
 
-function costs(options: Option[], years: 1 | 3, chart: boolean) {
-  const blocks = [heading('Cost and time to first value')];
+function costs(options: Option[], years: 1 | 3, chart: boolean, savedDraft: boolean) {
+  const blocks = [heading(savedDraft ? 'Cost and delivery time' : 'Cost and time to first value')];
   const totals = options.map((option) => ownershipCost(option, years));
   const comparable = totals.flatMap((cost, i) => (cost ? [{ ...cost, name: options[i].name }] : []));
   if (chart && comparable.length > 1 && new Set(comparable.map((entry) => entry.currency)).size === 1) {
@@ -84,12 +84,10 @@ function costs(options: Option[], years: 1 | 3, chart: boolean) {
     const title = literal(`${years}-year cost · ${comparable[0].currency}`);
     blocks.push(`HorizontalBarChart(${labels},[Series("Low",${low}),Series("High",${high})],"grouped",${title})`);
   }
-  const hasFit = options.some((option) => option.weightedFit?.trim());
   blocks.push(
     table([
       ['Approach', options.map((option) => `${option.path} · ${option.name}`)],
-      ...(hasFit ? [['Weighted fit', options.map((option) => option.weightedFit?.trim() || '—')] as [string, string[]]] : []),
-      ['First value', options.map((option) => option.time)],
+      [savedDraft ? 'Delivery time' : 'First value', options.map((option) => option.time?.trim() || 'Not yet estimated')],
       ['Setup', options.map((option) => costLabel(option.setup, option.currency))],
       ['Annual', options.map((option) => costLabel(option.annual, option.currency))],
       [
@@ -161,19 +159,39 @@ function deliveryBlocks(plan: NonNullable<ReturnType<typeof savedDelivery>>) {
   ];
 }
 
-export function decisionOpenUi(brief: DecisionDocument, years: 1 | 3, proposal?: ProductProposalContent | null) {
+// Localize the JSON display data only. Keep the saved proposal and source IDs unchanged.
+function withSourceLabels<T>(value: T, resolve: (text: string) => string): T;
+function withSourceLabels(value: unknown, resolve: (text: string) => string): unknown {
+  if (typeof value === 'string') return resolve(value);
+  if (Array.isArray(value)) return value.map((item) => withSourceLabels(item, resolve));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withSourceLabels(item, resolve)]));
+  }
+  return value;
+}
+
+export function decisionOpenUi(
+  document: DecisionDocument,
+  years: 1 | 3,
+  proposal?: ProductProposalContent | null,
+  { sources = [], showSummary = true }: { sources?: DecisionPreview['sources']; showSummary?: boolean } = {},
+) {
+  const resolve = decisionSourceText(sources);
+  const brief = withSourceLabels(document, resolve);
   const options = brief.options.slice(0, 5);
-  const plan = savedDelivery(proposal);
+  const plan = withSourceLabels(savedDelivery(proposal), resolve);
   const blocks: string[] = [];
   const layout = decisionLayout.parse(brief.layout) ?? [];
   // The first choice wins. Append any missing content once, including sections from older briefs.
   const rendered = new Set<string>();
-  for (const block of [...layout, ...defaultLayout]) {
+  for (const block of [...(showSummary ? ['action', 'sensitivity'] as const : []), ...layout, ...defaultLayout]) {
     const slot = block === 'optionTabs' ? 'options' : block === 'costTable' ? 'costs' : block;
     if (rendered.has(slot)) continue;
     rendered.add(slot);
     if (slot === 'kpis') {
-      const kpis = brief.kpis?.slice(0, 6);
+      const kpis = brief.kpis?.filter((item) => !/\b(?:weighted|fit score|capability fit|requirement coverage)\b/i.test(
+        `${item.label} ${item.detail}`,
+      )).slice(0, 6);
       if (!kpis?.length) continue;
       blocks.push(
         heading('Key metrics and milestones'),
@@ -184,12 +202,12 @@ export function decisionOpenUi(brief: DecisionDocument, years: 1 | 3, proposal?:
         ]),
       );
     } else if (slot === 'action') {
-      if (!brief.action.trim() && !brief.success.trim()) continue;
+      if (!showSummary || (!brief.action.trim() && !brief.success.trim())) continue;
       const title = literal(brief.owner.trim() ? `First move · ${brief.owner}` : 'Next step');
       const description = literal(brief.success.trim() ? `${brief.action} Success: ${brief.success}` : brief.action);
       blocks.push(`TextCallout("info",${title},${description})`);
     } else if (slot === 'sensitivity') {
-      if (!brief.changeIf.trim()) continue;
+      if (!showSummary || !brief.changeIf.trim()) continue;
       const condition = literal(brief.changeIf.trim());
       blocks.push(`TextCallout("neutral","What would change the decision?",${condition})`);
     } else if (slot === 'options') {
@@ -198,7 +216,7 @@ export function decisionOpenUi(brief: DecisionDocument, years: 1 | 3, proposal?:
         heading('Tradeoffs and estimate basis'),
         details(
           options.map((item) => [
-            item.weightedFit?.trim() ? `${item.name} (${item.weightedFit.trim()})` : item.name,
+            item.name,
             `${item.benefit} Tradeoff: ${item.tradeoff} Basis: ${item.basis}`,
           ]),
           block === 'optionTabs',
@@ -206,23 +224,11 @@ export function decisionOpenUi(brief: DecisionDocument, years: 1 | 3, proposal?:
       );
     } else if (slot === 'costs') {
       if (options.length && !['Review', 'Decline'].includes(options[0].path)) {
-        blocks.push(...costs(options, years, block === 'costs'));
+        blocks.push(...costs(options, years, block === 'costs', !!proposal));
       }
     } else if (slot === 'capabilityFit') {
-      const fit = brief.capabilityFit;
-      const areas = fit?.areas?.slice(0, 12);
-      if (!fit || !areas?.length) continue;
-      const labels = list(areas.map((a) => a.name));
-      const scores = JSON.stringify(areas.map((a) => Math.max(0, Math.min(100, Math.round(a.fitPercent)))));
-      blocks.push(
-        heading(fit.title || 'Weighted fit by capability area'),
-        `HorizontalBarChart(${labels},[Series("Weighted fit %",${scores})],"grouped",${literal(fit.title || 'Weighted fit %')})`,
-        table([
-          ['Capability area', areas.map((a) => a.name)],
-          ['Weighted fit', areas.map((a) => `${Math.round(a.fitPercent)}%`)],
-          ['Score', areas.map((a) => a.weightedScore)],
-        ]),
-      );
+      // Older model output can carry scores without a verified workbook rubric.
+      continue;
     } else if (slot === 'architecture') {
       const architecture = plan?.architecture;
       if (architecture?.length) {
@@ -280,8 +286,6 @@ export function decisionOpenUi(brief: DecisionDocument, years: 1 | 3, proposal?:
         table([
           ['Area', reqs.map((r) => r.area)],
           ['Requirement', reqs.map((r) => r.requirement)],
-          ['Wt', reqs.map((r) => r.weight)],
-          ['Fit', reqs.map((r) => r.fit)],
           ['Phase', reqs.map((r) => r.phase)],
           ['Owning layer', reqs.map((r) => r.layer)],
           ['Implementation plan', reqs.map((r) => r.plan)],

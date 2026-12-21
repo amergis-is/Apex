@@ -105,16 +105,33 @@ function validationMessage(errors: readonly string[], stage: 'assessment' | 'pro
   const issue = errors[0] ?? '';
   if (issue.startsWith('Response too long')) return `The ${stage} exceeded the response length limit.`;
   if (issue.includes('not valid JSON')) return `The AI returned an unreadable ${stage}.`;
+  if (stage === 'assessment' && issue === 'New evaluations cannot use the platform-feature lane') {
+    return 'The AI selected the Apex feature lane. Run a new evaluation for a solution outside Apex.';
+  }
+  if (stage === 'proposal' && issue === 'The AI proposed the Apex application as the solution') {
+    return 'The AI proposed Apex as the solution. A departmental solution must run outside Apex.';
+  }
+  if (stage === 'proposal' && issue === 'The AI did not return a proposal') return 'The AI did not return a proposal.';
   const sections: Record<string, string> = {
     buildBuyRentSummary: 'executive summary', rationale: 'rationale', requirements: 'requirements',
     technicalApproach: 'technical approach', businessCase: 'business case', alternatives: 'alternatives',
     financialAnalysis: 'financial analysis', deliveryPlan: 'delivery plan', clarifyingQuestions: 'questions',
+    hostingRecommendation: 'hosting recommendation', verdict: 'verdict',
     risks: 'risks', assumptions: 'assumptions', recommendation: 'recommendation', phases: 'phases',
     deliveryTime: 'timeline', oneTimeCost: 'one-time cost', recurringCost: 'recurring cost',
     projectDecision: 'project decision', scopeIncluded: 'scope', scopeExcluded: 'exclusions', nextStep: 'next step',
   };
   const section = Object.keys(sections).find((key) => issue.includes(key));
-  return section ? `The ${stage} did not pass checks for ${sections[section]}.` : `The AI returned an incomplete ${stage}.`;
+  const reason = issue.includes('must have required property') ? 'a required field is missing'
+    : issue.includes('must NOT have fewer than') ? 'a required list is empty or too short'
+    : issue.includes('must NOT have additional properties') ? 'an unexpected field is present'
+    : issue.includes('must be equal to one of the allowed values') ? 'a value is outside the allowed choices'
+    : issue.includes('must match pattern') ? 'a value does not match the required format'
+    : / must be (?:string|array|object|boolean|integer|number)\b/.test(issue) ? 'a field has the wrong type'
+    : issue === 'Invalid or duplicate evaluation rating' ? 'a rating is invalid or repeated'
+    : undefined;
+  if (section) return `The ${stage} did not pass checks for ${sections[section]}${reason ? `: ${reason}` : ''}.`;
+  return reason ? `The ${stage} did not pass validation: ${reason}.` : `The AI returned an incomplete ${stage}.`;
 }
 
 export function createEvaluationRunService(database: ProductRequestsDb, deps: EvaluationRunDependencies) {
@@ -569,7 +586,9 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
       }
       if (!checked.ok) {
         // Do not persist model output, quotes or document content in failure details.
-        await failRunningEvaluation(run.id, 'invalid-output', validationMessage(checked.errors, 'assessment'));
+        const message = validationMessage(checked.errors, 'assessment');
+        console.warn(`[productRequest] evaluation ${run.id} rejected by validation`, { detail: message });
+        await failRunningEvaluation(run.id, 'invalid-output', message);
         return true;
       }
       const evaluation = checked.output.evaluation as IntakeEvaluation;

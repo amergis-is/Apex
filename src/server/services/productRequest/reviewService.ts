@@ -130,7 +130,11 @@ export function createReviewService(database: ProductRequestsDb, notifier: Produ
         })),
         revisions,
         draft: draft
-          ? { revision: draft.revision, content: draft.content, planningRates: draft.planningRates, fromAi: draft.sourceEvaluationRunId !== null, updatedAt: draft.updatedAt }
+          ? {
+            revision: draft.revision, content: draft.content, planningRates: draft.planningRates,
+            fromAi: draft.sourceEvaluationRunId !== null, sourceEvaluationRunId: draft.sourceEvaluationRunId,
+            updatedAt: draft.updatedAt,
+          }
           : null,
         suggestions: suggestions.map((s) => ({
           id: s.id,

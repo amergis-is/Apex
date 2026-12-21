@@ -234,7 +234,7 @@ describe('start (EVAL-01, EVAL-02)', () => {
     const [run] = await runRows(id);
     expect(run).toMatchObject({ status: 'draft_ready', failure_detail: null });
     expect(run.result.evaluation.assessment.evidence).toEqual([
-      { attachmentId: doc.id, page: 1, quote: 'Use violet labels.', finding: 'Print labels.' },
+      { attachmentId: doc.id, page: 1, quote: 'Use violet labels.', finding: 'Print labels.', passageId: expect.stringMatching(/^P[1-9]\d*$/) },
     ]);
     expect(run.result.evaluation.assessment.citationReview).toEqual({
       uncitedAttachmentIds: [rates.id], unsupportedFindings: ['Check rate.'], malformedCount: 0,
@@ -329,6 +329,107 @@ describe('results', () => {
     expect(run.status).toBe('clarification_needed');
     expect(run.result.questions).toEqual(['Which teams will submit requests?']);
     expect(await draftOf(id)).toBeNull();
+  });
+
+  it('saves an unscoped request for clarification in one call without inventing findings', async () => {
+    const id = await submitted({ request: 'Tool', problem: 'N/A', existingSolution: 'None' });
+    const { evaluation } = EVALUATION_FIXTURES.clarification;
+    await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
+    invokeText.mockResolvedValueOnce(JSON.stringify({
+      evaluation: {
+        ...evaluation, hostingRecommendation: undefined,
+        assessment: { ...evaluation.assessment, requirements: [], risks: [] },
+      },
+      proposal: null,
+    }));
+    await runs.processNextEvaluation();
+    expect(invokeText).toHaveBeenCalledTimes(1);
+    const [run] = await runRows(id);
+    expect(run).toMatchObject({
+      status: 'clarification_needed', error_category: null, result: {
+        questions: evaluation.clarifyingQuestions,
+        evaluation: { hostingRecommendation: 'undecided', assessment: { requirements: [], risks: [] } },
+      },
+    });
+    expect(await draftOf(id)).toBeNull();
+  });
+
+  it('reports the rejected field without keeping response content', async () => {
+    const id = await submitted();
+    const { evaluation, proposal } = EVALUATION_FIXTURES.build;
+    await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
+    invokeText.mockResolvedValueOnce(JSON.stringify({
+      evaluation: { ...evaluation, hostingRecommendation: undefined, rationale: 'SIMULATED PRIVATE TEXT' },
+      proposal,
+    }));
+    await runs.processNextEvaluation();
+    const [run] = await runRows(id);
+    expect(run).toMatchObject({
+      status: 'failed', error_category: 'invalid-output', result: null,
+      failure_detail: 'The assessment did not pass checks for hosting recommendation: a required field is missing.',
+    });
+    expect(invokeText).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['build', 'decline'] as const)('saves a checked %s proposal with empty assessment findings', async (verdict) => {
+    const id = await submitted();
+    const { evaluation, proposal } = EVALUATION_FIXTURES[verdict];
+    await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
+    invokeText.mockResolvedValueOnce(JSON.stringify({
+      evaluation: { ...evaluation, assessment: { ...evaluation.assessment, requirements: [], risks: [] } },
+      proposal,
+    }));
+    await runs.processNextEvaluation();
+    const [run] = await runRows(id);
+    expect(run).toMatchObject({
+      status: 'draft_ready', error_category: null, result: {
+        evaluation: { verdict, assessment: { requirements: [], risks: [] } },
+      },
+    });
+    expect((await draftOf(id)).content.recommendation).toBe(verdict);
+    expect(invokeText).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves a partial assessment even if Bedrock did not return a valid proposal', async () => {
+    const id = await submitted();
+    const { evaluation } = EVALUATION_FIXTURES.build;
+    const start = { requestId: id, requestedBy: ADMIN, allowFileText: false };
+    await runs.start(start);
+    invokeText.mockResolvedValueOnce(JSON.stringify({
+      evaluation: {
+        ...evaluation, assessment: {
+          ...evaluation.assessment, technicalApproach: ' ', financialAnalysis: undefined, requirements: [], risks: [],
+        },
+      },
+      proposal: null,
+    }));
+    await runs.processNextEvaluation();
+    const [run] = await runRows(id);
+    expect(run).toMatchObject({
+      error_category: 'proposal-incomplete', failure_detail: 'The AI did not return a proposal.', result: {
+        evaluation: { verdict: 'build', assessment: { technicalApproach: '', financialAnalysis: '', requirements: [], risks: [] } },
+      },
+    });
+    expect((await review.listQueue())[0].evaluationStatus).toBe('assessment_ready');
+    expect(await draftOf(id)).toBeNull();
+    expect(invokeText).toHaveBeenCalledTimes(1);
+    expect(await runs.start({ ...start, retryProposalFrom: run.id })).toMatchObject({ ok: true });
+    const row = (field: string, ...values: string[]) => ({ field, values });
+    invokeText.mockResolvedValueOnce(JSON.stringify({ proposal: {
+      nextStep: 'Confirm the pilot scope.',
+      projectDecision: ['no-new-project', 'Use the existing project.'],
+      rows: [
+        row('outcome', 'Track equipment requests.'), row('rationale', 'Keep the request history.'),
+        row('scopeIncluded', 'Request form'), row('scopeExcluded'), row('phase', 'Pilot', 'Test the request form'),
+        row('dependencies'), row('risks'), row('assumptions'),
+        row('deliveryTime', 'not-estimated', 'Confirm staffing.'), row('oneTimeCost', 'not-estimated', 'Confirm rates.'),
+        row('recurringCost', 'not-estimated', 'Confirm hosting.'),
+      ],
+    } }));
+    await runs.processNextEvaluation();
+    expect((await runRows(id))[1].status).toBe('draft_ready');
+    expect(invokeText).toHaveBeenCalledTimes(2);
+    expect(invokeText.mock.calls[1][2]?.outputSchema?.required).toEqual(['proposal']);
   });
 
   it('marks a malformed result as failed and keeps answers and files (EVAL-04)', async () => {

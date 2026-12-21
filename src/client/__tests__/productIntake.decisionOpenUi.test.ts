@@ -49,7 +49,7 @@ describe('decision canvas', () => {
       },
       3,
     );
-    const positions = ['Risks', '3-year total', 'Tabs(', brief.action, brief.changeIf, 'Pilot'].map((text) =>
+    const positions = [brief.action, brief.changeIf, 'Risks', '3-year total', 'Tabs(', 'Pilot'].map((text) =>
       ui.indexOf(text),
     );
     expect(positions.every((position, i) => position >= 0 && (!i || position > positions[i - 1]))).toBe(true);
@@ -67,14 +67,17 @@ describe('decision canvas', () => {
     }
   });
 
-  it('renders KPIs, capability fit chart, architecture stack, blueprint tabs, and requirement table when present', () => {
+  it('keeps architecture and coverage but drops unverified model scores from older comparisons', () => {
     const rich: DecisionDocument = {
       ...brief,
-      kpis: [{ label: 'Requirement Coverage', value: '97%', detail: '911 / 935 weighted · 0 critical gaps' }],
+      kpis: [
+        { label: 'Requirement Coverage', value: '97%', detail: '911 / 935 weighted · 0 critical gaps' },
+        { label: 'Pilot site', value: 'One office', detail: 'Confirm with operations' },
+      ],
       options: [{ ...option, name: 'Hybrid Stack', path: 'Hybrid', weightedFit: '96% (0 critical gaps)' }],
       capabilityFit: {
         title: 'Weighted Fit by Capability Area',
-        areas: [{ name: 'Workflow', fitPercent: 98, weightedScore: '196 / 200' }],
+        areas: [{ name: 'Workflow', fitPercent: 0, weightedScore: 'Unknown' }],
       },
       architecture: {
         summary: 'Temporal runs workflows; Azure SQL owns reporting; M365 owns Word files.',
@@ -89,13 +92,25 @@ describe('decision canvas', () => {
     expect(decisionDocument.parse(rich)).toEqual(rich);
     const ui = decisionOpenUi(rich, 1);
     for (const text of [
-      'Key metrics and milestones', '97%', 'Weighted fit', '96% (0 critical gaps)',
-      'Weighted Fit by Capability Area', 'HorizontalBarChart', 'Proposed high-level architecture',
+      'Key metrics and milestones', 'One office', 'Proposed high-level architecture',
       'Use replay tests', 'Developer blueprint', 'Relational Read Model',
       'Requirement implementation blueprint (1)', 'Submission workflow',
     ]) {
       expect(ui).toContain(text);
     }
+    expect(ui).not.toMatch(/97%|96%|0%|Weighted fit|5\/5|HorizontalBarChart/i);
+  });
+
+  it('labels verified workbook references in prose without guessing older or unresolved references', () => {
+    const ui = decisionOpenUi({
+      ...brief,
+      action: 'Check [P19] before committing. P41 still needs review.',
+      options: [{ ...option, time: ' ', tradeoff: 'Needs P19.' }],
+    }, 1, null, { sources: [{ id: 'P19', label: 'Input.xlsx · Sheet "Scope"', excerpt: 'Renewal terms' }] });
+    expect(ui).toContain('Input.xlsx · Sheet \\"Scope\\"');
+    expect(ui).toContain('source not verified');
+    expect(ui).toContain('Not yet estimated');
+    expect(ui).not.toMatch(/P19|P41|Renewal terms/);
   });
 
   it('does not show an empty success check or delivery cost table for a preliminary decision', () => {

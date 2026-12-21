@@ -204,11 +204,15 @@ test.describe('Request a Product review and provisioning @smoke', () => {
     await expect(row).toContainText('Awaiting AI review');
     await row.getByTestId('product-request-queue-open').click();
     await expect(admin.getByTestId('proposal-review-page')).toBeVisible();
+    await expect(admin.getByTestId('request-review-readiness')).toBeVisible();
     await expect(admin.getByTestId('evaluation-run-status')).toHaveCount(0);
     await admin.getByTestId('run-evaluation').click();
     await expect(admin.getByTestId('evaluation-run-status')).toBeVisible();
     await evaluate(e2eApi, requestId, 'build');
     await expect(admin.getByTestId('evaluation-run-status').first()).toHaveText('Draft ready', { timeout: 15_000 });
+    await expect(admin.getByTestId('decision-next-action')).toBeVisible();
+    await expect(admin.getByTitle('Interactive decision brief')).toHaveCount(0);
+    await admin.getByText('View options, estimates, and delivery details').click();
     await expect(admin.getByTitle('Interactive decision brief')).toBeVisible();
     await expect(admin.getByTestId('draft-view')).not.toBeVisible();
     await admin.getByRole('button', { name: /Review sources and evaluation/ }).click();
@@ -270,7 +274,7 @@ test.describe('Request a Product review and provisioning @smoke', () => {
     await expect(admin.getByTestId('evaluation-run-status')).toBeVisible();
     await evaluate(e2eApi, requestId, 'clarification');
     const assessment = admin.getByTestId('review-assessment');
-    await expect(assessment.getByTitle('Interactive decision brief')).toBeVisible({ timeout: 15_000 });
+    await expect(assessment.getByTestId('decision-next-action')).toBeVisible({ timeout: 15_000 });
     await expect(assessment.locator('[data-harness-area="product-intake"]')).toBeVisible();
     await expect(assessment.getByTestId('preview-proposal')).toBeDisabled();
     await expect(assessment.getByRole('button', { name: 'Request clarification' })).toBeVisible();

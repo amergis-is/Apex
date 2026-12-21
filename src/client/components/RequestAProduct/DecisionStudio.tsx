@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { DecisionPreview } from '../../../shared/types/intakeDecisionPreview';
-import { savedDecision } from '../../../shared/utils/intakeDecision';
+import { decisionSourceText, savedDecision } from '../../../shared/utils/intakeDecision';
 import type { AdminRequestView } from '../../hooks/useProductRequestAdmin';
 import { postJson } from '../../hooks/useProductRequests';
 import { decisionOpenUi, ownershipCost } from './decisionOpenUi';
@@ -142,6 +142,7 @@ export function DecisionStudio({
   const [query, setQuery] = useState('');
   const [assumptions, setAssumptions] = useState('');
   const [failed, setFailed] = useState(false);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
   const rendererFailed = React.useCallback(() => setFailed(true), []);
   const { id } = data;
   const evaluationId = data.evaluationRuns[0]?.id ?? null;
@@ -150,18 +151,31 @@ export function DecisionStudio({
   const request = useRef<symbol | null>(null);
   const latest = data.evaluationRuns[0];
   const draft = latest?.status === 'clarification_needed' && data.draft?.fromAi ? null : data.draft?.content;
+  const draftRun = draft && data.draft?.sourceEvaluationRunId
+    ? data.evaluationRuns.find((run) => run.id === data.draft?.sourceEvaluationRunId)
+    : undefined;
+  const savedRun = draftRun ?? latest;
   const saved = React.useMemo(() => savedDecision({
     draft,
-    evaluation: latest?.result?.evaluation,
-    files: latest?.fileContext ?? [],
+    evaluation: savedRun?.result?.evaluation,
+    files: savedRun?.fileContext ?? [],
     fileTextApproved: !!data.fileTextApproved,
-  }), [draft, latest, data.fileTextApproved]);
+  }), [draft, savedRun, data.fileTextApproved]);
   const current = scenario ?? saved;
   const doc = current?.document;
+  // Passage IDs start at P1 for each attempt. Do not match edited draft prose against another run.
+  const proseSources = scenario || !draft || draftRun ? current?.sources ?? [] : [];
+  const prose = decisionSourceText(proseSources);
+  const findingText = decisionSourceText(current?.sources ?? []);
+  const dependency = !scenario && draft?.dependencies.find((item) => item.trim());
   const winner = doc?.options[0];
   const delivery = winner && !['Review', 'Decline', 'Defer'].includes(winner.path);
   const cost = winner && ownershipCost(winner, years);
   const approved = data.fileTextApproved && data.attachments.length > 0;
+  const workbookScores = approved ? (savedRun?.fileContext ?? []).flatMap((file) =>
+    file.status === 'included' ? (file.scores ?? []).map((score) => ({ file, score })) : [],
+  ) : [];
+  const hasWorkbook = data.attachments.some((file) => /\.xlsx$/i.test(file.fileName));
   const costText = cost
     ? `${cost.currency} ${cost.min.toLocaleString()}${cost.max !== cost.min ? `–${cost.max.toLocaleString()}` : ''}`
     : 'Not priced';
@@ -329,7 +343,7 @@ export function DecisionStudio({
           </p>
         )}
       </div>
-      {pending && scenario === undefined ? null : doc && current && winner && !failed ? (
+      {pending && scenario === undefined ? null : doc && current && winner ? (
         <>
           <article className={styles.paper}>
             <div className={styles.bar}>
@@ -354,24 +368,24 @@ export function DecisionStudio({
                 ))}
               </div>}
             </div>
-            <h2 aria-live="polite">{doc.recommendation}</h2>
-            <p>{doc.reason}</p>
+            <h2 aria-live="polite">{prose(doc.recommendation)}</h2>
+            <p>{prose(doc.reason)}</p>
+            <section aria-labelledby="decision-next-step" data-testid="decision-next-action">
+              <h3 id="decision-next-step">What to do next</h3>
+              <p>{doc.action.trim() ? prose(doc.action) : 'Confirm the next step before sharing the proposal.'}</p>
+              {doc.owner.trim() && <p><strong>Owner:</strong> {prose(doc.owner)}</p>}
+              {doc.success.trim() && <p><strong>Success:</strong> {prose(doc.success)}</p>}
+              {doc.changeIf.trim() && <p><strong>What could change this decision:</strong> {prose(doc.changeIf)}</p>}
+              {dependency && <p><strong>Dependency to confirm:</strong> {prose(dependency)}</p>}
+            </section>
             {delivery && <dl className={styles.metrics}>
               <div>
                 <dt>{years}-year cost</dt>
                 <dd>{costText}</dd>
               </div>
               <div>
-                <dt>{!scenario && draft?.delivery ? 'Through launch' : 'First value'}</dt>
-                <dd>{winner.time}</dd>
-              </div>
-              <div>
-                <dt>Options</dt>
-                <dd>{doc.options.length}</dd>
-              </div>
-              <div>
-                <dt>Findings</dt>
-                <dd>{current.sources.length}</dd>
+                <dt>{!scenario && draft ? 'Estimated delivery' : 'First value'}</dt>
+                <dd>{winner.time?.trim() ? prose(winner.time) : 'Not yet estimated'}</dd>
               </div>
             </dl>}
             {!scenario && draft?.recommendation === 'build' && !draft.delivery && (
@@ -379,45 +393,61 @@ export function DecisionStudio({
                 This draft has no effort breakdown. Select <strong>Build delivery plan</strong> in Ask Apex to add one using the current draft and approved sources.
               </p>
             )}
-            {!scenario && draft?.delivery && data.draft && (
-              <DeliveryPlanning key={revision} data={data} draft={data.draft} plan={draft.delivery} />
-            )}
-            <OpenUiDocument
-              response={decisionOpenUi(doc, years, scenario ? null : draft)}
-              onFailure={rendererFailed}
-            />
             {current.warnings.map((warning) => (
               <p key={warning} className={styles.warning} role="status">
                 {warning}
               </p>
             ))}
-            <h3>Evidence and assumptions</h3>
-            <p>
-              {current.files.length
-                ? `Included: ${current.files.join(', ')}`
-                : 'No file text used.'}{' '}
-              Estimates are for planning, not quotes.
-            </p>
-            {current.sources.map((source, i) => (
-              <details key={`${source.id}-${i}`} className={styles.source}>
-                <summary>{doc.citations[i].finding}</summary>
-                {source.url ? (
-                  <a
-                    href={source.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid={`decision-studio-source-link-${i}`}
-                  >
-                    {source.label} ↗
-                  </a>
-                ) : (
-                  <b>{source.label}</b>
-                )}
-                <blockquote>{source.excerpt}</blockquote>
+            <details className={styles.source} data-testid="decision-evidence">
+              <summary>Review evidence ({current.sources.length})</summary>
+              <p>{current.files.length ? `Included: ${current.files.join(', ')}` : 'No attachment text used.'}</p>
+              {current.sources.map((source, i) => (
+                <details key={`${source.id}-${i}`} className={styles.source}>
+                  <summary>{source.label}</summary>
+                  {doc.citations[i]?.id === source.id && (
+                    <p>{findingText(doc.citations[i].finding)}</p>
+                  )}
+                  {source.url && (
+                    <a href={source.url} target="_blank" rel="noopener noreferrer" data-testid={`decision-studio-source-link-${i}`}>
+                      Open source ↗
+                    </a>
+                  )}
+                  <blockquote>{source.excerpt}</blockquote>
+                </details>
+              ))}
+            </details>
+            {hasWorkbook && (
+              <details className={styles.source} data-testid="decision-workbook-scores">
+                <summary>Workbook fit {workbookScores.length ? `(${workbookScores.length} ${workbookScores.length === 1 ? 'score' : 'scores'})` : '· Not scored'}</summary>
+                {workbookScores.length ? (
+                  <>
+                    <p>These scores describe the workbook’s rated rows. They do not rank the options in this proposal.</p>
+                    <ul>
+                      {workbookScores.map(({ file, score }, i) => (
+                        <li key={`${file.attachmentId}-${score.sheet}-${i}`}>
+                          {file.fileName} · {score.sheet} · {score.label}: {score.percent}% ({score.earned}/{score.possible} weighted points; {score.rows} {score.rows === 1 ? 'rated row' : 'rated rows'})
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : <p>Apex needs an approved workbook with weights and complete ratings on a stated scale to show a score.</p>}
               </details>
-            ))}
+            )}
+            <details className={styles.source} data-testid="decision-analysis" onToggle={(event) => {
+              setAnalysisOpen(event.currentTarget.open);
+            }}>
+              <summary>View options, estimates, and delivery details</summary>
+              <p>Estimates are for planning, not quotes. Open the tradeoffs for the estimate basis or missing inputs.</p>
+              {!scenario && draft?.delivery && data.draft && (
+                <DeliveryPlanning key={revision} data={data} draft={data.draft} plan={draft.delivery} />
+              )}
+              {analysisOpen && !failed && <OpenUiDocument
+                response={decisionOpenUi(doc, years, scenario ? null : draft, { sources: proseSources, showSummary: false })}
+                onFailure={rendererFailed}
+              />}
+            </details>
           </article>
-          <details className={styles.research}>
+          <details className={styles.research} open={failed || undefined}>
             <summary>
               {revision
                 ? `Saved proposal · revision ${revision}`

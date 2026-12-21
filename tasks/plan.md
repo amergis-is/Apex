@@ -57,3 +57,30 @@ See `tasks/todo.md` for the ordered task list with acceptance criteria and verif
 
 - **Stalled provisioning.** An in-flight operation with no update for 5 minutes shows a Resume action. A Platform Admin resumes it by hand. The server does not resume operations on startup, because a resume can call ADO and needs a person to start it.
 - **Open draft in the URL.** The open draft is kept in `?draft=<id>`, like `?request=<id>`. The app shell can remount the page during startup, and local state alone lost the new draft.
+
+## Follow-up: Simplify intake and the decision review
+
+1. Show requesters what evidence helps and who can provide it. Require neither attachments nor a template.
+2. Show what the submitted answers and files cover before the first AI run. Keep approval, clarification, and decline in the same review. Check readiness without a model call.
+3. Lead the saved decision and private comparison with the next action. Use verified source labels in place of internal IDs wherever a match exists. Keep evidence, estimates, and technical details available on demand.
+4. Report weighted fit from approved workbook rows only. Keep missing scores separate from verified zero scores. Do not mix workbook scores with cost and schedule comparisons.
+
+Keep the current approval and data-handling rules. Preserve saved reviews and revisions without a migration or a required rerun. See Tasks 19–21 for checks.
+
+## Follow-up: Preserve clarification for sparse intake
+
+Accept an undecided hosting choice and empty findings when the evaluation asks for clarification. Keep the existing checks for other verdicts. Name the validation rule for rejected results without logging model text. Keep one model call per approved evaluation. See Task 22.
+
+## Follow-up: Keep assessments with no findings
+
+The next live failure showed that Bedrock can return no requirements with a verdict other than clarification. Accept empty requirements and risk lists for any verdict. Show the gaps to the admin. Keep the proposal checks and the manual send step. See Task 23.
+
+## Follow-up: Keep the assessment when details are missing
+
+The retry passed the requirements check but stopped at the technical approach. Treat the business case, technical approach, alternatives, delivery plan, and financial analysis as supplemental. Keep the decision summary and rationale required. Show missing details in the admin view and keep proposal checks separate. See Task 24.
+
+Use the compact proposal schema for a proposal-only retry. A live test showed that Bedrock rejects the full schema for that call. Expand compact rows and validate the same full proposal before saving.
+
+## Follow-up: Keep departmental solutions outside Apex
+
+Use Apex for intake and delivery coordination. Compare departmental solutions by workflow fit, ownership, and cost. Exclude the Apex application from all AI recommendations. Keep older evaluations readable and do not offer their Apex feature lane for new evaluations. See Task 25.

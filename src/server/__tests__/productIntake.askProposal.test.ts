@@ -182,7 +182,8 @@ describe('private decision canvas', () => {
     invoke.mockResolvedValueOnce(JSON.stringify({
       recommendation: 'Pilot the form', reason: 'Less work', changeIf: 'Routing fails',
       owner: 'IT', action: 'Pilot', success: 'Cycle time falls', sections: [],
-      options: [option, { ...option, name: 'App', charges: [{ ...charge, period: 'once', unitPrice: 87 }] }],
+      options: [option, { ...option, name: 'App', charges: [{ ...charge, period: 'once', unitPrice: 87 }] },
+        { ...option, name: 'Apex module' }],
       citations: [{ id: 'P1', finding: 'Review scope' }, { id: 'P999', finding: 'Made up' }],
     }));
     const response = await preview({ assumptions: 'Labor USD 80/hour', update: true }).expect(200);
@@ -191,6 +192,7 @@ describe('private decision canvas', () => {
     expect(invoke.mock.calls[0][2]?.systemPrompt).toContain('Decision canvas');
     expect(cacheCanvas).toHaveBeenCalledWith({ userId: 'admin', requestId: id, evaluationId, revision: 3 }, expect.anything(), false);
     expect(response.body.sources).toEqual([{ id: 'P1', label: 'scope.txt', excerpt: 'Only approved material' }]);
+    expect(response.body.document.options.map(({ name }: { name: string }) => name)).toEqual(['Workflow', 'App']);
     expect(response.body.document.options[0]).toMatchObject({ setup: [160, 320], annual: [1920, 3840] });
     expect(response.body.document.options[1].setup).toEqual([]);
     expect(JSON.stringify(response.body)).not.toContain('Made up');
@@ -323,6 +325,7 @@ describe('private product-intake harness', () => {
       revision: 3, draft: proposal, intake: expect.stringContaining('Duplicate orders'),
       assessment: { businessCase: evaluation.assessment!.businessCase }, references: expect.stringContaining('Only approved material'),
     });
+    expect(JSON.parse(prompt).reviewCriteria).toContain('adding an Apex module');
     expect(prompt).toContain('Use 25 seats');
     expect(prompt).toContain('Revise pricing');
     expect(prompt).not.toContain('private/path');

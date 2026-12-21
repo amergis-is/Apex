@@ -53,6 +53,18 @@ export const RequestFilesField: React.FC<RequestFilesFieldProps> = ({
   return (
     <fieldset className={styles.fieldset} data-testid={testId ?? 'request-files-field'}>
       <legend className={styles.legend}>Attachments (optional)</legend>
+      <p className={styles.hint}>
+        No template is required. A short description is enough to start. Add a file only if it helps explain the request.
+      </p>
+      <details className={styles.reviewTools}>
+        <summary>What should I share?</summary>
+        <ul className={styles.bulletList}>
+          <li>A process map or redacted example shows how the work happens today. Ask someone who does the work.</li>
+          <li>A requirements list shows what must work on day one. Ask the team that will use the product.</li>
+          <li>A quote or renewal summary helps check cost and timing. Ask your vendor or purchasing team.</li>
+        </ul>
+        <p className={styles.hint}>If you do not have a file, explain what you know in the form. Remove personal data and secrets from examples.</p>
+      </details>
       <p className={styles.hint}>Up to 10 files, 10 MB each, 50 MB in total.</p>
       <div id={`request-files-help-${requestId}`} className={styles.uploadHelp}>
         {regulated ? (

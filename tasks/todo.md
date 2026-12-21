@@ -549,3 +549,59 @@ Focused commands used below:
 - [x] E2E-01, E2E-02, and E2E-03 pass
 - [x] Ready for review
 - Deferred: No live Azure DevOps call has been made. Provisioning stays off until a person confirms the PAT permissions and process template (Open Question 2). Reopening a declined request is out of V1 (Open Question 7).
+
+## Task 19: Guide intake and first review
+
+- [x] Show which evidence helps and who can provide it. Allow submission without a file.
+- [x] Show missing context and file readability before the first AI run. Keep approve, clarify, and decline available.
+- [x] Verify the requester and admin paths with focused client tests.
+
+## Task 20: Make the decision and sources easy to review
+
+- [x] Put the next step, owner, success check, and key uncertainty above detailed analysis.
+- [x] Resolve prose references to verified source labels. Keep excerpts private and label unresolved references.
+- [x] Verify that the evaluation stores passage IDs without changing the model output contract.
+- [x] Verify new and saved decisions, including older decisions without passage IDs.
+
+## Task 21: Show only supported scores and estimates
+
+- [x] Remove unsupported fit values from the comparison. Show approved workbook scores with their scale and scope, including a real zero.
+- [x] Show unknown times and costs as unknown. Keep estimate notes and technical details available on demand.
+- [x] Run focused tests, type checks, and the OpenUI renderer check.
+- Verification: 455 feature unit tests and 32 evaluation integration tests passed. Client and server type checks, scoped ESLint, and the OpenUI renderer check also passed.
+- [ ] Run the browser workflow tests. Playwright found all seven tests but could not start because port 3000 was in use.
+
+## Task 22: Keep usable clarification assessments
+
+- [x] Reproduce the rejected assessment with a synthetic sparse request and a live Bedrock call.
+- [x] Allow empty requirements and risks for clarification. Use `undecided` when the model omits the hosting choice.
+- [x] Keep other verdict checks and report rejected fields without logging model text.
+- [x] Verify the fix with unit tests, a scratch database, and a live synthetic assessment.
+- Verification: 457 feature unit tests and 34 evaluation integration tests passed. One live Bedrock call returned one clarification question and no proposal.
+
+## Task 23: Keep assessments with no findings
+
+- [x] Confirm the new failure rule from the local run without retrying the request.
+- [x] Accept empty requirements and risk lists for any verdict. Reject missing lists and invalid entries.
+- [x] Show the gaps to admins and keep proposal checks unchanged.
+- [x] Verify the fix with unit tests, a scratch database, and a live synthetic assessment.
+- Verification: 459 feature unit tests and 36 integration tests passed. Replays of live clarification and build assessments kept empty lists. The build replay preserved the assessment and still rejected the incomplete proposal.
+
+## Task 24: Keep assessments with missing details
+
+- [x] Confirm the latest retry stopped at the technical approach check.
+- [x] Accept blank or absent supplemental sections without weakening summary, rationale, or proposal checks.
+- [x] Mark missing details in the admin view and keep the assessment if the proposal is incomplete.
+- [x] Verify Bedrock accepts the compact proposal-only schema and returns a draft that passes Apex checks.
+- [x] Verify a comparable live intake and the unit and integration regressions.
+- Verification: 461 feature unit tests and 37 evaluation integration tests passed. Server type checking and scoped lint passed. Live Bedrock calls returned a usable decline assessment and a valid proposal-only draft.
+
+## Task 25: Keep departmental solutions outside Apex
+
+- [x] Replace Apex fit with the benefit of tailoring a departmental solution.
+- [x] Apply the same boundary to evaluations, comparisons, Ask Apex, and proposal prompts.
+- [x] Reject the Apex feature lane for new evaluations. Keep it readable in saved evaluations.
+- [x] Reject a named Apex solution and remove named Apex module alternatives from new AI drafts and comparisons.
+- [x] Clarify that simple adoption needs a phase, not a detailed effort plan. Keep existing proposal checks.
+- [x] Verify the instructions and a synthetic request that explicitly asks for an Apex module.
+- Verification: 464 feature unit tests, 118 chat harness tests, and 37 integration tests passed. A live evaluation recommended Microsoft Lists and Power Automate without listing Apex. Its draft failed validation. A separate proposal-only test returned a valid Microsoft Lists and Power Automate draft.

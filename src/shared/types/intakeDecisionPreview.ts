@@ -29,7 +29,7 @@ export const DECISION_LAYOUT_PROMPT = `Compose layout as an ordered array of blo
 Choose "options" for expandable tradeoffs or "optionTabs" to inspect alternatives one at a time.
 Choose "costs" for a comparison chart and table when prices drive the decision, or "costTable" for the table alone.
 Include "kpis" for headline metrics and milestones when supported by the evidence.
-Include "capabilityFit" for a weighted-fit chart by capability area when a requirements workbook is present.
+Do not generate fit scores or percentages. Apex reports approved workbook scores separately.
 Include "architecture" for a layered tech stack with responsibilities and guardrails on complex builds or hybrid proposals.
 Include "blueprint" for data model, workflow lifecycle, and integration contracts on complex proposals.
 Include "requirements" for a requirement-by-requirement implementation plan when a requirements workbook is present.
@@ -85,8 +85,8 @@ const blueprintGroup = z.strictObject({
 const requirementRow = z.strictObject({
   area: z.string(),
   requirement: z.string(),
-  weight: z.string(),
-  fit: z.string(),
+  weight: z.string().optional(),
+  fit: z.string().optional(),
   phase: z.string(),
   layer: z.string(),
   plan: z.string(),

@@ -4,7 +4,7 @@ import { validateProposal } from '../../../shared/utils/productRequestProposal';
 import { invokeBedrockText } from '../bedrockService';
 import { canvasView, readCanvas, type CanvasScope } from './canvasCache';
 import {
-  BEDROCK_PROPOSAL, checkBedrockSuggestionJson, PRODUCT_REQUEST_BEDROCK_MODEL,
+  BEDROCK_PROPOSAL, checkBedrockSuggestionJson, isApexApplicationOption, PRODUCT_REQUEST_BEDROCK_MODEL,
   PRODUCT_REQUEST_PROJECT_ID, PROPOSAL_RULES,
 } from './evaluationAdapter';
 import { evaluationRunService } from './evaluationRuns';
@@ -38,6 +38,10 @@ export async function prepareRequesterProposal(input: CanvasScope & { canvasId: 
   if ((scenario ? canvasView(scenario).id : null) !== canvasId) return changed;
   const doc = scenario?.brief.document;
   const winner = doc?.options[0];
+  if (isApexApplicationOption(winner?.name)) {
+    return { ok: false, reason: 'validation', message: 'Choose a solution outside Apex before preparing the proposal.' } as const;
+  }
+  const options = doc?.options.filter(({ name }) => !isApexApplicationOption(name)) ?? [];
   const { intake, assessment, draft } = review.turn;
   const expected = winner ? recommendations[winner.path] : assessment?.verdict;
   if (!expected || expected === 'needs-clarification' || expected === 'decline' || (doc ? !winner : draft)) {
@@ -48,7 +52,7 @@ export async function prepareRequesterProposal(input: CanvasScope & { canvasId: 
   const decision = doc ? {
     recommendation: doc.recommendation, reason: doc.reason, action: doc.action, success: doc.success,
     owner: doc.owner, changeIf: doc.changeIf, sections: doc.sections,
-    options: doc.options.map(({ name, path, time, benefit, tradeoff }) => ({ name, path, time, benefit, tradeoff })),
+    options: options.map(({ name, path, time, benefit, tradeoff }) => ({ name, path, time, benefit, tradeoff })),
   } : assessment && {
     verdict: assessment.verdict, summary: assessment.buildBuyRentSummary, requirements: assessment.requirements,
     deliveryPlan: assessment.deliveryPlan, alternatives: assessment.alternatives, risks: assessment.risks,
@@ -78,7 +82,7 @@ export async function prepareRequesterProposal(input: CanvasScope & { canvasId: 
   if (doc && winner) {
     proposal.solutionName = winner.name;
     Object.assign(proposal, costs(winner));
-    proposal.options = doc.options.slice(1, 5).map((option) => ({
+    proposal.options = options.slice(1, 5).map((option) => ({
       name: option.name, kind: option.path, benefit: option.benefit, tradeoff: option.tradeoff, ...costs(option),
     }));
   }

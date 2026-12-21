@@ -98,7 +98,7 @@ export interface AdminRequestView {
   /** Readiness for the current attachments, not the file context of a past evaluation. */
   fileReview?: FileContextLabel[];
   evaluationRuns: EvaluationRunView[];
-  draft: { revision: number; content: ProductProposalContent; fromAi: boolean; updatedAt: string; planningRates?: PlanningRates } | null;
+  draft: { revision: number; content: ProductProposalContent; fromAi: boolean; sourceEvaluationRunId?: string | null; updatedAt: string; planningRates?: PlanningRates } | null;
   revisions?: { revision: number; updatedAt: string; previous: ProductProposalContent | null }[];
   suggestions: SuggestionView[];
   versions: Array<{ id: string; versionNumber: number; content: ProductProposalContent; sentBy: string; sentAt: string }>;

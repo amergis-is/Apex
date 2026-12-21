@@ -200,7 +200,8 @@ const RequestFormBody: React.FC<{ detail: ProductRequestDetail; onBack: () => vo
   return (
     <section aria-labelledby="product-request-form-heading" className={styles.panel}>
       <h2 id="product-request-form-heading" className={styles.heading}>Request a product</h2>
-      <p className={styles.hint}>Answer each question. Your answers stay here until you submit.</p>
+      <p className={styles.hint}>Start with who needs help, how they work today, and what should improve. You do not need to choose a solution.</p>
+      <p className={styles.hint}>If you have a deadline, explain what sets it. Leave the budget blank if you do not know it yet.</p>
 
       <form className={styles.form} onSubmit={form.handleSubmit(onSubmit)} noValidate data-testid={testId ?? 'product-request-form'}>
         <TextField label="Title" name="title" form={form} error={errors.title?.message} data-testid="product-request-title-input" />

@@ -7,6 +7,20 @@ import { formatCost, formatDuration } from './productRequestProposal';
 type Option = DecisionDocument['options'][number];
 type Items = DecisionDocument['sections'][number]['items'];
 
+export function decisionSourceLabel(fileName: string, page: number | null, sheet?: string) {
+  return fileName + (sheet ? ` · Sheet ${sheet}` : page === null ? '' : ` · p. ${page}`);
+}
+
+/** Match only known, verified references. Older assessments did not retain passage IDs. */
+export function decisionSourceText(sources: DecisionPreview['sources']) {
+  const labels = new Map(sources.map(({ id, label }) => [id, label]));
+  return (text: string) => text.replace(
+    /\[\s*([PW][1-9]\d*)\s*\]|\b([PW][1-9]\d*)\b/gi,
+    (_match, bracketed: string | undefined, plain: string | undefined) =>
+      labels.get((bracketed ?? plain ?? '').toUpperCase()) ?? '(source not verified)',
+  );
+}
+
 const paths: Record<ProposalRecommendation, Option['path']> = {
   build: 'Build',
   buy: 'Buy',
@@ -45,7 +59,7 @@ function option(row: ProposalOption, path: Option['path']): Option {
     ? [recurring.min * periods, recurring.max * periods]
     : recurringCost?.status === 'not-applicable' ? [0, 0] : [];
   const basis = [
-    deliveryTime?.status === 'estimated' && `Time: ${deliveryTime.basis}`,
+    deliveryTime && `Time: ${deliveryTime.status === 'estimated' ? deliveryTime.basis : formatDuration(deliveryTime)}`,
     oneTimeCost && `Setup: ${formatCost(oneTimeCost)}`,
     oneTimeCost?.status === 'estimated' && oneTimeCost.basis,
     recurringCost && `Recurring: ${formatCost(recurringCost)}`,
@@ -98,7 +112,7 @@ function draftDocument(draft: ProductProposalContent): DecisionDocument {
   const name = draft.solutionName || (path === 'Review' ? 'Needs clarification' : path);
   return {
     recommendation: draft.solutionName || draft.summary || name,
-    reason: draft.solutionName && draft.summary ? draft.summary : draft.rationale,
+    reason: draft.rationale || draft.summary || '',
     owner: draft.actionOwner ?? '',
     action: draft.nextStep,
     success: draft.successCriteria ?? '',
@@ -168,11 +182,11 @@ export function savedDecision(input: {
     included.set(file.attachmentId, file.fileName);
     preview.files.push(file.fileName + (file.truncated ? ' (shortened)' : ''));
   }
-  for (const { attachmentId, page, quote, finding } of evaluation?.assessment?.evidence ?? []) {
+  for (const { attachmentId, page, sheet, quote, finding, passageId } of evaluation?.assessment?.evidence ?? []) {
     const fileName = included.get(attachmentId);
     if (!fileName || !quote.trim() || !finding.trim()) continue;
-    const id = `evidence-${preview.sources.length + 1}`;
-    const label = fileName + (page == null ? '' : ` · p. ${page}`);
+    const id = passageId ?? `evidence-${preview.sources.length + 1}`;
+    const label = decisionSourceLabel(fileName, page, sheet);
     preview.sources.push({ id, label, excerpt: quote });
     document.citations.push({ id, finding });
   }

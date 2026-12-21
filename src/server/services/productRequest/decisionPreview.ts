@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { decisionSourceLabel } from '../../../shared/utils/intakeDecision';
 import {
   DECISION_LAYOUT_PROMPT,
   type DecisionPreview,
@@ -7,6 +8,7 @@ import { invokeBedrockText } from '../bedrockService';
 import { callTavily } from '../webDesignReferenceService';
 import {
   evaluationFramework,
+  isApexApplicationOption,
   PRODUCT_REQUEST_BEDROCK_MODEL,
   PRODUCT_REQUEST_PROJECT_ID,
 } from './evaluationAdapter';
@@ -124,6 +126,7 @@ test even with incomplete information. Put the preferred path first. Include onl
 Write the recommendation as a short headline, then two sentences on business value and the deciding tradeoff.
 State the condition that changes your recommendation. Give a named role, a concrete next action and measurable success.
 Each option needs a short name, time to first value, benefit, deciding tradeoff and estimate basis or missing input.
+If timing is unknown, say "Not yet estimated" and use the basis to name what is missing and who can confirm it.
 For charges provide raw quantities and unit prices in one ISO currency per option. Use hours, seats or a fixed fee
 (1 unit). Keep each option's own rates and quantities separate. Repeat the same quantity for lowUnits and highUnits
 when exact. Keep monthly amounts monthly. Never calculate totals or repeat costs elsewhere. Include support and labor.
@@ -137,8 +140,8 @@ Use only supplied evidence for current prices and vendor capabilities. Web snipp
 Use up to 4 sections in the order useful for THIS decision. Choose steps for a pilot, workflow or system flow,
 matrix for requirement fit or financial drivers, checks for risks and mitigations. Give specific headings.
 Use 2–6 short items per section. Omit irrelevant sections. Avoid repeated prose, markdown, URLs and internal codes.
-Cite decision-critical claims with the exact supplied passage IDs P1, P2 etc. and search IDs W1, W2 etc.
-Include a short finding for each cited ID. Use [] without sources. Never manufacture IDs.
+Cite decision-critical claims using the exact supplied passage or search ID only in citations or structured charge sources.
+Keep IDs out of prose. Include a short finding for each citation. Use [] without sources. Never manufacture IDs.
 Stay consistent with the current assessment and saved draft unless explicitly comparing a scenario.
 Never claim to have sent or changed a draft. ${DECISION_LAYOUT_PROMPT}`;
 
@@ -256,9 +259,13 @@ export function composeCanvas(
   for (const [id, passage] of review.files.passages)
     evidence.set(id, passage.quote);
   for (const item of web) evidence.set(item.id, item.excerpt);
+  if (isApexApplicationOption(raw.options[0]?.name)) {
+    throw new Error('A departmental solution must run outside Apex.');
+  }
+  const eligible = { ...raw, options: raw.options.filter(({ name }) => !isApexApplicationOption(name)) };
   const document = {
-    ...raw,
-    options: raw.options.map((option) => calculateOption(option, evidence)),
+    ...eligible,
+    options: eligible.options.map((option) => calculateOption(option, evidence)),
   };
   if (
     !document.recommendation.trim() ||
@@ -284,8 +291,7 @@ export function composeCanvas(
       if (!file) return false;
       sources.push({
         id,
-        label:
-          file.fileName + (passage.page == null ? '' : ` · p. ${passage.page}`),
+        label: decisionSourceLabel(file.fileName, passage.page, passage.sheet),
         excerpt: passage.quote,
       });
     } else if (source) sources.push(source);
@@ -306,6 +312,6 @@ export function composeCanvas(
     web,
     assumptions,
     publicQuery,
-    inputs: raw,
+    inputs: eligible,
   };
 }

@@ -42,7 +42,7 @@ export interface ProductAssessment {
   financialAnalysis: string;
   risks: string[];
   assumptions: string[];
-  evidence: Array<{ attachmentId: string; page: number | null; quote: string; finding: string }>;
+  evidence: Array<{ attachmentId: string; page: number | null; quote: string; finding: string; passageId?: string; sheet?: string }>;
   /** Only present when a document or finding needs manual review. */
   citationReview?: {
     uncitedAttachmentIds: string[];
