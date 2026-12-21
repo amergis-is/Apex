@@ -3,7 +3,6 @@ import type {
   DesktopChatAttachment,
   DesktopChatMessage,
   DesktopCursorAuthStatus,
-  DesktopModelOption,
 } from '../../../shared/homeChat';
 
 export type WorkerInboundMessage =
@@ -44,10 +43,6 @@ export type WorkerInboundMessage =
     }
   | {
       type: 'sign-in';
-      requestId: string;
-    }
-  | {
-      type: 'list-models';
       requestId: string;
     }
   | {
@@ -119,12 +114,6 @@ export type WorkerOutboundMessage =
       requestId: string;
       status: DesktopCursorAuthStatus;
       loginUrl?: string;
-    }
-  | {
-      type: 'models-list';
-      requestId: string;
-      models: DesktopModelOption[];
-      errorMessage?: string;
     }
   | {
       type: 'open-external';

@@ -2,36 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getDesktopHomeChatBridge,
   type DesktopCursorAuthStatus,
-  type DesktopModelOption,
-  type DesktopShellInfo,
   type DesktopWorkspaceState,
 } from '../utils/desktopHomeChatBridge';
-
-export function useDesktopShellInfo() {
-  const bridge = getDesktopHomeChatBridge();
-  return useQuery<DesktopShellInfo | null>({
-    queryKey: ['desktop-shell-info'],
-    queryFn: async () => {
-      if (!bridge?.getInfo) return null;
-      return bridge.getInfo();
-    },
-    enabled: Boolean(bridge?.getInfo),
-    staleTime: Infinity,
-  });
-}
-
-export function useDesktopModels(enabled: boolean) {
-  const bridge = getDesktopHomeChatBridge();
-  return useQuery<DesktopModelOption[]>({
-    queryKey: ['desktop-home-chat-models'],
-    queryFn: async () => {
-      if (!bridge?.listHomeChatModels) return [];
-      return bridge.listHomeChatModels();
-    },
-    enabled: enabled && Boolean(bridge?.listHomeChatModels),
-    staleTime: 5 * 60_000,
-  });
-}
 
 export function useDesktopWorkspace() {
   const bridge = getDesktopHomeChatBridge();

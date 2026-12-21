@@ -29,8 +29,6 @@ describe('bridge and IPC sender validation (VT-08)', () => {
       'pickHomeChatWorkspace',
       'getHomeChatCursorAuth',
       'signInHomeChatCursor',
-      'listHomeChatModels',
-      'restartHomeChatWorker',
     ]);
     expect(Object.values(IPC_CHANNELS)).toEqual([
       'desktop:getInfo',
@@ -56,8 +54,6 @@ describe('bridge and IPC sender validation (VT-08)', () => {
       'homeChat:pickWorkspace',
       'homeChat:getCursorAuth',
       'homeChat:signInCursor',
-      'homeChat:listModels',
-      'homeChat:restartWorker',
     ]);
   });
 

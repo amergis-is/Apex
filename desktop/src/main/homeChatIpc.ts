@@ -161,6 +161,4 @@ export function registerHomeChatHandlers(
 
   handle(IPC_CHANNELS.homeChatGetCursorAuth, () => homeChat.getCursorAuthStatus());
   handle(IPC_CHANNELS.homeChatSignInCursor, () => homeChat.signInCursor());
-  handle(IPC_CHANNELS.homeChatListModels, () => homeChat.listModels());
-  handle(IPC_CHANNELS.homeChatRestartWorker, () => homeChat.restartWorker());
 }

@@ -6,8 +6,6 @@ import type {
   DesktopHarnessReceipt,
   DesktopHarnessSnapshot,
   DesktopListThreadsQuery,
-  DesktopModelOption,
-  DesktopRestartWorkerResult,
   DesktopStartChatRequest,
   DesktopStreamPushPayload,
   DesktopWorkspaceState,
@@ -46,8 +44,6 @@ export const IPC_CHANNELS = {
   homeChatPickWorkspace: 'homeChat:pickWorkspace',
   homeChatGetCursorAuth: 'homeChat:getCursorAuth',
   homeChatSignInCursor: 'homeChat:signInCursor',
-  homeChatListModels: 'homeChat:listModels',
-  homeChatRestartWorker: 'homeChat:restartWorker',
 } as const;
 
 export type IpcChannelMap = {
@@ -118,14 +114,6 @@ export type IpcChannelMap = {
     request: void;
     response: DesktopCursorAuthStatus;
   };
-  [IPC_CHANNELS.homeChatListModels]: {
-    request: void;
-    response: DesktopModelOption[];
-  };
-  [IPC_CHANNELS.homeChatRestartWorker]: {
-    request: void;
-    response: DesktopRestartWorkerResult;
-  };
 };
 
 export interface ApexDesktopBridge {
@@ -163,8 +151,6 @@ export interface ApexDesktopBridge {
   pickHomeChatWorkspace: () => Promise<DesktopWorkspaceState | null>;
   getHomeChatCursorAuth: () => Promise<DesktopCursorAuthStatus>;
   signInHomeChatCursor: () => Promise<DesktopCursorAuthStatus>;
-  listHomeChatModels: () => Promise<DesktopModelOption[]>;
-  restartHomeChatWorker: () => Promise<DesktopRestartWorkerResult>;
 }
 
 export type { DesktopStreamPushPayload };
@@ -191,6 +177,4 @@ export const BRIDGE_METHOD_NAMES = [
   'pickHomeChatWorkspace',
   'getHomeChatCursorAuth',
   'signInHomeChatCursor',
-  'listHomeChatModels',
-  'restartHomeChatWorker',
 ] as const;

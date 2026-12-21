@@ -28,8 +28,6 @@ const IPC_CHANNELS = {
   homeChatPickWorkspace: 'homeChat:pickWorkspace',
   homeChatGetCursorAuth: 'homeChat:getCursorAuth',
   homeChatSignInCursor: 'homeChat:signInCursor',
-  homeChatListModels: 'homeChat:listModels',
-  homeChatRestartWorker: 'homeChat:restartWorker',
 } as const;
 
 const apexDesktop: ApexDesktopBridge = {
@@ -73,8 +71,6 @@ const apexDesktop: ApexDesktopBridge = {
   pickHomeChatWorkspace: () => ipcRenderer.invoke(IPC_CHANNELS.homeChatPickWorkspace),
   getHomeChatCursorAuth: () => ipcRenderer.invoke(IPC_CHANNELS.homeChatGetCursorAuth),
   signInHomeChatCursor: () => ipcRenderer.invoke(IPC_CHANNELS.homeChatSignInCursor),
-  listHomeChatModels: () => ipcRenderer.invoke(IPC_CHANNELS.homeChatListModels),
-  restartHomeChatWorker: () => ipcRenderer.invoke(IPC_CHANNELS.homeChatRestartWorker),
 };
 
 contextBridge.exposeInMainWorld('apexDesktop', Object.freeze(apexDesktop));

@@ -12,8 +12,6 @@ import type {
   DesktopHarnessSnapshot,
   DesktopHarnessThreadState,
   DesktopListThreadsQuery,
-  DesktopModelOption,
-  DesktopRestartWorkerResult,
   DesktopStartChatRequest,
   DesktopWorkspaceState,
 } from '../../../shared/homeChat';
@@ -76,12 +74,11 @@ export class ForkedNodeAgentWorker implements AgentWorkerTransport {
         ...(fallbackKey ? { CURSOR_API_KEY: fallbackKey } : {}),
         ELECTRON_RUN_AS_NODE: '1',
       },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      // stdout is ignored so an unread pipe cannot fill up and block the worker.
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
     this.child = child;
 
-    // TEMP-TIMING: forward worker stdout so timing lines show in the dev terminal.
-    child.stdout?.on('data', (chunk: Buffer) => process.stdout.write(`[agent-worker] ${chunk}`));
     child.stderr?.on('data', (chunk: Buffer) => process.stderr.write(`[agent-worker] ${chunk}`));
 
     child.on('message', (raw: unknown) => {
@@ -165,8 +162,6 @@ export class LocalHomeChatService {
     DesktopHarnessThreadState['phase']
   >();
   private readonly lastFailedTurns = new Map<string, LastFailedTurn>();
-  // TEMP-TIMING: remove after latency test.
-  private readonly turnTiming = new Map<string, { t0: number; logged: Set<string> }>();
   private readonly pendingWorkerRequests = new Map<
     string,
     (msg: WorkerOutboundMessage) => void
@@ -181,16 +176,6 @@ export class LocalHomeChatService {
     this.unsubscribeWorker = this.worker.onMessage((msg) => {
       void this.handleWorkerMessage(msg);
     });
-  }
-
-  // TEMP-TIMING: remove after latency test.
-  private markTiming(threadId: string, stage: string): void {
-    const entry = this.turnTiming.get(threadId);
-    if (!entry || entry.logged.has(stage)) return;
-    entry.logged.add(stage);
-    console.log(
-      `[timing main] thread=${threadId.slice(0, 8)} ${stage} +${Math.round(performance.now() - entry.t0)}ms`,
-    );
   }
 
   async close(): Promise<void> {
@@ -244,29 +229,6 @@ export class LocalHomeChatService {
       return res.status;
     }
     return { authenticated: false, source: 'none' };
-  }
-
-  async listModels(): Promise<DesktopModelOption[]> {
-    const requestId = randomUUID();
-    const res = await this.requestWorker(requestId, { type: 'list-models', requestId }, 30_000);
-    if (res.type !== 'models-list') return [];
-    if (res.errorMessage) {
-      throw new Error(res.errorMessage);
-    }
-    return res.models;
-  }
-
-  /**
-   * Stops the agent worker process. The next turn starts a new one, so that turn
-   * pays the full first-message setup cost.
-   */
-  async restartWorker(): Promise<DesktopRestartWorkerResult> {
-    if (this.activePhases.size > 0) {
-      return { ok: false, reason: 'run_active' };
-    }
-    await this.worker.close();
-    await this.prewarm();
-    return { ok: true };
   }
 
   async startThread(
@@ -366,9 +328,6 @@ export class LocalHomeChatService {
 
     switch (body.kind) {
       case 'send': {
-        // TEMP-TIMING: remove after latency test.
-        this.turnTiming.set(threadId, { t0: performance.now(), logged: new Set() });
-        this.markTiming(threadId, 'received');
         if (thread.status === 'running') {
           return {
             commandId: body.commandId,
@@ -404,7 +363,6 @@ export class LocalHomeChatService {
           lastError: null,
           model,
         });
-        this.markTiming(threadId, 'saved-to-store'); // TEMP-TIMING
         this.activePhases.set(threadId, 'starting');
         this.lastFailedTurns.set(threadId, {
           runId,
@@ -447,7 +405,6 @@ export class LocalHomeChatService {
           resumeAgentId: updated.cursorAgentId ?? null,
           attachments: body.attachments,
         });
-        this.markTiming(threadId, 'sent-to-worker'); // TEMP-TIMING
         return receipt;
       }
 
@@ -645,8 +602,6 @@ export class LocalHomeChatService {
     switch (msg.type) {
       case 'stream-event': {
         const evType = msg.event.type;
-        this.markTiming(msg.threadId, 'first-worker-event'); // TEMP-TIMING
-        if (evType === 'token') this.markTiming(msg.threadId, 'first-token-at-main'); // TEMP-TIMING
         if (evType === 'thinking') {
           this.activePhases.set(msg.threadId, 'thinking');
         } else if (evType === 'tool_call' || evType === 'tool_status') {
@@ -665,7 +620,6 @@ export class LocalHomeChatService {
       case 'turn-completed': {
         this.activePhases.delete(msg.threadId);
         this.lastFailedTurns.delete(msg.threadId);
-        this.markTiming(msg.threadId, 'turn-completed-at-main'); // TEMP-TIMING
         if (msg.assistantMessage) {
           await this.store.appendMessage(msg.threadId, msg.assistantMessage);
         }
@@ -679,8 +633,6 @@ export class LocalHomeChatService {
           type: 'state',
           state: this.buildThreadState(updated),
         });
-        this.markTiming(msg.threadId, 'idle-ui-frame-sent'); // TEMP-TIMING
-        this.turnTiming.delete(msg.threadId); // TEMP-TIMING
         break;
       }
 

@@ -57,9 +57,6 @@ interface CursorSdkModule {
         onLoginUrl?: (url: string) => void;
       }): Promise<unknown>;
     };
-    models: {
-      list(): Promise<Array<{ id: string; displayName?: string }>>;
-    };
   };
 }
 
@@ -69,17 +66,9 @@ function loadCursorSdk(): CursorSdkModule {
   if (!cachedSdk) {
     // Loaded dynamically from the workspace node_modules inside the child Node worker.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    // TEMP-TIMING: remove after latency test.
-    const tRequire = performance.now();
     cachedSdk = require('@cursor/sdk') as CursorSdkModule;
-    console.log(`[timing worker] sdk-require +${Math.round(performance.now() - tRequire)}ms`);
   }
   return cachedSdk;
-}
-
-// TEMP-TIMING: remove after latency test.
-function timingLog(runId: string, stage: string, t0: number): void {
-  console.log(`[timing worker] run=${runId.slice(0, 8)} ${stage} +${Math.round(performance.now() - t0)}ms`);
 }
 
 function sendOut(msg: WorkerOutboundMessage): void {
@@ -200,7 +189,6 @@ async function acquireAgentForTurn(input: {
     existing.workspaceDir === input.workspaceDir &&
     existing.model === input.model
   ) {
-    console.log('[timing worker] agent-path=warm'); // TEMP-TIMING
     return existing.agent;
   }
   if (existing) {
@@ -219,7 +207,6 @@ async function acquireAgentForTurn(input: {
         workspaceDir: input.workspaceDir,
         model: input.model,
       });
-      console.log('[timing worker] agent-path=resumed'); // TEMP-TIMING
       return resumed;
     } catch {
       // Fall back to creating a fresh local agent when prior ID is missing or incompatible.
@@ -242,7 +229,6 @@ async function acquireAgentForTurn(input: {
         workspaceDir: input.workspaceDir,
         model: input.model,
       });
-      console.log('[timing worker] agent-path=prewarmed'); // TEMP-TIMING
       return adopted;
     } catch {
       // Prewarm failed. Fall through and create an agent for this thread.
@@ -255,7 +241,6 @@ async function acquireAgentForTurn(input: {
     workspaceDir: input.workspaceDir,
     model: input.model,
   });
-  console.log('[timing worker] agent-path=created'); // TEMP-TIMING
   return created;
 }
 
@@ -276,18 +261,12 @@ function emitStream(threadId: string, runId: string, event: Record<string, unkno
 async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-turn' }>): Promise<void> {
   const { requestId, threadId, runId, prompt, model, workspaceDir, resumeAgentId, attachments } =
     msg;
-  // TEMP-TIMING: remove after latency test.
-  const t0 = performance.now();
-  const mark = (stage: string) => timingLog(runId, stage, t0);
-  mark('turn-received');
 
   let agent: SdkAgent | null = null;
   let thinkingSeq = 0;
   let textBuffer = '';
   const activity: DesktopAgentActivityItem[] = [];
   let thinkingText = '';
-  const toolStarts = new Map<string, number>(); // TEMP-TIMING
-  let toolCount = 0; // TEMP-TIMING
 
   emitStream(threadId, runId, {
     type: 'phase',
@@ -298,7 +277,6 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
 
   try {
     const auth = await resolveCursorAuthStatus();
-    mark('auth-checked'); // TEMP-TIMING
     if (!auth.authenticated) {
       throw new Error(
         'Cursor is not signed in on this machine. Click "Sign in to Cursor" or set CURSOR_API_KEY.',
@@ -311,7 +289,6 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
       workspaceDir,
       resumeAgentId,
     });
-    mark('agent-ready'); // TEMP-TIMING
 
     emitStream(threadId, runId, {
       type: 'phase',
@@ -325,16 +302,12 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
       model: { id: model || 'composer-2.5' },
       idempotencyKey: runId,
     });
-    mark('send-accepted'); // TEMP-TIMING
     const runState = { run, runId, cancelled: false };
     activeRuns.set(threadId, runState);
 
     try {
       if (run.supports('stream')) {
-        let seenFirstEvent = false; // TEMP-TIMING
-        let seenFirstToken = false; // TEMP-TIMING
         for await (const rawEvent of run.stream()) {
-          if (!seenFirstEvent) { seenFirstEvent = true; mark('first-stream-event'); } // TEMP-TIMING
           if (runState.cancelled) break;
           const evType = typeof rawEvent.type === 'string' ? rawEvent.type : '';
 
@@ -355,13 +328,11 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
             for (const block of blocks) {
               if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 0) {
                 textBuffer += block.text;
-                if (!seenFirstToken) { seenFirstToken = true; mark('first-token'); } // TEMP-TIMING
                 emitStream(threadId, runId, {
                   type: 'token',
                   text: block.text,
                 });
               } else if (block.type === 'tool_use' && typeof block.name === 'string') {
-                mark(`tool-use-block name=${block.name}`); // TEMP-TIMING
                 if (thinkingText.trim()) {
                   activity.push({
                     id: randomUUID(),
@@ -385,16 +356,6 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
             const status: 'running' | 'completed' | 'error' =
               rawStatus === 'completed' || rawStatus === 'error' ? rawStatus : 'running';
             const target = extractToolTarget(rawEvent.args);
-            // TEMP-TIMING: time each tool from start to finish.
-            if (status === 'running' && !toolStarts.has(callId)) {
-              toolStarts.set(callId, performance.now());
-              toolCount += 1;
-              mark(`tool-start name=${name} target=${target ?? '-'}`);
-            } else if (status !== 'running' && toolStarts.has(callId)) {
-              const dur = Math.round(performance.now() - toolStarts.get(callId)!);
-              toolStarts.delete(callId);
-              mark(`tool-done name=${name} dur=${dur}ms`);
-            }
             const resultSummary =
               typeof rawEvent.result === 'string'
                 ? rawEvent.result.slice(0, 200)
@@ -445,7 +406,6 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
       }
 
       const waitResult = await run.wait();
-      mark(`run-finished tools=${toolCount}`); // TEMP-TIMING
 
       if (thinkingText.trim()) {
         activity.unshift({
@@ -515,7 +475,6 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
         semanticStatus: 'completed',
       });
 
-      mark('turn-completed-sent'); // TEMP-TIMING
       sendOut({
         type: 'turn-completed',
         requestId,
@@ -686,25 +645,6 @@ async function handleSignIn(
   });
 }
 
-async function handleListModels(requestId: string): Promise<void> {
-  try {
-    const sdk = loadCursorSdk();
-    const models = await sdk.Cursor.models.list();
-    sendOut({
-      type: 'models-list',
-      requestId,
-      models: (models ?? []).map((m) => ({ id: m.id, displayName: m.displayName ?? m.id })),
-    });
-  } catch (error) {
-    sendOut({
-      type: 'models-list',
-      requestId,
-      models: [],
-      errorMessage: error instanceof Error ? error.message : 'Failed to list models',
-    });
-  }
-}
-
 function handlePrewarm(msg: Extract<WorkerInboundMessage, { type: 'prewarm' }>): void {
   const model = msg.model || 'composer-2.5';
   if (spareAgent && spareAgent.workspaceDir === msg.workspaceDir && spareAgent.model === model) {
@@ -730,7 +670,6 @@ function handlePrewarm(msg: Extract<WorkerInboundMessage, { type: 'prewarm' }>):
     if (spareAgent?.agent === agentPromise) spareAgent = null;
   });
   spareAgent = { workspaceDir: msg.workspaceDir, model, agent: agentPromise };
-  console.log(`[timing worker] prewarm-started model=${model}`); // TEMP-TIMING
 }
 
 async function handleShutdown(requestId: string): Promise<void> {
@@ -770,9 +709,6 @@ function onInbound(raw: unknown): void {
     case 'sign-in':
       void handleSignIn(msg);
       break;
-    case 'list-models':
-      void handleListModels(msg.requestId);
-      break;
     case 'prewarm':
       handlePrewarm(msg);
       break;
@@ -792,6 +728,11 @@ if (parentPort) {
   parentPort.on('message', (event) => onInbound(event.data));
 } else {
   process.on('message', (msg) => onInbound(msg));
+  // The app can quit before the shutdown message is answered. When the IPC channel
+  // closes, exit so the SDK's open handles do not keep this process alive.
+  process.on('disconnect', () => {
+    process.exit(0);
+  });
 }
 
 sendOut({ type: 'ready' });

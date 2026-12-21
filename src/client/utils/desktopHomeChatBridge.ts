@@ -20,24 +20,7 @@ export interface DesktopCursorAuthStatus {
   source: 'api-key' | 'cursor-login' | 'none';
 }
 
-export interface DesktopModelOption {
-  id: string;
-  displayName: string;
-}
-
-export interface DesktopRestartWorkerResult {
-  ok: boolean;
-  reason?: 'run_active';
-}
-
-export interface DesktopShellInfo {
-  channel: 'dev' | 'staging' | 'prod';
-  appVersion: string;
-  originHost: string;
-}
-
 export interface ApexDesktopHomeChatBridge {
-  getInfo?: () => Promise<DesktopShellInfo>;
   startHomeChatThread?: (
     request: StartChatRequest & { workspaceDir?: string },
   ) => Promise<{ threadId: string; thread: ChatThread }>;
@@ -66,8 +49,6 @@ export interface ApexDesktopHomeChatBridge {
   pickHomeChatWorkspace?: () => Promise<DesktopWorkspaceState | null>;
   getHomeChatCursorAuth?: () => Promise<DesktopCursorAuthStatus>;
   signInHomeChatCursor?: () => Promise<DesktopCursorAuthStatus>;
-  listHomeChatModels?: () => Promise<DesktopModelOption[]>;
-  restartHomeChatWorker?: () => Promise<DesktopRestartWorkerResult>;
 }
 
 export function getDesktopHomeChatBridge(): ApexDesktopHomeChatBridge | null {

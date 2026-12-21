@@ -202,13 +202,3 @@ export interface DesktopCursorAuthStatus {
   authenticated: boolean;
   source: 'api-key' | 'cursor-login' | 'none';
 }
-
-export interface DesktopModelOption {
-  id: string;
-  displayName: string;
-}
-
-export interface DesktopRestartWorkerResult {
-  ok: boolean;
-  reason?: 'run_active';
-}
