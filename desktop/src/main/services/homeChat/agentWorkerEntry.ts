@@ -691,10 +691,12 @@ async function handleShutdown(requestId: string): Promise<void> {
 // first, so two turns never share one warm agent or one activeRuns entry.
 const turnQueues = new Map<string, Promise<void>>();
 
-function enqueueTurn(msg: Extract<WorkerInboundMessage, { type: 'run-turn' }>): void {
+function enqueueTurn(
+  msg: Extract<WorkerInboundMessage, { type: 'run-turn' | 'summarize-thread' }>,
+): void {
   const previous = turnQueues.get(msg.threadId) ?? Promise.resolve();
   const next = previous
-    .then(() => handleRunTurn(msg))
+    .then(() => (msg.type === 'run-turn' ? handleRunTurn(msg) : handleSummarize(msg)))
     .catch(() => {})
     .finally(() => {
       if (turnQueues.get(msg.threadId) === next) {
@@ -715,7 +717,7 @@ function onInbound(raw: unknown): void {
       void handleSteer(msg);
       break;
     case 'summarize-thread':
-      void handleSummarize(msg);
+      enqueueTurn(msg);
       break;
     case 'cancel-turn':
       void handleCancel(msg);
