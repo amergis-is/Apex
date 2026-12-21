@@ -37,6 +37,7 @@ const UserFeedbackPromptContent: React.FC<UserFeedbackPromptProps> = ({ project,
   const [rating, setRating] = useState<UserFeedbackRating | null>(null);
   const [comment, setComment] = useState('');
   const shownRecordedRef = useRef(false);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   const visible = isActive && (phase === 'thanks' || (phase === 'asking' && status.data?.eligible === true));
 
@@ -53,6 +54,11 @@ const UserFeedbackPromptContent: React.FC<UserFeedbackPromptProps> = ({ project,
     const timer = window.setTimeout(() => setPhase('closed'), THANKS_VISIBLE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
+
+  // Move focus into the dialog so Escape works without a click first.
+  useEffect(() => {
+    if (visible) dialogRef.current?.focus();
+  }, [visible, phase]);
 
   if (!visible) return null;
 
@@ -72,37 +78,48 @@ const UserFeedbackPromptContent: React.FC<UserFeedbackPromptProps> = ({ project,
 
   if (phase === 'thanks') {
     return (
-      <section
-        className={styles.prompt}
-        aria-label="Feedback"
-        role="status"
-        data-testid="user-feedback-prompt"
-      >
-        <div className={styles.header}>
-          <span className={styles.title} data-testid="user-feedback-thanks">
-            Thank you. Your feedback helps us improve Apex.
-          </span>
-          <button
-            type="button"
-            className={styles.closeButton}
-            onClick={handleDismiss}
-            aria-label="Close feedback message"
-            data-testid="user-feedback-close"
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-      </section>
+      <div className={styles.backdrop}>
+        <section
+          ref={dialogRef}
+          tabIndex={-1}
+          className={styles.dialog}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="user-feedback-title"
+          data-testid="user-feedback-prompt"
+        >
+          <div className={styles.header}>
+            <span id="user-feedback-title" className={styles.title} data-testid="user-feedback-thanks">
+              Thank you. Your feedback helps us improve Apex.
+            </span>
+            <button
+              type="button"
+              className={styles.closeButton}
+              onClick={handleDismiss}
+              aria-label="Close feedback message"
+              data-testid="user-feedback-close"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      </div>
     );
   }
 
+  // The backdrop does not dismiss. Only the buttons and Escape do, so a stray
+  // click never starts the 30-day cooldown. Escape works only while focus is
+  // inside the dialog, so Escape pressed elsewhere never starts the cooldown.
   return (
-    // Escape closes the prompt only while focus is inside it, so Escape pressed
-    // elsewhere (a dialog, for example) never starts the 30-day cooldown.
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <div className={styles.backdrop}>
+    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
     <section
-      className={styles.prompt}
-      aria-label="Feedback"
+      ref={dialogRef}
+      tabIndex={-1}
+      className={styles.dialog}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="user-feedback-title"
       data-testid="user-feedback-prompt"
       onKeyDown={(event) => {
         if (event.key === 'Escape') handleDismiss();
@@ -110,7 +127,7 @@ const UserFeedbackPromptContent: React.FC<UserFeedbackPromptProps> = ({ project,
     >
       <form onSubmit={handleSubmit} noValidate data-testid="user-feedback-form">
         <div className={styles.header}>
-          <span className={styles.title}>
+          <span id="user-feedback-title" className={styles.title}>
             <MessageSquare size={15} className={styles.icon} aria-hidden="true" />
             How is Apex working for you?
           </span>
@@ -200,6 +217,7 @@ const UserFeedbackPromptContent: React.FC<UserFeedbackPromptProps> = ({ project,
         )}
       </form>
     </section>
+    </div>
   );
 };
 
