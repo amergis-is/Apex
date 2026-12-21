@@ -88,8 +88,16 @@ if (!gotSingleInstanceLock) {
     });
   });
 
-  app.on('before-quit', () => {
-    void desktopServices?.close();
+  // Hold the quit until the worker shuts down. close() has a 2 s timeout, so this cannot hang.
+  let servicesClosed = false;
+  app.on('before-quit', (event) => {
+    if (servicesClosed || !desktopServices) return;
+    event.preventDefault();
+    servicesClosed = true;
+    void desktopServices
+      .close()
+      .catch(() => {})
+      .finally(() => app.quit());
   });
 
   app.on('window-all-closed', () => {

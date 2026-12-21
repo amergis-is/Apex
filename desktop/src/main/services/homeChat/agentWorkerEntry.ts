@@ -485,7 +485,9 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
         activity,
       });
     } finally {
-      activeRuns.delete(threadId);
+      if (activeRuns.get(threadId) === runState) {
+        activeRuns.delete(threadId);
+      }
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to run local Cursor agent';
@@ -685,12 +687,29 @@ async function handleShutdown(requestId: string): Promise<void> {
   process.exit(0);
 }
 
+// One turn at a time per thread. A second run-turn for the same thread waits for the
+// first, so two turns never share one warm agent or one activeRuns entry.
+const turnQueues = new Map<string, Promise<void>>();
+
+function enqueueTurn(msg: Extract<WorkerInboundMessage, { type: 'run-turn' }>): void {
+  const previous = turnQueues.get(msg.threadId) ?? Promise.resolve();
+  const next = previous
+    .then(() => handleRunTurn(msg))
+    .catch(() => {})
+    .finally(() => {
+      if (turnQueues.get(msg.threadId) === next) {
+        turnQueues.delete(msg.threadId);
+      }
+    });
+  turnQueues.set(msg.threadId, next);
+}
+
 function onInbound(raw: unknown): void {
   if (!raw || typeof raw !== 'object') return;
   const msg = raw as WorkerInboundMessage;
   switch (msg.type) {
     case 'run-turn':
-      void handleRunTurn(msg);
+      enqueueTurn(msg);
       break;
     case 'steer-turn':
       void handleSteer(msg);
