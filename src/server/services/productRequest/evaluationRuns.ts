@@ -554,8 +554,14 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
           referenceText: files.referenceText,
         });
         checked = await invokeChecked('evaluation', input, run.bedrockModelId, usage, (text) => checkBedrockEvaluationJson(text, files.passages));
-      } catch {
-        // AWS errors can contain details from the prompt. Do not log or store them.
+      } catch (err) {
+        // AWS errors can contain details from the prompt. Log only safe error metadata (no message body).
+        const e = err as { name?: string; code?: string; $metadata?: { httpStatusCode?: number } } | undefined;
+        console.warn(`[productRequest] evaluation ${run.id} failed`, {
+          name: e?.name,
+          code: e?.code,
+          statusCode: e?.$metadata?.httpStatusCode,
+        });
         await failRunningEvaluation(run.id, 'run-failed', 'Bedrock could not complete the evaluation. Retry, or write the proposal by hand.');
         return true;
       }
@@ -808,9 +814,23 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
 
 export type EvaluationRunService = ReturnType<typeof createEvaluationRunService>;
 
+function loadProductIntakeSkill(): string {
+  const candidates = [
+    path.join(process.cwd(), PRODUCT_REQUEST_SKILL_PATH),
+    path.join(process.cwd(), 'dist', PRODUCT_REQUEST_SKILL_PATH),
+    path.resolve(__dirname, '../../../..', PRODUCT_REQUEST_SKILL_PATH),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return fs.readFileSync(candidate, 'utf8');
+    }
+  }
+  throw new Error(`Product intake evaluation skill not found at ${PRODUCT_REQUEST_SKILL_PATH}`);
+}
+
 export const defaultEvaluationInputs = {
   extractText: (attachment: Parameters<ExtractText>[0]) => extractStoredFileText(attachment, readRequestFile),
-  loadSkill: () => fs.readFileSync(path.join(process.cwd(), PRODUCT_REQUEST_SKILL_PATH), 'utf8'),
+  loadSkill: loadProductIntakeSkill,
 };
 
 export const evaluationRunService = createEvaluationRunService(defaultDb, {
