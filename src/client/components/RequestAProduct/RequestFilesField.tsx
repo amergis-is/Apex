@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   useRemoveProductRequestAttachment,
   useUploadProductRequestFiles,
@@ -20,6 +20,7 @@ export interface RequestFilesFieldProps {
   requestId: string;
   attachments: ProductRequestAttachment[];
   regulated: boolean;
+  onBusyChange?: (busy: boolean) => void;
   'data-testid'?: string;
 }
 
@@ -27,11 +28,17 @@ export const RequestFilesField: React.FC<RequestFilesFieldProps> = ({
   requestId,
   attachments,
   regulated,
+  onBusyChange,
   'data-testid': testId,
 }) => {
   const [rejected, setRejected] = useState<RejectedUpload[]>([]);
   const upload = useUploadProductRequestFiles(requestId);
   const remove = useRemoveProductRequestAttachment(requestId);
+  const filesBusy = upload.isPending || remove.isPending;
+
+  useEffect(() => {
+    onBusyChange?.(filesBusy);
+  }, [filesBusy, onBusyChange]);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);

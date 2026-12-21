@@ -435,6 +435,18 @@ export function createProvisioningService(database: ProductRequestsDb, deps: Pro
         if (Date.now() - new Date(operation.updatedAt).getTime() < STALE_IN_FLIGHT_MS) {
           return { ok: false as const, reason: 'invalid-status' as const };
         }
+        const [claimed] = await database
+          .update(productProvisioningOperations)
+          .set({ updatedAt: sql`now()` })
+          .where(
+            and(
+              eq(productProvisioningOperations.id, operation.id),
+              eq(productProvisioningOperations.status, operation.status),
+              eq(productProvisioningOperations.updatedAt, operation.updatedAt),
+            ),
+          )
+          .returning({ id: productProvisioningOperations.id });
+        if (!claimed) return { ok: false as const, reason: 'invalid-status' as const };
         scheduleExecute(operation.id);
         return { ok: true as const, operationId: operation.id, mode: 'resume' as const };
       }
@@ -491,13 +503,13 @@ export function createProvisioningService(database: ProductRequestsDb, deps: Pro
       }
       const next = reconcileCreation(owned.found ? { found: true, adoProjectId: owned.project.id } : { found: false }).next;
       if (next.state === 'adding_members' && owned.found) {
-        await updateOperation(operation.id, {
+        const updated = await updateOperation(operation.id, {
           status: next.state,
           adoProjectId: owned.project.id,
           adoProjectUrl: owned.project.url,
           lastErrorCategory: null,
         }, 'creation_unknown');
-        scheduleExecute(operation.id);
+        if (updated) scheduleExecute(operation.id);
       } else {
         await updateOperation(operation.id, { status: next.state, adoOperationId: null, lastErrorCategory: 'create-failed' }, 'creation_unknown');
       }

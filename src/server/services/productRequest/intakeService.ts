@@ -10,7 +10,7 @@ import { db as defaultDb } from '../../db/drizzle';
 import { productRequestAttachments, productRequests } from '../../db/schema';
 import { validateQuestionnaire } from '../../../shared/utils/productRequestValidation';
 import { readRequestFile, removeRequestFile, storeAcceptedFiles } from './fileStorage';
-import type { RejectedFile } from './fileRules';
+import { MAX_FILES, MAX_TOTAL_BYTES, type RejectedFile } from './fileRules';
 
 export type ProductRequestsDb = typeof defaultDb;
 
@@ -97,13 +97,16 @@ export function createIntakeService(database: ProductRequestsDb) {
         where: eq(productRequests.requesterOid, requesterOid),
         orderBy: [desc(productRequests.createdAt)],
       });
-      return rows.map((row) => ({
-        id: row.id,
-        title: row.title,
-        status: row.status,
-        createdAt: row.createdAt,
-        submittedAt: row.submittedAt,
-      }));
+      return rows.map((row) => {
+        const answerTitle = typeof row.answers?.title === 'string' ? row.answers.title.trim() : '';
+        return {
+          id: row.id,
+          title: row.title || answerTitle,
+          status: row.status,
+          createdAt: row.createdAt,
+          submittedAt: row.submittedAt,
+        };
+      });
     },
 
     async getOwn(id: string, requesterOid: string) {
@@ -124,9 +127,11 @@ export function createIntakeService(database: ProductRequestsDb) {
       if (row.status !== 'draft') return { ok: false as const, reason: 'not-draft' as const };
 
       const merged = { ...(row.answers ?? {}), ...pickEditable(input.answers) };
+      const draftTitle = typeof merged.title === 'string' ? merged.title.trim() : '';
       const [updated] = await database
         .update(productRequests)
         .set({
+          title: draftTitle,
           answers: merged,
           draftRevision: sql`${productRequests.draftRevision} + 1`,
           updatedAt: sql`now()`,
@@ -154,43 +159,46 @@ export function createIntakeService(database: ProductRequestsDb) {
         return { ok: false, reason: 'intent-key-in-use' };
       }
 
-      const row = await owned(input.id, input.requesterOid);
-      if (!row) return { ok: false, reason: 'not-found' };
-      if (row.status !== 'draft') return { ok: false, reason: 'not-draft' };
-
-      const check = validateQuestionnaire(row.answers);
-      if (!check.ok) return { ok: false, reason: 'validation', errors: check.errors };
-
       try {
-        const [updated] = await database
-          .update(productRequests)
-          .set({
-            title: check.value.title,
-            requesterName: check.value.requesterName,
-            department: check.value.department,
-            answers: check.value as unknown as Record<string, unknown>,
-            status: 'submitted',
-            submissionIntentKey: input.submissionIntentKey,
-            submittedAt: sql`now()`,
-            updatedAt: sql`now()`,
-          })
-          .where(
-            and(
-              eq(productRequests.id, input.id),
-              eq(productRequests.requesterOid, input.requesterOid),
-              eq(productRequests.status, 'draft'),
-            ),
-          )
-          .returning();
+        const outcome = await database.transaction(async (tx): Promise<SubmitResult> => {
+          const [locked] = await tx
+            .select()
+            .from(productRequests)
+            .where(and(eq(productRequests.id, input.id), eq(productRequests.requesterOid, input.requesterOid)))
+            .for('update');
+          if (!locked) return { ok: false, reason: 'not-found' };
+          if (locked.submissionIntentKey === input.submissionIntentKey) {
+            return { ok: true, duplicate: true, request: summary(locked) };
+          }
+          if (locked.status !== 'draft') return { ok: false, reason: 'not-draft' };
 
-        if (updated) return { ok: true, duplicate: false, request: summary(updated) };
+          const check = validateQuestionnaire(locked.answers);
+          if (!check.ok) return { ok: false, reason: 'validation', errors: check.errors };
 
-        // Another call with the same key won the race. Report its result.
-        const won = await owned(input.id, input.requesterOid);
-        if (won && won.submissionIntentKey === input.submissionIntentKey) {
-          return { ok: true, duplicate: true, request: summary(won) };
-        }
-        return { ok: false, reason: 'not-draft' };
+          const [updated] = await tx
+            .update(productRequests)
+            .set({
+              title: check.value.title,
+              requesterName: check.value.requesterName,
+              department: check.value.department,
+              answers: check.value as unknown as Record<string, unknown>,
+              status: 'submitted',
+              submissionIntentKey: input.submissionIntentKey,
+              submittedAt: sql`now()`,
+              updatedAt: sql`now()`,
+            })
+            .where(
+              and(
+                eq(productRequests.id, input.id),
+                eq(productRequests.requesterOid, input.requesterOid),
+                eq(productRequests.status, 'draft'),
+              ),
+            )
+            .returning();
+          if (updated) return { ok: true, duplicate: false, request: summary(updated) };
+          return { ok: false, reason: 'not-draft' };
+        });
+        return outcome;
       } catch (error) {
         if (isUniqueViolation(error)) return { ok: false, reason: 'intent-key-in-use' };
         throw error;
@@ -217,13 +225,39 @@ export function createIntakeService(database: ProductRequestsDb) {
       });
       if (result.stored.length === 0) return { ok: true, stored: [], rejected: result.rejected };
 
-      // Submission fixes the file set. Serialize attachment changes with that update.
+      // Submission fixes the file set. Serialize attachment changes with that update and recount limits under lock.
+      const overflowRejected: RejectedFile[] = [];
+      const overflowPaths: string[] = [];
       const inserted = await database.transaction(async (tx) => {
         const [locked] = await tx.select({ status: productRequests.status }).from(productRequests)
           .where(eq(productRequests.id, input.id)).for('update');
         if (locked?.status !== 'draft') return null;
+
+        const current = await tx
+          .select({ byteSize: productRequestAttachments.byteSize })
+          .from(productRequestAttachments)
+          .where(eq(productRequestAttachments.requestId, input.id));
+        let count = current.length;
+        let totalBytes = current.reduce((sum, a) => sum + a.byteSize, 0);
+        const toInsert = [];
+        for (const file of result.stored) {
+          if (count >= MAX_FILES) {
+            overflowRejected.push({ fileName: file.fileName, reason: 'too-many-files' });
+            overflowPaths.push(file.storagePath);
+            continue;
+          }
+          if (totalBytes + file.byteSize > MAX_TOTAL_BYTES) {
+            overflowRejected.push({ fileName: file.fileName, reason: 'total-too-large' });
+            overflowPaths.push(file.storagePath);
+            continue;
+          }
+          count += 1;
+          totalBytes += file.byteSize;
+          toInsert.push(file);
+        }
+        if (toInsert.length === 0) return [];
         return tx.insert(productRequestAttachments)
-          .values(result.stored.map((file) => ({
+          .values(toInsert.map((file) => ({
             requestId: input.id,
             uploadedBy: input.requesterOid,
             fileName: file.fileName,
@@ -237,7 +271,8 @@ export function createIntakeService(database: ProductRequestsDb) {
         for (const file of result.stored) removeRequestFile(file.storagePath);
         return { ok: false, reason: 'not-draft' };
       }
-      return { ok: true, stored: inserted.map(attachmentMeta), rejected: result.rejected };
+      for (const storagePath of overflowPaths) removeRequestFile(storagePath);
+      return { ok: true, stored: inserted.map(attachmentMeta), rejected: [...result.rejected, ...overflowRejected] };
     },
 
     async removeAttachment(input: {

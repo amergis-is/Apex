@@ -124,7 +124,40 @@ router.post('/:id/submit', async (req, res) => {
   res.status(409).json({ error: result.reason });
 });
 
-router.post('/:id/attachments', upload.array('files', MAX_FILES_PER_REQUEST_FORM), async (req, res) => {
+const MAX_UPLOAD_BODY_BYTES = MAX_TOTAL_BYTES + 1024 * 1024;
+
+async function requireDraftAndLimitUpload(req: Request, res: Response, next: () => void) {
+  const existing = await intakeService.getOwn(req.params.id, getUserId(req));
+  if (!existing) {
+    res.status(404).json(NOT_FOUND);
+    return;
+  }
+  if (existing.status !== 'draft') {
+    res.status(409).json({ error: 'Files can only change on a draft' });
+    return;
+  }
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BODY_BYTES) {
+    res.status(413).json({ error: 'Upload is over the 50 MB total limit' });
+    return;
+  }
+  let received = 0;
+  let exceeded = false;
+  req.on('data', (chunk: Buffer) => {
+    received += chunk.length;
+    if (!exceeded && received > MAX_UPLOAD_BODY_BYTES) {
+      exceeded = true;
+      req.pause();
+      if (!res.headersSent) {
+        res.status(413).json({ error: 'Upload is over the 50 MB total limit' });
+      }
+      req.destroy();
+    }
+  });
+  next();
+}
+
+router.post('/:id/attachments', requireDraftAndLimitUpload, upload.array('files', MAX_FILES_PER_REQUEST_FORM), async (req, res) => {
   const uploaded = (req.files as Express.Multer.File[] | undefined) ?? [];
   if (uploaded.length === 0) {
     res.status(400).json({ error: 'No files were sent' });

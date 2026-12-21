@@ -139,11 +139,14 @@ const MAX_NAME_LENGTH = 120;
  */
 export function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? '';
-  const cleaned = base
+  const rawExt = path.extname(base);
+  const safeExt = rawExt.replace(/[^A-Za-z0-9.]/g, '').slice(0, 10);
+  const stem = (rawExt ? base.slice(0, -rawExt.length) : base)
     .replace(/[^A-Za-z0-9._ -]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\.+/, '');
+  const cleaned = stem ? `${stem}${safeExt}` : safeExt ? `file${safeExt}` : '';
   if (!cleaned) return 'file';
   if (cleaned.length <= MAX_NAME_LENGTH) return cleaned;
   const extension = path.extname(cleaned).slice(0, 10);

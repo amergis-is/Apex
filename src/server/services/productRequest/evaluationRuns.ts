@@ -820,6 +820,9 @@ export const evaluationRunService = createEvaluationRunService(defaultDb, {
 
 /** Poll only on server instances that run shared background jobs. */
 export function startProductRequestEvaluationScheduler(): () => void {
+  if (process.env.E2E_MODE === 'true') {
+    return () => {};
+  }
   let busy = false;
   const tick = async () => {
     if (busy) return;

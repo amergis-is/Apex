@@ -206,9 +206,11 @@ test.describe('Accessibility audits @a11y', () => {
     await assertNoSeriousViolations(page, '/request-a-product/admin (queue)');
 
     await page.goto(`/request-a-product/admin/${id}`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByTestId('draft-view')).toBeVisible();
+    await expect(page.getByTestId('preview-proposal')).toBeVisible();
     await assertNoSeriousViolations(page, '/request-a-product/admin/:id (review)');
 
+    await page.getByTestId('preview-proposal').click();
+    await expect(page.getByTestId('send-proposal')).toBeVisible();
     await page.getByTestId('send-proposal').click();
     await expect(page.getByTestId('review-status')).toHaveText('Waiting for requester');
 

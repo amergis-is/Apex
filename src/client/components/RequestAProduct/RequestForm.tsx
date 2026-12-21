@@ -128,6 +128,7 @@ const RequestFormBody: React.FC<{ detail: ProductRequestDetail; onBack: () => vo
   });
   const save = useSaveProductRequestDraft(detail.id);
   const submit = useSubmitProductRequest(detail.id);
+  const [filesBusy, setFilesBusy] = useState(false);
   const [speechField, setSpeechField] = useState<NarrativeKey | null>(null);
   const speechTarget = useRef<NarrativeKey | null>(null);
   const speech = useSpeechInput((text) => {
@@ -161,7 +162,7 @@ const RequestFormBody: React.FC<{ detail: ProductRequestDetail; onBack: () => vo
   };
 
   const onSubmit = async (values: FormValues) => {
-    if (speechBusy) return;
+    if (speechBusy || filesBusy) return;
     setFormError(null);
     try {
       await save.mutateAsync(values);
@@ -262,7 +263,7 @@ const RequestFormBody: React.FC<{ detail: ProductRequestDetail; onBack: () => vo
         <TextField label="Existing stack (optional)" name="existingSystemStack" form={form} error={errors.existingSystemStack?.message} data-testid="product-request-existing-stack-input" />
         <TextField label="Target date (optional)" name="targetDate" type="date" form={form} error={errors.targetDate?.message} data-testid="product-request-target-date-input" />
 
-        <RequestFilesField requestId={detail.id} attachments={detail.attachments} regulated={dataSensitivity === 'regulated'} data-testid="request-files-field" />
+        <RequestFilesField requestId={detail.id} attachments={detail.attachments} regulated={dataSensitivity === 'regulated'} onBusyChange={setFilesBusy} data-testid="request-files-field" />
 
         {formError && <p role="alert" className={styles.error}>{formError}</p>}
         {save.isError && !formError && <p role="alert" className={styles.error}>The draft could not be saved.</p>}
@@ -270,10 +271,10 @@ const RequestFormBody: React.FC<{ detail: ProductRequestDetail; onBack: () => vo
 
         <div className={styles.actions}>
           <button type="button" className={styles.ghostButton} onClick={onBack} data-testid="request-form-back-btn">Back to my requests</button>
-          <button type="button" className={styles.ghostButton} onClick={() => void saveDraft()} disabled={isBusy || speechBusy} data-testid="request-form-save-draft-btn">
+          <button type="button" className={styles.ghostButton} onClick={() => void saveDraft()} disabled={isBusy || speechBusy || filesBusy} data-testid="request-form-save-draft-btn">
             Save draft
           </button>
-          <button type="submit" className={styles.primaryButton} disabled={isBusy || speechBusy} data-testid="request-form-submit-btn">
+          <button type="submit" className={styles.primaryButton} disabled={isBusy || speechBusy || filesBusy} data-testid="request-form-submit-btn">
             {submit.isPending ? 'Submitting…' : 'Submit request'}
           </button>
         </div>
