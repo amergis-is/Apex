@@ -145,6 +145,7 @@ describe('submit (INT-02, INT-04)', () => {
 
 describe('attachments (INT-03)', () => {
   it('sends each uploaded file to the service and returns per-file results', async () => {
+    svc.getOwn.mockResolvedValue({ id: 'r1', status: 'draft', answers: {}, submittedAt: null, attachments: [] });
     svc.addAttachments.mockResolvedValue({
       ok: true,
       stored: [{ id: 'a1', fileName: 'scope.pdf', byteSize: 11, contentType: 'application/pdf', kind: 'extract' }],
@@ -164,6 +165,7 @@ describe('attachments (INT-03)', () => {
   });
 
   it('returns 400 when no file is sent', async () => {
+    svc.getOwn.mockResolvedValue({ id: 'r1', status: 'draft', answers: {}, submittedAt: null, attachments: [] });
     await request(buildApp()).post('/api/product-requests/r1/attachments').expect(400);
     expect(svc.addAttachments).not.toHaveBeenCalled();
   });
