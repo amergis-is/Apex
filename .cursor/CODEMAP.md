@@ -82,7 +82,8 @@ Feature Requests is a complete slice through every layer:
 - Integration test: `tests/integration/notifications.integration.test.ts`
 - E2E: `tests/e2e/specs/access-control.spec.ts` + a page object in `tests/e2e/pages/`
 - Rules: `.cursor/rules/react-coding-standards.mdc`, `.cursor/rules/ui-design-standards.mdc`, `.cursor/rules/postgresql-db.mdc`,
-  `.cursor/rules/rbac-governance.mdc`, `.cursor/rules/feature-flags.mdc`, `.cursor/rules/agent-chat-surfaces.mdc`, `.cursor/rules/chat-harness.mdc`
+  `.cursor/rules/rbac-governance.mdc`, `.cursor/rules/feature-flags.mdc`, `.cursor/rules/agent-chat-surfaces.mdc`, `.cursor/rules/chat-harness.mdc`,
+  `.cursor/rules/electron-desktop.mdc` (Electron security and performance for `desktop/`)
 
 ## Commands (quietest form)
 
