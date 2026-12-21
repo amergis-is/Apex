@@ -239,7 +239,7 @@ const EvaluationControls: React.FC<EvaluationControlsProps> = ({
     : latest?.status === 'failed'
       ? 'Re-evaluate with approved attachments'
       : 'Evaluate with approved attachments';
-  const formAction = replaceLegacy ? 'Run with Bedrock' : latest ? 'Run evaluation again' : 'Run evaluation';
+  const formAction = replaceLegacy ? 'Run with Bedrock' : latest ? 'Run evaluation again' : 'Approve and run evaluation';
 
   return (
     <>
@@ -302,10 +302,12 @@ const EvaluationControls: React.FC<EvaluationControlsProps> = ({
             Review current draft
           </a>
         </div>
-      ) : !latest && canEvaluate && hasFiles ? (
+      ) : !latest && canEvaluate ? (
         <p className={styles.notice} role="status">
-          <strong>{EVALUATION_STATUS_LABELS.awaiting_ai_review}</strong> · No evaluation has started. Review the
-          attachments and choose what AI can use.
+          <strong>{EVALUATION_STATUS_LABELS.awaiting_ai_review}</strong> · No evaluation has started.{' '}
+          {hasFiles
+            ? 'Review the request and attachments, then approve to run evaluation or decline the request.'
+            : 'Review the request, then approve to run evaluation or decline the request.'}
         </p>
       ) : (
         !latest && <p className={styles.hint}>No evaluation has run yet.</p>

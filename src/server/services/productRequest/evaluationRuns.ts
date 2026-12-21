@@ -381,15 +381,17 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
      */
     async start(input: { requestId: string; requestedBy: string | null; allowFileText: boolean; replaceLegacy?: boolean; retryProposalFrom?: string }): Promise<StartEvaluationResult> {
       const runId = randomUUID();
-      // On first submission, inspect locally but wait for an explicit admin
-      // choice before spending a model call on an incomplete request.
+      // On first submission, inspect any attachments locally and wait for an explicit
+      // Platform Admin review (approve for evaluation or decline) before spending AI tokens.
       if (!input.requestedBy) {
         const submitted = await database.query.productRequests.findFirst({
           where: eq(productRequests.id, input.requestId),
           with: { attachments: { orderBy: [asc(productRequestAttachments.createdAt), asc(productRequestAttachments.id)] } },
         });
-        if (submitted?.status === 'submitted' && submitted.attachments.length && checkAiPolicy(submitted.answers).allowed) {
-          await reviewFiles(submitted.attachments, true);
+        if (submitted?.status === 'submitted' && checkAiPolicy(submitted.answers).allowed) {
+          if (submitted.attachments.length) {
+            await reviewFiles(submitted.attachments, true);
+          }
           return { ok: false, reason: 'awaiting-ai-review' };
         }
       }
