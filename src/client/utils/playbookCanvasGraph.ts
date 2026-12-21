@@ -13,6 +13,16 @@ export type PlaybookFlowNodeData = {
   parallel?: boolean;
   /** The author's name for the step. */
   title?: string;
+  /** Small chips drawn on the step, such as live counts. Only the dashboard canvas sets them. */
+  badges?: PlaybookNodeBadge[];
+};
+
+/** A chip drawn on a step. The tone picks its colour and whether it pulses. */
+export type PlaybookNodeBadge = {
+  key: string;
+  text: string;
+  tone: 'active' | 'waiting' | 'danger';
+  title?: string;
 };
 
 export type PlaybookFlowNode = {

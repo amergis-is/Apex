@@ -72,7 +72,7 @@ describe('playbook part 2', () => {
       link: null,
       read: false,
       createdAt: '2026-10-26T00:00:00.000Z',
-    })).resolves.toBeUndefined();
+    })).resolves.toBe('failed');
   });
 
   it('fails an all join when one arm fails and keeps an atLeast join', () => {
@@ -233,10 +233,14 @@ describe('playbook part 2', () => {
   it('refuses a graph whose maximum iterations exceed the agent cap', () => {
     expect(() => assertGraphWithinGuards({
       nodes: [
-        { id: 'loop', stepType: 'foreach', config: { items: [], maxIterations: 11 } },
-        { id: 'agent', stepType: 'cursor-agent', config: {} },
+        { id: 'gate', stepType: 'approval-gate', config: { title: 'Approve' } },
+        { id: 'loop', stepType: 'foreach', config: { items: [], maxIterations: 21 } },
+        { id: 'agent', stepType: 'cursor-agent', config: { prompt: 'Check it' } },
       ],
-      edges: [{ from: 'loop', to: 'agent' }],
+      edges: [
+        { from: 'gate', to: 'loop' },
+        { from: 'loop', to: 'agent' },
+      ],
     })).toThrow(/agent steps/);
   });
 });

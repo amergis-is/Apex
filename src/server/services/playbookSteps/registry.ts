@@ -25,6 +25,7 @@ import {
   PLAYBOOK_GATE_NOTE_MAX,
   PLAYBOOK_MAX_OUTCOMES,
   PLAYBOOK_OUTCOME_PATTERN,
+  NOTIFY_TEAMS_RESULTS,
   PLAYBOOK_STEP_SIDE_EFFECTS,
 } from '../../../shared/types/playbook';
 import type {
@@ -93,6 +94,10 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   // Optional for immutable Phase 0 history; every newly published graph is checked separately.
   mcpProfile: z.enum(['repository-read-only']).optional().describe(
     'Read-only repository and network access; no external writes or deployment.'
+  ),
+  // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
+  allowExternalWrites: z.boolean().optional().describe(
+    'When true, every path into this step must cross an approval gate.'
   ),
   // The outer bound is the longest an interactive task may wait. An autonomous task is held to
   // CURSOR_AGENT_DEADLINE_MS by `resolveDeadlineMs` and by the publish check, which both know the
@@ -166,6 +171,9 @@ const NOTIFY_INPUT_SCHEMA = z.object({
   body: z.string().optional(),
   link: z.string().optional(),
   recipientUserId: z.string().optional(),
+  recipientKind: z.enum(['initiator', 'owner', 'user', 'group']).optional(),
+  groupName: z.string().min(1).optional(),
+  channels: z.array(z.enum(['in_app', 'teams'])).optional(),
 });
 
 const NOTIFY_OUTPUT_SCHEMA = z.object({
@@ -173,6 +181,18 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
   // Required on the way out even though the config may omit it: by the time the step completes the
   // run initiator has been resolved, and "who was told" is the only thing this output is for.
   recipientUserId: z.string(),
+  // One entry per recipient. The top-level fields above repeat the first entry for older readers.
+  // Optional because outputs written before group recipients existed have no list.
+  deliveries: z
+    .array(
+      z.object({
+        recipientUserId: z.string(),
+        notificationId: z.string(),
+        teamsRequested: z.boolean(),
+        teamsResult: z.enum(NOTIFY_TEAMS_RESULTS).optional(),
+      })
+    )
+    .optional(),
 });
 
 const INGEST_ARTIFACT_INPUT_SCHEMA = z.object({
@@ -331,6 +351,16 @@ const UNTIL_INPUT_SCHEMA = LOOP_INPUT_SCHEMA.extend({
   iteration: z.number().int().nonnegative(),
 });
 
+const LOOP_END_INPUT_SCHEMA = z.object({
+  loopStartId: z.string().min(1),
+  iterations: z.number().int().nonnegative().optional(),
+});
+
+const LOOP_END_OUTPUT_SCHEMA = z.object({
+  loopStartId: z.string().min(1),
+  iterations: z.number().int().nonnegative(),
+});
+
 const LOOP_OUTPUT_SCHEMA = z.object({
   iterations: z.number().int().nonnegative(),
   /** False once an until condition is met. Absent on foreach, which uses `iterations`. */
@@ -395,6 +425,19 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     suspendReason: 'agent_run',
     isAgentStep: true,
     // Hands work to Cursor, which Apex does not own and cannot roll back.
+    sideEffect: 'leaves-apex',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
+    outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
+  },
+  {
+    stepType: 'interactive-agent',
+    schemaVersion: 1,
+    canSuspend: true,
+    defaultDeadlineMs: INTERVIEW_DEADLINE_MS,
+    deadlineOverridable: true,
+    suspendReason: 'interactive_agent',
+    isAgentStep: true,
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
@@ -525,6 +568,16 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     requiredPermissions: ['playbooks:run'],
     inputSchema: UNTIL_INPUT_SCHEMA,
     outputSchema: LOOP_OUTPUT_SCHEMA,
+  },
+  {
+    stepType: 'loop-end',
+    schemaVersion: 1,
+    canSuspend: false,
+    isAgentStep: false,
+    sideEffect: 'read',
+    requiredPermissions: ['playbooks:run'],
+    inputSchema: LOOP_END_INPUT_SCHEMA,
+    outputSchema: LOOP_END_OUTPUT_SCHEMA,
   },
   {
     stepType: 'build',
@@ -744,7 +797,10 @@ export function resolveDeadlineMs(
   }
 
   // An Agent task whose Skill is interactive waits for a person, like an interview does.
-  const waitsForPerson = stepType === 'interview' || (stepType === 'cursor-agent' && options.interactive === true);
+  const waitsForPerson =
+    stepType === 'interview'
+    || stepType === 'interactive-agent'
+    || (stepType === 'cursor-agent' && options.interactive === true);
   const defaultMs = waitsForPerson ? INTERVIEW_DEADLINE_MS : descriptor.defaultDeadlineMs;
 
   if (overrideMs === undefined) return defaultMs;
@@ -765,7 +821,7 @@ export function resolveDeadlineMs(
   if (!waitsForPerson && (stepType === 'cursor-agent' || stepType === 'cloud-agent') && overrideMs > descriptor.defaultDeadlineMs) {
     throw new PlaybookStepTypeError(
       stepType === 'cursor-agent'
-        ? 'An autonomous Agent task may shorten its 60-minute limit but not exceed it. Use an interactive Skill for a longer wait.'
+        ? 'An autonomous Agent task may shorten its 60-minute limit but not exceed it. Use an Interactive agent step for a longer wait.'
         : `Deadline override for step type "${stepType}" may shorten the derived default but not exceed it.`
     );
   }
@@ -806,6 +862,7 @@ export function suspendReasonForStep(
 
 /** True for an Agent task row that is a chat with an assignee rather than an autonomous run. */
 export function isInteractiveAgentTaskRow(stepType: string, outputInline: unknown): boolean {
+  if (stepType === 'interactive-agent') return true;
   return stepType === 'cursor-agent' && isInteractiveTaskDraft(outputInline);
 }
 
@@ -882,6 +939,7 @@ export function validateStepTypeRegistry(
 ): void {
   const expected = [
     'cursor-agent',
+    'interactive-agent',
     'approval-gate',
     'notify',
     'connector',
@@ -893,6 +951,7 @@ export function validateStepTypeRegistry(
     'join',
     'foreach',
     'until',
+    'loop-end',
     'build',
   ];
   const missing = expected.filter((stepType) => !registry.has(stepType));

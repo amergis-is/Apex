@@ -6,6 +6,7 @@ import {
   playbookStepRuns,
 } from '../db/schema';
 import { closeInteractiveThreads } from './playbookSteps/agentTaskChat';
+import { drainQueuedRunsAfterTerminal } from './playbookRunService';
 import { getUserPermissions } from './rbacService';
 import * as playbookEngine from './playbookEngine';
 import type {
@@ -62,6 +63,7 @@ interface ActionDependencies {
   getUserPermissions(userId: string, project: string): Promise<Set<string>>;
   cancelEngine(input: PlaybookCancelInput): Promise<void>;
   cancelRows(runId: string): Promise<boolean>;
+  drainAfterTerminal(project: string): void;
   prepareRetry(runId: string, stepRunId: string): Promise<boolean>;
   retryEngine(input: PlaybookRetryInput): Promise<playbookEngine.EngineOutcome>;
   restoreRetryable(runId: string, stepRunId: string, reason: string): Promise<void>;
@@ -122,9 +124,12 @@ async function cancelRows(runId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const moved = await tx
       .update(playbookRuns)
-      .set({ status: 'cancelled', completedAt: nowIso(), updatedAt: nowIso() })
+      .set({ status: 'cancelled', queuedAt: null, completedAt: nowIso(), updatedAt: nowIso() })
       .where(
-        and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended']))
+        and(
+          eq(playbookRuns.id, runId),
+          inArray(playbookRuns.status, ['queued', 'running', 'suspended'])
+        )
       )
       .returning({ id: playbookRuns.id });
     if (moved.length === 0) return false;
@@ -230,6 +235,7 @@ const productionDependencies: ActionDependencies = {
   getUserPermissions,
   cancelEngine: playbookEngine.cancel,
   cancelRows,
+  drainAfterTerminal: drainQueuedRunsAfterTerminal,
   prepareRetry,
   retryEngine: playbookEngine.retry,
   restoreRetryable,
@@ -259,7 +265,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
       if (context.status === 'cancelled') {
         return { runId: context.runId, status: 'cancelled', outcome: 'already-cancelled' };
       }
-      if (!['running', 'suspended'].includes(context.status)) {
+      if (!['queued', 'running', 'suspended'].includes(context.status)) {
         throw new PlaybookRunActionConflictError(
           `A ${context.status} Playbook run cannot be cancelled.`
         );
@@ -276,6 +282,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
       if (!(await dependencies.cancelRows(context.runId))) {
         throw new PlaybookRunActionConflictError('The run changed before cancellation completed.');
       }
+      dependencies.drainAfterTerminal(context.project);
       await closeInteractiveThreads(context.steps);
 
       console.info('playbook.run.cancelled', {

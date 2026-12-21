@@ -1,4 +1,6 @@
 import * as azdev from 'azure-devops-node-api';
+import { adoAuthorizationHeader } from './adoAuthProvider';
+import { adoConnection } from './adoConnection';
 import { BuildQueryOrder, BuildStatus } from 'azure-devops-node-api/interfaces/BuildInterfaces';
 import { and, asc, gte, inArray, lte } from 'drizzle-orm';
 import { inflateRaw } from 'zlib';
@@ -142,19 +144,12 @@ async function extractSummaryJson(zip: Buffer): Promise<string | null> {
   return extractJsonFromZip(zip, 'eslint-summary.json');
 }
 
-function getAdoPat(): string {
-  const pat = process.env.ADO_PAT?.trim();
-  if (!pat) throw new Error('ADO_PAT must be configured to load ESLint burn-down data');
-  return pat;
-}
-
-function getAdoConnection(): azdev.WebApi {
+async function getAdoConnection(): Promise<azdev.WebApi> {
   const orgUrl = process.env.ADO_ORG?.trim();
-  const pat = getAdoPat();
   if (!orgUrl) {
     throw new Error('ADO_ORG must be configured to load ESLint burn-down data');
   }
-  return new azdev.WebApi(orgUrl, azdev.getPersonalAccessTokenHandler(pat), { socketTimeout: 120000 });
+  return adoConnection(orgUrl, { socketTimeout: 120000 });
 }
 
 interface ArtifactResource {
@@ -170,7 +165,7 @@ async function downloadArtifactZip(
   buildId: number,
   artifactName: string,
 ): Promise<Buffer | null> {
-  const auth = `Basic ${Buffer.from(`:${getAdoPat()}`).toString('base64')}`;
+  const auth = await adoAuthorizationHeader();
 
   try {
     const meta = (await buildApi.getArtifact(project, buildId, artifactName)) as {
@@ -397,7 +392,7 @@ export async function syncRecentEslintBurnDownSnapshots(
   const maxTime = new Date();
   const minTime = new Date(maxTime.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
 
-  const connection = getAdoConnection();
+  const connection = await getAdoConnection();
   const buildApi = await connection.getBuildApi();
   const definition = await resolveBuildDefinition(buildApi, ESLINT_BUILD_PROJECT, ESLINT_BUILD_DEFINITION);
 
@@ -449,7 +444,7 @@ export async function getMaxViewEslintBurnDown(from: string, to: string): Promis
   let builds: Array<{ id?: number; buildNumber?: string; finishTime?: Date; result?: number }> = [];
 
   try {
-    const connection = getAdoConnection();
+    const connection = await getAdoConnection();
     const buildApi = await connection.getBuildApi();
     const definition = await resolveBuildDefinition(buildApi, ESLINT_BUILD_PROJECT, ESLINT_BUILD_DEFINITION);
     definitionName = definition.name;

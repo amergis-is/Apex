@@ -3889,7 +3889,7 @@ async function eagerPushDevSession(
 
   // Push branch to remote
   try {
-    const remote = resolveGitRemote(
+    const remote = await resolveGitRemote(
       kickoff.skillProvider ?? 'ado',
       kickoff.project,
       kickoff.repo

@@ -1,0 +1,15 @@
+.banner {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  background: var(--bg-secondary);
+}
+
+.banner h2 {
+  margin: 0 0 0.4rem;
+}
+
+.banner p {
+  margin: 0;
+}

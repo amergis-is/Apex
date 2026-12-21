@@ -621,6 +621,38 @@ describe('durable interactive turn contracts', () => {
     expect(isDurableInteractiveTurnSpecification(candidate)).toBe(false);
   });
 
+  it('accepts a playbook-step turn with a valid playbookAgentPolicy and rejects an invalid one', () => {
+    const validPolicy = {
+      schemaVersion: 1,
+      resolverVersion: 1,
+      executionProfile: 'repository-read-only',
+      capabilities: ['repository-read'],
+      skill: { path: '.cursor/skills/app-knowledge/SKILL.md', sha256: SHA256 },
+      mcpServers: [],
+      localAgent: { cwdMode: 'scratch', allowBuiltinWrites: false, customTools: 'native-read-only' },
+      enforcement: 'enforce',
+      resolvedAt: '2026-09-23T15:00:00.000Z',
+    };
+    expect(
+      isDurableInteractiveTurnSpecification({
+        ...validSpecification,
+        workflowClass: 'playbook-step',
+        interactiveClass: 'agentic',
+        deadlines: { ...validSpecification.deadlines, absoluteTurnMs: 1_200_000 },
+        playbookAgentPolicy: validPolicy,
+      }),
+    ).toBe(true);
+    expect(
+      isDurableInteractiveTurnSpecification({
+        ...validSpecification,
+        workflowClass: 'playbook-step',
+        interactiveClass: 'agentic',
+        deadlines: { ...validSpecification.deadlines, absoluteTurnMs: 1_200_000 },
+        playbookAgentPolicy: { bad: true },
+      }),
+    ).toBe(false);
+  });
+
   it('accepts a matching interactive dispatch', () => {
     expect(isInteractiveDispatchOutboxPayload(validDispatch)).toBe(true);
   });

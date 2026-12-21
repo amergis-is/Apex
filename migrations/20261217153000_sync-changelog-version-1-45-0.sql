@@ -1,4 +1,4 @@
--- Up Migration
+-- Up Migration: sync in-app changelog banner to 1.45.0
 
 INSERT INTO app_settings (key, value, updated_by, updated_at)
 VALUES ('current_changelog_version', '1.45.0', 'system-migration', NOW())
@@ -12,7 +12,7 @@ SET
 
 UPDATE app_settings
 SET
-  value = '1.44.0',
+  value = '1.44.1',
   updated_by = 'system-migration',
   updated_at = NOW()
 WHERE key = 'current_changelog_version'

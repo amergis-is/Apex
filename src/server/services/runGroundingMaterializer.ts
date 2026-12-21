@@ -385,7 +385,7 @@ export function createRunGroundingMaterializer(
 
     const reuseStartedAt = now();
     try {
-      const remote = resolveRemote(
+      const remote = await resolveRemote(
         identity.provider,
         identity.project,
         identity.repo,

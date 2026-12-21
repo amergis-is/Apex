@@ -97,7 +97,7 @@ const QaLabView = lazy(() => import('./components/QaLabView').then(m => ({ defau
 const DesignModuleView = lazy(() => import('./components/DesignModuleView'));
 const PlaybookStatusView = lazy(() => import('./components/PlaybookStatusView'));
 const PlaybookCanvasPage = lazy(() => import('./components/PlaybookCanvasPage'));
-const PlaybookLiveRunPage = lazy(() => import('./components/PlaybookLiveRunPage'));
+const PlaybookRunConsolePage = lazy(() => import('./components/PlaybookRunConsolePage'));
 const PlaybooksManagePage = lazy(() => import('./components/PlaybooksManagePage'));
 const ProjectSkillLibraryPage = lazy(() => import('./components/ProjectSkillLibraryPage'));
 const PlaybookDashboardPage = lazy(() => import('./components/PlaybookDashboardPage'));
@@ -1603,7 +1603,7 @@ function App() {
                   }
                   if (segments[0] === 'playbooks' && segments[1] === 'runs' && segments[2]) {
                     return (
-                      <PlaybookLiveRunPage
+                      <PlaybookRunConsolePage
                         project={selectedProject}
                         runId={segments[2]}
                       />

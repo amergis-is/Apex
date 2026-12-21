@@ -81,6 +81,7 @@ import { ReviewCommentSidebar } from './ReviewCommentSidebar';
 import { BacklogViewer } from './BacklogViewer';
 import { ApexMaterializeModal } from './ApexMaterializeModal';
 import { CreateAdoItemsModal } from './CreateAdoItemsModal';
+import { PlaybookAutomatePill } from './PlaybookAutomatePill';
 import { ApexFixRunningBanner } from './ApexFixRunningBanner';
 import type { PrdStatus, PrdValidationBaseline, TestCaseCoverageSummary, Prd } from '../../shared/types/interview';
 import { effortLabel } from '../../shared/utils/effort';
@@ -3289,6 +3290,13 @@ export const PrdReviewView: React.FC = () => {
             {activeTab === 'backlog' && (
               <div className={styles.previewWithSidebar}>
                 <div className={styles.backlogView}>
+                  {prd.status === 'approved' && (
+                    <PlaybookAutomatePill
+                      module="prd"
+                      label="Automate post-PRD setup"
+                      data-testid="prd-review-automate-pill"
+                    />
+                  )}
                   {workBoardEnabled && (isSuperAdmin || can('work-board:manage')) && !!prd.backlogJson && prd.status === 'approved' && (
                     <ApexMaterializeModalTrigger
                       project={prd.project || selectedProject || 'Apex'}

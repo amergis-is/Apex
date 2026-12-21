@@ -13,6 +13,7 @@
  */
 import { executeApprovalGateStep } from './approvalGateAdapter';
 import { executeCursorAgentStep } from './cursorAgentAdapter';
+import { executeInteractiveAgentStep } from './agentTaskChat';
 import { executeNotifyStep } from './notifyAdapter';
 import { executeIngestArtifactStep } from './ingestArtifactAdapter';
 import { executeBranchStep } from './branchAdapter';
@@ -20,7 +21,7 @@ import { executeInterviewStep } from './interviewAdapter';
 import { executeApexActionStep } from './apexActionAdapter';
 import { executeCloudAgentStep } from './cloudAgentAdapter';
 import { executeJoinStep } from './joinAdapter';
-import { executeForeachStep, executeUntilStep } from './loopAdapters';
+import { executeForeachStep, executeLoopEndStep, executeUntilStep } from './loopAdapters';
 import { executeBuildStep } from './buildAdapter';
 import { executeConnectorStep } from './connectorAdapter';
 import { getUserPermissions } from '../rbacService';
@@ -38,6 +39,7 @@ import {
 
 const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   'cursor-agent': executeCursorAgentStep,
+  'interactive-agent': executeInteractiveAgentStep,
   'approval-gate': executeApprovalGateStep,
   notify: executeNotifyStep,
   connector: executeConnectorStep,
@@ -49,6 +51,7 @@ const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   join: executeJoinStep,
   foreach: executeForeachStep,
   until: executeUntilStep,
+  'loop-end': executeLoopEndStep,
   build: executeBuildStep,
 };
 

@@ -4,6 +4,8 @@
  * Comments a Playbook posts come from this identity. A comment trigger skips them, so a run that
  * comments on its own work item does not start another run.
  */
+import { adoAuthorizationHeader } from './adoAuthProvider';
+
 const CACHE_MS = 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -23,13 +25,14 @@ export function clearAdoServiceIdentityCache(): void {
 export async function adoServiceIdentity(now = Date.now()): Promise<AdoIdentity> {
   if (cached && now - cached.at < CACHE_MS) return cached.identity;
   const organizationUrl = (process.env.ADO_ORG ?? '').trim().replace(/\/+$/, '');
-  const pat = (process.env.ADO_PAT ?? '').trim();
-  if (!organizationUrl || !pat) {
-    throw new Error('Azure DevOps is not configured on this server (ADO_ORG and ADO_PAT).');
+  if (!organizationUrl) {
+    throw new Error('Azure DevOps is not configured on this server (ADO_ORG).');
   }
+  // Whichever identity the auth mode selects is the one this reports, so the loop guard tracks it.
+  const authorization = await adoAuthorizationHeader();
   const response = await fetch(`${organizationUrl}/_apis/connectionData`, {
     headers: {
-      Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+      Authorization: authorization,
       Accept: 'application/json',
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

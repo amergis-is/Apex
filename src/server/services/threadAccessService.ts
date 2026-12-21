@@ -1,6 +1,6 @@
 import { eq, or } from 'drizzle-orm';
 import { db } from '../db/drizzle';
-import { adrs, designDocs, interviews, prds } from '../db/schema';
+import { adrs, agentRuns, designDocs, interviews, playbookRuns, playbookStepRuns, prds } from '../db/schema';
 import type { ChatThread } from '../../shared/types/chat';
 import { loadFullThread } from './chatThreadRepository';
 import { getThread } from './chatAgentService';
@@ -78,6 +78,26 @@ async function findThreadLink(threadId: string): Promise<ThreadLink | null> {
   return null;
 }
 
+async function findPlaybookStepThreadProject(threadId: string): Promise<string | null> {
+  if (typeof db.select !== 'function') return null;
+  const [byResume] = await db
+    .select({ project: playbookRuns.project })
+    .from(playbookStepRuns)
+    .innerJoin(playbookRuns, eq(playbookStepRuns.runId, playbookRuns.id))
+    .where(eq(playbookStepRuns.resumeToken, threadId))
+    .limit(1);
+  if (byResume?.project) return byResume.project;
+
+  const [byAgentRun] = await db
+    .select({ project: playbookRuns.project })
+    .from(agentRuns)
+    .innerJoin(playbookStepRuns, eq(playbookStepRuns.agentRunId, agentRuns.id))
+    .innerJoin(playbookRuns, eq(playbookStepRuns.runId, playbookRuns.id))
+    .where(eq(agentRuns.threadId, threadId))
+    .limit(1);
+  return byAgentRun?.project ?? null;
+}
+
 /**
  * Who may see a build intake: the requester, a Project Admin of the build's
  * project, or a Platform Admin. The build-intake write rule uses the same check.
@@ -126,7 +146,16 @@ export async function resolveThreadAccess(
   }
 
   const link = await findThreadLink(threadId);
-  if (!link) return null;
+  if (!link) {
+    const playbookProject = await findPlaybookStepThreadProject(threadId);
+    if (playbookProject) {
+      const projectPerms = await getUserPermissions(userId, playbookProject);
+      if (projectPerms.has('playbooks:view')) {
+        return { access: 'read', thread };
+      }
+    }
+    return null;
+  }
 
   if ((link.kind === 'adr' || link.kind === 'adr_assistant') && perms.has('adr:view')) {
     return { access: 'read', thread };

@@ -8,7 +8,7 @@
  * a USD cost figure. Falls back to 0 when the model has no pricing entry.
  */
 import { db } from '../db/drizzle';
-import { adrs, aiPricing, aiUsageEvents, designDocs, interviews, prds } from '../db/schema';
+import { adrs, agentRuns, aiPricing, aiUsageEvents, designDocs, interviews, playbookStepRuns, prds } from '../db/schema';
 import { and, desc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 import type {
   RecordUsageInput,
@@ -108,6 +108,16 @@ export async function resolveUsageEntityFromThread(
     columns: { id: true },
   });
   if (doc) return { entityType: 'design-doc', entityId: doc.id };
+
+  if (playbookStepRuns && agentRuns) {
+    const [playbookStep] = await db
+      .select({ runId: playbookStepRuns.runId })
+      .from(playbookStepRuns)
+      .innerJoin(agentRuns, eq(playbookStepRuns.agentRunId, agentRuns.id))
+      .where(eq(agentRuns.threadId, threadId))
+      .limit(1);
+    if (playbookStep) return { entityType: 'playbook-run', entityId: playbookStep.runId };
+  }
 
   return null;
 }

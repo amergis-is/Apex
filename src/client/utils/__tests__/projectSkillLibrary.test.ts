@@ -30,17 +30,16 @@ function skill(name: string): ProjectSkillLibraryItem {
 }
 
 describe('project skill library helpers', () => {
-  it('turns a title into a skill name and markdown with no output kind', () => {
+  it('turns a title into a skill name and markdown with no skill-type or output-kind', () => {
     expect(skillNameFromTitle(' Incident Notes! ')).toBe('incident-notes');
     const built = buildProjectSkillMarkdown({
       title: 'Incident Notes',
       description: 'Look up an outage',
-      skillType: 'autonomous',
       body: 'Read the catalog.',
     });
     expect(built.name).toBe('incident-notes');
     expect(built.content).toContain('name: incident-notes');
-    expect(built.content).toContain('skill-type: autonomous');
+    expect(built.content).not.toContain('skill-type');
     expect(built.content).not.toContain('output-kind');
     expect(built.content).toContain('Read the catalog.');
     expect(skillInstructions(built.content)).toBe('Read the catalog.');

@@ -8,6 +8,7 @@ import type {
 } from '../../shared/types/chat';
 import type { CursorModelParam, EffortLevel } from '../../shared/types/effort';
 import type { InteractiveWorkflowClass } from '../../shared/types/interactiveWorkflow';
+import type { PlaybookAgentRunPolicy } from '../../shared/types/playbookExecutionCapability';
 import type { FrozenBrainstormArtifact } from '../../shared/types/brainstormArtifact';
 import { skillNameFromPath, skillPathCandidates } from '../../shared/skillPaths';
 import { BRAINSTORM_COLLABORATOR_INSTRUCTIONS } from './brainstormCollaboratorInstructions';
@@ -161,6 +162,9 @@ function sessionInstructions(
   thread: ChatThread,
   workflowClass: InteractiveWorkflowClass,
 ): string[] {
+  if (workflowClass === 'playbook-step') {
+    return [];
+  }
   if (thread.kickoff.assistantType === 'mcp-server') {
     return [
       ...mcpServerChatInstructions(thread.kickoff.pillLabel ?? 'MCP server'),
@@ -214,6 +218,18 @@ export type AdmitDurableInteractiveTurnInput = Readonly<{
   harness?: FrozenHarnessSpec;
   /** Optional area key context (e.g. PRD, brainstorm artifact, interview brief) for bounded recreation handoff. */
   areaKeyContext?: string | null;
+  /** Optional prompt override sent to the model while keeping `text` as the stored user message. */
+  promptOverride?: string;
+  /** Optional pinned skill bytes supplied directly by a Playbook step, bypassing catalog lookup. */
+  frozenSkillOverride?: Readonly<{
+    name: string;
+    path: string;
+    sha256: string;
+    content: string;
+    companions?: ReadonlyArray<{ path: string; content: string }>;
+  }>;
+  /** Playbook step execution capability policy frozen on App Service. */
+  playbookAgentPolicy?: PlaybookAgentRunPolicy;
 }>;
 
 export type RetryDurableInteractiveTurnInput = Readonly<{
@@ -1026,6 +1042,7 @@ export function workflowUsesMaxview(
   switch (workflowClass) {
     case 'adr':
     case 'brainstorm':
+    case 'playbook-step':
       return false;
     case 'interview':
     case 'home-chat':
@@ -1054,6 +1071,7 @@ export function workflowAllowsRepositorySearch(
     case 'home-chat':
     case 'ask-apex':
     case 'assistant':
+    case 'playbook-step':
       return true;
     default: {
       const unhandled: never = workflowClass;
@@ -1760,8 +1778,12 @@ export function createDurableInteractiveTurnService(
         void lookup.catch(() => undefined);
       }
       const config = await configLookup;
-      const skill =
-        initiallySelectedSkill && !input.turnSkill
+      const skill = input.frozenSkillOverride
+        ? {
+            name: input.frozenSkillOverride.name,
+            path: input.frozenSkillOverride.path,
+          }
+        : initiallySelectedSkill && !input.turnSkill
           ? {
               ...initiallySelectedSkill,
               name:
@@ -1770,12 +1792,14 @@ export function createDurableInteractiveTurnService(
                 initiallySelectedSkill.name,
             }
           : initiallySelectedSkill;
-      const registration = skillRegistration(
-        thread,
-        skill,
-        config,
-        deps.builtInSkillRoots,
-      );
+      const registration = input.frozenSkillOverride
+        ? 'project'
+        : skillRegistration(
+            thread,
+            skill,
+            config,
+            deps.builtInSkillRoots,
+          );
       if (registration === 'unknown') throw unavailableSkill();
       if (isStdioMcp(thread.kickoff.mcpPill) && !thread.kickoff.webResearchEnabled) {
         throw new DurableInteractiveTurnError(
@@ -1802,13 +1826,22 @@ export function createDurableInteractiveTurnService(
             input.toolGrant,
             maxviewEnabled,
           );
-      const classification = classifyInteractiveTurn({
+      const rawClassification = classifyInteractiveTurn({
         effort: plainWorkItemChat
           ? null
           : (thread.kickoff.effort as EffortLevel | undefined) ?? null,
         skillPath: plainWorkItemChat ? null : skill?.path ?? null,
         capabilityMetadata: metadata,
       });
+      const classification =
+        input.workflowClass === 'playbook-step'
+          ? {
+              interactiveClass: 'agentic' as const,
+              reasons: rawClassification.reasons.includes('playbook-step')
+                ? rawClassification.reasons
+                : [...rawClassification.reasons, 'playbook-step'],
+            }
+          : rawClassification;
       const skillNeedsRepository = classHasCapability(
         classification.reasons,
         'workspace',
@@ -1821,9 +1854,15 @@ export function createDurableInteractiveTurnService(
         ? null
         : await referenceSourcesLookup;
       const linkedContext = await linkedContextLookup;
+      const companionContext = input.frozenSkillOverride?.companions?.length
+        ? input.frozenSkillOverride.companions
+            .map((companion) => `# Companion file: ${companion.path}\n${companion.content}`)
+            .join('\n\n')
+        : null;
       const turnInternalContext =
         [
           input.internalContext?.trim(),
+          companionContext,
           linkedContext ? `${LINKED_CONTEXT_NOTE}\n\n${linkedContext.trim()}` : null,
           referenceSources?.instructions,
         ]
@@ -1835,9 +1874,14 @@ export function createDurableInteractiveTurnService(
       // for Technical. Keeping these turns ungrounded also keeps the worker's
       // workspace, and so its warm agent, the same across the product phase.
       const requiresRepositoryPreparation =
-        skillNeedsRepository &&
-        !groundInBackground &&
-        input.workflowClass !== 'brainstorm';
+        input.workflowClass === 'playbook-step'
+          ? Boolean(thread.kickoff.repo) &&
+            (input.playbookAgentPolicy
+              ? input.playbookAgentPolicy.capabilities.includes('repository-read')
+              : skillNeedsRepository)
+          : skillNeedsRepository &&
+            !groundInBackground &&
+            input.workflowClass !== 'brainstorm';
       // An MCP connection chat answers from that server alone.
       const skipRepositoryGrounding =
         thread.kickoff.assistantType === 'mcp-server';
@@ -1931,20 +1975,22 @@ export function createDurableInteractiveTurnService(
         grounding && deps.loadRepositoryContext
           ? await deps.loadRepositoryContext(grounding).catch(() => null)
           : null;
-      const promptText = guidedInterview
-        ? wrapGuidedInterviewPrompt(
-            buildGuidedInterviewTurnPrompt(
-              thread.messages,
-              input.text,
-              guidedInterview.turn,
-            ),
-            guidedInterview.phase,
-            await readInterviewBaBrief(async () =>
-              repositoryContext?.contextContent ??
-              deps.loadInterviewContext(thread),
-            ),
-          )
-        : input.text;
+      const promptText = input.promptOverride !== undefined
+        ? input.promptOverride
+        : guidedInterview
+          ? wrapGuidedInterviewPrompt(
+              buildGuidedInterviewTurnPrompt(
+                thread.messages,
+                input.text,
+                guidedInterview.turn,
+              ),
+              guidedInterview.phase,
+              await readInterviewBaBrief(async () =>
+                repositoryContext?.contextContent ??
+                deps.loadInterviewContext(thread),
+              ),
+            )
+          : input.text;
       const repositoryContextPack = repositoryContext && !productPhaseInterview
         ? buildRepositoryContextPack({
             project: thread.kickoff.project,
@@ -1971,33 +2017,41 @@ export function createDurableInteractiveTurnService(
       );
       const model = modelChoice.model;
       const resolvedEffort: EffortLevel | null = modelChoice.effort ?? null;
-      const loadedSkill = skill
-        ? await deps.loadSkill({
-            thread,
-            skill,
-            grounding,
-            registration: registration ?? 'unknown',
-            builtInRoots: deps.builtInSkillRoots,
-            readBranchTip: groundInBackground,
-          })
-        : null;
-      if (skill && !loadedSkill) {
-        throw new DurableInteractiveTurnError(
-          'INTERACTIVE_V2_SKILL_UNAVAILABLE',
-          422,
-        );
-      }
-      const frozenSkill =
-        skill && loadedSkill
-          ? {
-              name: skill.name,
-              path: normalizePath(loadedSkill.path),
-              sha256: createHash('sha256')
-                .update(loadedSkill.content, 'utf8')
-                .digest('hex'),
-              content: loadedSkill.content,
+      const frozenSkill = input.frozenSkillOverride
+        ? {
+            name: input.frozenSkillOverride.name,
+            path: normalizePath(input.frozenSkillOverride.path),
+            sha256: input.frozenSkillOverride.sha256,
+            content: input.frozenSkillOverride.content,
+          }
+        : await (async () => {
+            const loadedSkill = skill
+              ? await deps.loadSkill({
+                  thread,
+                  skill,
+                  grounding,
+                  registration: registration ?? 'unknown',
+                  builtInRoots: deps.builtInSkillRoots,
+                  readBranchTip: groundInBackground,
+                })
+              : null;
+            if (skill && !loadedSkill) {
+              throw new DurableInteractiveTurnError(
+                'INTERACTIVE_V2_SKILL_UNAVAILABLE',
+                422,
+              );
             }
-          : null;
+            return skill && loadedSkill
+              ? {
+                  name: skill.name,
+                  path: normalizePath(loadedSkill.path),
+                  sha256: createHash('sha256')
+                    .update(loadedSkill.content, 'utf8')
+                    .digest('hex'),
+                  content: loadedSkill.content,
+                }
+              : null;
+          })();
       const deadlines = deps.resolveDeadlines({
         interactiveClass: classification.interactiveClass,
         requiresRepositoryPreparation,
@@ -2154,6 +2208,9 @@ export function createDurableInteractiveTurnService(
         ...(input.brainstorm ? { brainstorm: input.brainstorm } : {}),
         ...(referenceSources ? { referenceSources } : {}),
         ...(frozenHarness ? { harness: frozenHarness } : {}),
+        ...(input.playbookAgentPolicy
+          ? { playbookAgentPolicy: input.playbookAgentPolicy }
+          : {}),
       };
       const promptDoneAt = deps.now().getTime();
       const admitted = await deps.repository.admit({

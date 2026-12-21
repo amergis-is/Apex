@@ -22,6 +22,10 @@ import {
   type GuidedInterviewTurn,
   type InterviewRepositoryPhase,
 } from './interview';
+import {
+  isPlaybookAgentRunPolicy,
+  type PlaybookAgentRunPolicy,
+} from './playbookExecutionCapability';
 
 export const DURABLE_INTERACTIVE_SPEC_VERSION = 1 as const;
 
@@ -225,6 +229,8 @@ export type DurableInteractiveTurnSpecification = Readonly<{
   referenceSources?: BrainstormTurnSources;
   /** Shared chat harness specification block resolved on App Service. */
   harness?: FrozenHarnessSpec;
+  /** Playbook step execution capability policy resolved on App Service. */
+  playbookAgentPolicy?: PlaybookAgentRunPolicy;
 }>;
 
 export type InteractiveDispatchOutboxPayload = Readonly<{
@@ -706,7 +712,9 @@ export function isDurableInteractiveTurnSpecification(
     (value.referenceSources === undefined ||
       (value.workflowClass === 'interview' &&
         isBrainstormTurnSources(value.referenceSources))) &&
-    (value.harness === undefined || isFrozenHarnessSpec(value.harness))
+    (value.harness === undefined || isFrozenHarnessSpec(value.harness)) &&
+    (value.playbookAgentPolicy === undefined ||
+      isPlaybookAgentRunPolicy(value.playbookAgentPolicy))
   );
 }
 

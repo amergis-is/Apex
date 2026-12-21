@@ -33,6 +33,32 @@ export function useUnreadCount() {
   });
 }
 
+export interface NotificationGateDecisionResult {
+  decision: 'approved' | 'rejected';
+  outcome: 'recorded' | 'already-decided';
+}
+
+/** Approves or rejects a Playbook gate from the bell. The server also marks the row read. */
+export function useDecideNotificationGate() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    NotificationGateDecisionResult,
+    Error,
+    { notificationId: string; decision: 'approved' | 'rejected' }
+  >({
+    mutationFn: ({ notificationId, decision }) =>
+      apiFetch(`/api/notifications/${notificationId}/playbook-decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+    },
+  });
+}
+
 export function useMarkAsRead() {
   const queryClient = useQueryClient();
   return useMutation<void, Error, string>({

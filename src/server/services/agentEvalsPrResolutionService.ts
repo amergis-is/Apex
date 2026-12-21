@@ -6,6 +6,7 @@
 import https from 'https';
 import type { PrResolutionMetricFileRow, PrResolutionMetricsCategoryBucket, PrResolutionMetricsStats } from '../types/workitem';
 import { AzureDevOpsService } from './azureDevOps';
+import { adoAuthorizationHeaderIfConfigured } from './adoAuthProvider';
 
 const DS_REPO = process.env.MAXVIEW_DS_REPO ?? 'MaxView';
 const DS_PROJECT = process.env.MAXVIEW_DS_PROJECT ?? 'MaxView';
@@ -31,9 +32,8 @@ export const isMetricFilename = (name: string): boolean => {
   return false;
 };
 
-function fetchAdoFile(orgUrl: string, pat: string, path: string): Promise<string> {
+function fetchAdoFile(orgUrl: string, authorization: string, path: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(path);
     const apiUrl = new URL(
       `${orgUrl.replace(/\/$/, '')}/${encodeURIComponent(DS_PROJECT)}/_apis/git/repositories/${encodeURIComponent(DS_REPO)}/items?path=${encodedPath}&api-version=7.1&$format=text`
@@ -42,7 +42,7 @@ function fetchAdoFile(orgUrl: string, pat: string, path: string): Promise<string
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'text/plain' },
+      headers: { Authorization: authorization, Accept: 'text/plain' },
     };
 
     const req = https.request(options, (res) => {
@@ -65,9 +65,8 @@ function fetchAdoFile(orgUrl: string, pat: string, path: string): Promise<string
   });
 }
 
-function fetchAdoTree(orgUrl: string, pat: string, folderPath: string): Promise<string[]> {
+function fetchAdoTree(orgUrl: string, authorization: string, folderPath: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(folderPath);
     const apiUrl = new URL(
       `${orgUrl.replace(/\/$/, '')}/${encodeURIComponent(DS_PROJECT)}/_apis/git/repositories/${encodeURIComponent(DS_REPO)}/items?scopePath=${encodedPath}&recursionLevel=Full&includeContentMetadata=true&api-version=7.1`
@@ -76,7 +75,7 @@ function fetchAdoTree(orgUrl: string, pat: string, folderPath: string): Promise<
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'application/json' },
+      headers: { Authorization: authorization, Accept: 'application/json' },
     };
 
     const req = https.request(options, (res) => {
@@ -305,8 +304,8 @@ async function runPool<T, R>(items: T[], concurrency: number, worker: (item: T) 
  */
 export async function collectMetricRowsFromRepo(): Promise<PrResolutionMetricFileRow[]> {
   const orgUrl = process.env.ADO_ORG;
-  const pat = process.env.ADO_PAT;
-  if (!orgUrl || !pat) {
+  const authorization = await adoAuthorizationHeaderIfConfigured();
+  if (!orgUrl || !authorization) {
     console.warn('[agentEvalsPrResolution] ADO_ORG or ADO_PAT not set');
     return [];
   }
@@ -314,7 +313,7 @@ export async function collectMetricRowsFromRepo(): Promise<PrResolutionMetricFil
   const basePath = normalizeBasePath(process.env.AGENT_EVALS_RUNS_BASE_PATH ?? DEFAULT_RUNS_BASE);
   let childPaths: string[] = [];
   try {
-    childPaths = await fetchAdoTree(orgUrl, pat, basePath);
+    childPaths = await fetchAdoTree(orgUrl, authorization, basePath);
   } catch (e) {
     console.error('[agentEvalsPrResolution] Failed to list runs folder:', (e as Error).message);
     return [];
@@ -330,7 +329,7 @@ export async function collectMetricRowsFromRepo(): Promise<PrResolutionMetricFil
 
   await runPool(pathsArr, FETCH_CONCURRENCY, async (path) => {
     try {
-      const text = await fetchAdoFile(orgUrl, pat, path);
+      const text = await fetchAdoFile(orgUrl, authorization, path);
       const rows = parsePrResolutionMetricsJson(text);
       allRows.push(...rows);
     } catch {

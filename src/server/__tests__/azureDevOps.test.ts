@@ -1,4 +1,5 @@
 import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths } from '../services/azureDevOps';
+import { resetAdoConnectionCache } from '../services/adoConnection';
 import { TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
 import * as azdev from 'azure-devops-node-api';
 import { retryWithBackoff } from '../utils/retry';
@@ -21,6 +22,7 @@ describe('AzureDevOpsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAdoConnectionCache();
     
     // Set up environment variables
     process.env = {
@@ -67,8 +69,10 @@ describe('AzureDevOpsService', () => {
   });
 
   describe('constructor', () => {
-    it('should create service with environment variables', () => {
+    it('should create service with environment variables', async () => {
       const service = new AzureDevOpsService();
+      // The SDK client is built per call, once the credential is resolved.
+      await (service as any).api();
       expect(azdev.WebApi).toHaveBeenCalledWith(
         'https://dev.azure.com/test-org',
         undefined,
