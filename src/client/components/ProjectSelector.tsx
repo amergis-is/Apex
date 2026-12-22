@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useProjects } from '../hooks/useProjects';
+import { useUserFeatureFlag } from '../hooks/useFeatureFlags';
 import {
   useCreateProjectAccessRequests,
   useMyProjectAccessRequests,
@@ -11,6 +12,7 @@ import {
 import { IS_BETA_RELEASE } from '../config/release';
 import { sortByLabel } from '../utils/sortByLabel';
 import { BrandLogo } from './BrandLogo';
+import { RequestAccessFreeTextModal } from './RequestAccessFreeTextModal';
 import { WhatsNewBanner } from './WhatsNewBanner';
 import { UserMenu } from './UserMenu';
 import type { ThemeMode } from '../hooks/useAppShell';
@@ -56,11 +58,30 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
   onLogout,
 }) => {
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+  const [requestSent, setRequestSent] = useState(false);
+  const requestAccessButtonRef = useRef<HTMLButtonElement | null>(null);
   const { data: projects = [], isLoading, isError } = useProjects();
+  const { enabled: freeTextEnabled, isLoading: freeTextFlagLoading } = useUserFeatureFlag('request-access-free-text');
   const sortedProjects = useMemo(
     () => sortByLabel(projects, (project) => project.name),
     [projects],
   );
+
+  const handleOpenRequestModal = () => {
+    setRequestSent(false);
+    setIsRequestModalOpen(true);
+  };
+
+  const handleCloseRequestModal = () => {
+    setIsRequestModalOpen(false);
+    requestAccessButtonRef.current?.focus();
+  };
+
+  const handleRequestSent = () => {
+    setIsRequestModalOpen(false);
+    setRequestSent(true);
+    requestAccessButtonRef.current?.focus();
+  };
 
   return (
     <div className={styles.page}>
@@ -95,9 +116,10 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
           )}
           {!isSuperAdmin && (
             <button
+              ref={requestAccessButtonRef}
               type="button"
               className={styles.requestAccessButton}
-              onClick={() => setIsRequestModalOpen(true)}
+              onClick={handleOpenRequestModal}
               {...{ 'data-testid': 'project-selector-request-access' }}
             >
               Request Access
@@ -105,6 +127,26 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
           )}
         </div>
       </div>
+
+      {requestSent && (
+        <div
+          className={styles.successBanner}
+          role="status"
+          aria-live="polite"
+          {...{ 'data-testid': 'project-request-access-success' }}
+        >
+          <span>Your request was sent.</span>
+          <button
+            type="button"
+            className={styles.successBannerDismiss}
+            onClick={() => setRequestSent(false)}
+            aria-label="Dismiss confirmation"
+            {...{ 'data-testid': 'project-request-access-success-dismiss' }}
+          >
+            &times;
+          </button>
+        </div>
+      )}
 
       {hasUnreadChangelog && onSetShowChangelog && onMarkChangelogAsRead && (
         <>
@@ -162,7 +204,53 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
       )}
 
       {isRequestModalOpen && (
-        <RequestAccessModal onClose={() => setIsRequestModalOpen(false)} {...{ 'data-testid': 'project-request-access-modal' }} />
+        freeTextFlagLoading ? (
+          <div className={styles.modalBackdrop} {...{ 'data-testid': 'project-request-access-modal' }}>
+            <div
+              className={styles.modal}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="request-access-title"
+              {...{ 'data-testid': 'project-request-access-dialog' }}
+            >
+              <div className={styles.modalHeader}>
+                <h2 id="request-access-title" className={styles.modalTitle}>Request Project Access</h2>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  onClick={handleCloseRequestModal}
+                  aria-label="Close request access"
+                  {...{ 'data-testid': 'project-request-access-close' }}
+                >
+                  &times;
+                </button>
+              </div>
+              <div className={styles.loadingState} role="status" aria-live="polite">
+                <div className={styles.spinner} />
+                <span>Loading…</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          // @feature-flag:request-access-free-text start winner=enabled
+          freeTextEnabled ? (
+            // @feature-flag:request-access-free-text enabled-start
+            <RequestAccessFreeTextModal
+              onClose={handleCloseRequestModal}
+              onSent={handleRequestSent}
+              {...{ 'data-testid': 'project-request-access-modal' }}
+            />
+            // @feature-flag:request-access-free-text enabled-end
+          ) : (
+            // @feature-flag:request-access-free-text disabled-start
+            <RequestAccessModal
+              onClose={handleCloseRequestModal}
+              {...{ 'data-testid': 'project-request-access-modal' }}
+            />
+            // @feature-flag:request-access-free-text disabled-end
+          )
+          // @feature-flag:request-access-free-text end
+        )
       )}
     </div>
   );
@@ -199,7 +287,7 @@ const RequestAccessModal: React.FC<RequestAccessModalProps> = ({ onClose, 'data-
 
   const selectedProjects = useWatch({ control, name: 'projects' }) ?? [];
   const pendingRequests = useMemo(() => {
-    return myRequests.filter((request) => request.status === 'pending');
+    return myRequests.filter((request) => request.status === 'pending' && request.project !== null);
   }, [myRequests]);
   const loadError = catalogError instanceof Error ? catalogError.message : 'Could not load requestable projects.';
   const pending = isSubmitting || createRequests.isPending;
