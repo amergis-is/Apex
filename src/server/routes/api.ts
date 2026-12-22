@@ -33,10 +33,13 @@ import {
   listProjectCatalog,
 } from '../services/projectCatalogService';
 import {
+  AccessRequestValidationError,
+  createFreeTextAccessRequest,
   createProjectAccessRequests,
   listCurrentUserAccessRequests,
   listRequestableProjectsForUser,
 } from '../services/projectAccessRequestService';
+import { isValidAccessRequestReason } from '../../shared/accessRequestReason';
 import { getUserProjects } from '../services/adoMembershipService';
 import { isSuperAdminRequest } from '../utils/superAdmin';
 import { getUserEmail } from '../utils/requestUser';
@@ -311,7 +314,52 @@ router.post('/project-access-requests', async (req: Request, res: Response): Pro
   const userId = requireAuthenticatedUserId(req, res);
   if (!userId) return;
 
-  const { projects } = req.body as CreateProjectAccessRequestsRequest;
+  if (isSuperAdminRequest(req)) {
+    res.status(403).json({ error: 'Super admins cannot create project access requests' });
+    return;
+  }
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const hasProjects = body.projects !== undefined;
+  const hasReason = body.reason !== undefined;
+
+  if (hasProjects && hasReason) {
+    res.status(400).json({ error: 'Provide either projects or reason, not both' });
+    return;
+  }
+
+  if (hasReason) {
+    if (typeof body.reason !== 'string' || !isValidAccessRequestReason(body.reason)) {
+      res.status(400).json({ error: 'reason must be between 1 and 500 characters' });
+      return;
+    }
+
+    const freeTextEnabled = await isFeatureEnabled('request-access-free-text', { userId, project: '' });
+    // @feature-flag:request-access-free-text start winner=enabled
+    if (!freeTextEnabled) {
+      // @feature-flag:request-access-free-text disabled-start
+      res.status(404).json({ error: 'Not found' });
+      return;
+      // @feature-flag:request-access-free-text disabled-end
+    }
+
+    // @feature-flag:request-access-free-text enabled-start
+    try {
+      const created = await createFreeTextAccessRequest(userId, body.reason);
+      res.status(201).json({ requests: [created] });
+    } catch (err) {
+      if (err instanceof AccessRequestValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to create project access requests' });
+    }
+    return;
+    // @feature-flag:request-access-free-text enabled-end
+    // @feature-flag:request-access-free-text end
+  }
+
+  const { projects } = body as CreateProjectAccessRequestsRequest;
   if (!isStringArrayOfNonEmptyItems(projects)) {
     res.status(400).json({ error: 'projects must be an array of non-empty strings' });
     return;

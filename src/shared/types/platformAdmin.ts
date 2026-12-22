@@ -29,10 +29,12 @@ export interface PlatformAdminProject {
 
 export type ProjectAccessRequestStatus = 'pending' | 'approved' | 'rejected';
 
+export const REQUEST_ACCESS_REASON_MAX = 500;
+
 export interface ProjectAccessRequest {
   id: string;
   userId: string;
-  project: string;
+  project: string | null;
   status: ProjectAccessRequestStatus;
   requestedAt: string;
   reviewedBy?: string | null;
@@ -43,11 +45,12 @@ export interface ProjectAccessRequest {
 export interface PlatformAdminAccessRequest extends ProjectAccessRequest {
   displayName: string;
   email: string;
+  reason?: string | null;
 }
 
-export interface CreateProjectAccessRequestsRequest {
-  projects: string[];
-}
+export type CreateProjectAccessRequestsRequest =
+  | { projects: string[]; reason?: never }
+  | { reason: string; projects?: never };
 
 export interface SetProjectAssignmentsRequest {
   userIds: string[];

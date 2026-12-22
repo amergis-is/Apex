@@ -7,9 +7,15 @@ const router = Router();
 router.get('/evaluate', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = getUserId(req);
-    const project = req.query.project as string;
+    const project = req.query.project as string | undefined;
+    const scope = req.query.scope as string | undefined;
     if (!userId || userId === 'anonymous') {
       res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    if (scope === 'user') {
+      const flags = await featureFlagService.evaluateFlags({ userId, project: '', groupIds: [] });
+      res.json({ flags });
       return;
     }
     if (!project) {

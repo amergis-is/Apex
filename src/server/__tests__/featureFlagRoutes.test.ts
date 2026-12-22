@@ -430,6 +430,35 @@ describe('GET /api/feature-flags/evaluate', () => {
     expect(res.status).toBe(401);
   });
 
+  it('returns 200 with user-scoped flags when scope=user without project (VT-19)', async () => {
+    mockService.evaluateFlags.mockResolvedValue({ 'request-access-free-text': true });
+
+    const res = await request(buildEvalApp()).get('/api/feature-flags/evaluate?scope=user');
+
+    expect(res.status).toBe(200);
+    expect(res.body.flags).toEqual({ 'request-access-free-text': true });
+    expect(mockService.getUserGroupIdsForProject).not.toHaveBeenCalled();
+    expect(mockService.evaluateFlags).toHaveBeenCalledWith({
+      userId: 'user-oid',
+      project: '',
+      groupIds: [],
+    });
+  });
+
+  it('returns 401 for scope=user when user is not authenticated (VT-19)', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use((req: any, _res: any, next: any) => {
+      req.user = undefined;
+      next();
+    });
+    app.use('/api/feature-flags', featureFlagRouter);
+
+    const res = await request(app).get('/api/feature-flags/evaluate?scope=user');
+
+    expect(res.status).toBe(401);
+  });
+
   it('returns 500 when evaluateFlags throws', async () => {
     mockService.getUserGroupIdsForProject.mockResolvedValue([]);
     mockService.evaluateFlags.mockRejectedValue(new Error('DB error'));

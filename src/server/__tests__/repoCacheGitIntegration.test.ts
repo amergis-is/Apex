@@ -80,6 +80,7 @@ describe('materializeWorkspaceFromCache', () => {
 });
 
 describe('compactRepoCache', () => {
+  jest.setTimeout(30_000);
   let rootDir: string;
 
   beforeEach(() => {

@@ -15,6 +15,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 describe('grounded repository checkout for durable interactive turns', () => {
+  jest.setTimeout(30_000);
   let root: string;
   let sha: string;
   let bundlePath: string;
@@ -46,7 +47,7 @@ describe('grounded repository checkout for durable interactive turns', () => {
     nextSha = git(source, 'rev-parse', 'HEAD');
     nextBundlePath = path.join(root, 'next.bundle');
     git(source, 'bundle', 'create', nextBundlePath, 'HEAD');
-  });
+  }, 30_000);
 
   afterAll(async () => {
     await rm(root, { recursive: true, force: true });

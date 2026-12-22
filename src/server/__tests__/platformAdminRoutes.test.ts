@@ -287,13 +287,22 @@ describe('platformAdminRouter', () => {
       reviewNote: null,
     };
 
-    it('returns pending access requests by default', async () => {
-      mockProjectAccessRequests.listPlatformAdminAccessRequests.mockResolvedValue([accessRequest]);
+    it('returns pending access requests by default including free-text reason (VT-17)', async () => {
+      const freeTextRequest = {
+        ...accessRequest,
+        id: 'request-2',
+        project: null,
+        reason: 'Need access for Q1 planning',
+      };
+      mockProjectAccessRequests.listPlatformAdminAccessRequests.mockResolvedValue([
+        accessRequest,
+        freeTextRequest,
+      ]);
 
       const res = await request(buildApp()).get('/api/platform-admin/access-requests');
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ requests: [accessRequest] });
+      expect(res.body).toEqual({ requests: [accessRequest, freeTextRequest] });
       expect(mockProjectAccessRequests.listPlatformAdminAccessRequests).toHaveBeenCalledWith('pending');
     });
 
@@ -329,6 +338,17 @@ describe('platformAdminRouter', () => {
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('rejected');
       expect(mockProjectAccessRequests.rejectProjectAccessRequest).toHaveBeenCalledWith('request-1', 'admin-oid', null);
+    });
+
+    it('PBI-005 / VT-06: returns 500 when listing access requests fails', async () => {
+      mockProjectAccessRequests.listPlatformAdminAccessRequests.mockRejectedValue(
+        new Error('Database unavailable'),
+      );
+
+      const res = await request(buildApp()).get('/api/platform-admin/access-requests');
+
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual(expect.objectContaining({ error: expect.any(String) }));
     });
   });
 
