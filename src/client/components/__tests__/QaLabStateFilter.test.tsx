@@ -77,6 +77,43 @@ const STATES_BY_TYPE = {
   Bug: ['Active', 'In Test', 'New'],
 };
 
+const PRODUCTION_ISSUE_ITEM = {
+  id: 4,
+  title: 'Login outage',
+  workItemType: 'Production Issue',
+  state: 'New',
+  assignedTo: null,
+};
+
+function mockItemsWithProductionIssue() {
+  jest.mocked(useQaLabWorkItems).mockReturnValue({
+    data: { items: [...ITEMS, PRODUCTION_ISSUE_ITEM], truncated: false },
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItems>);
+}
+
+function mockStatesWithProductionIssue() {
+  jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+    data: {
+      statesByType: { ...STATES_BY_TYPE, 'Production Issue': ['Investigating', 'New'] },
+    },
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
+}
+
+function mockStatesError() {
+  jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: true,
+    error: new Error('states failed'),
+  } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
+}
+
 const idleMutation = () => ({ mutateAsync: jest.fn(), isPending: false, error: null });
 
 function optionLabels(testId: string): (string | null)[] {
@@ -240,5 +277,73 @@ describe('QaLabView State filter from allowed states', () => {
 
     expect(screen.getByTestId('qa-lab-work-item-states-warning')).toBeInTheDocument();
     expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states']);
+  });
+
+  it('lists Production Issues with All types selected', () => {
+    mockItemsWithProductionIssue();
+    mockStatesWithProductionIssue();
+
+    render(<QaLabView project="MaxView" />);
+
+    expect(screen.getByTestId('qa-lab-work-item-4')).toHaveTextContent('Production Issue');
+    expect(screen.getByTestId('qa-lab-work-item-4')).toHaveTextContent('Login outage');
+  });
+
+  it('filters by Production Issue type and offers every allowed Production Issue state', () => {
+    mockItemsWithProductionIssue();
+    mockStatesWithProductionIssue();
+
+    render(<QaLabView project="MaxView" />);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-type'), {
+      target: { value: 'Production Issue' },
+    });
+    expect(screen.getByTestId('qa-lab-work-item-4')).toBeInTheDocument();
+    expect(screen.queryByTestId('qa-lab-work-item-1')).toBeNull();
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual([
+      'All states',
+      'Investigating',
+      'New',
+    ]);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-state'), {
+      target: { value: 'Investigating' },
+    });
+    expect(screen.queryByTestId('qa-lab-work-item-4')).toBeNull();
+    expect(screen.getByText('No matching work items.')).toBeInTheDocument();
+  });
+
+  it('still lists Production Issues when the allowed states fail', () => {
+    mockItemsWithProductionIssue();
+    mockStatesError();
+
+    render(<QaLabView project="MaxView" />);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-type'), {
+      target: { value: 'Production Issue' },
+    });
+    expect(screen.getByTestId('qa-lab-work-item-4')).toBeInTheDocument();
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states', 'New']);
+  });
+
+  it('loads the other types without an error when the project has no Production Issue type', () => {
+    render(<QaLabView project="MaxView" />);
+
+    expect(screen.getByTestId('qa-lab-work-item-1')).toBeInTheDocument();
+    expect(optionLabels('qa-lab-filter-work-item-type')).toContain('Production Issue');
+    expect(screen.queryByTestId('qa-lab-work-item-states-warning')).toBeNull();
+  });
+
+  it('does not show Create bug for a Production Issue', () => {
+    jest.mocked(useAppShell).mockReturnValue({
+      can: (permission: string) => permission === 'interviews:manage',
+    } as unknown as ReturnType<typeof useAppShell>);
+    mockItemsWithProductionIssue();
+    mockStatesWithProductionIssue();
+
+    render(<QaLabView project="MaxView" />);
+    fireEvent.click(screen.getByTestId('qa-lab-work-item-4'));
+
+    expect(screen.queryByTestId('qa-lab-create-bug-open')).toBeNull();
   });
 });

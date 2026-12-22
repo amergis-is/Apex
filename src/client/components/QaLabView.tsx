@@ -50,6 +50,7 @@ const TESTABLE_TYPES = new Set([
   'Product Backlog Item',
   'Technical Backlog Item',
   'Bug',
+  'Production Issue',
 ]);
 
 const WORK_ITEM_TYPE_OPTIONS: { value: string; label: string }[] = [
@@ -58,6 +59,7 @@ const WORK_ITEM_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'Product Backlog Item', label: 'PBI' },
   { value: 'Technical Backlog Item', label: 'TBI' },
   { value: 'Bug', label: 'Bug' },
+  { value: 'Production Issue', label: 'Production Issue' },
 ];
 
 /** Work item types whose allowed states the State filter can list. */
