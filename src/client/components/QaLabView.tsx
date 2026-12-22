@@ -669,7 +669,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     isError: isWorkItemListError,
     error: workItemListError,
   } = useQaLabWorkItems(project);
-  const { data: workItemStates } = useQaLabWorkItemStates(project);
+  const { data: workItemStates, isError: isWorkItemStatesError } = useQaLabWorkItemStates(project);
   const { data, isLoading, isError, error, refetch } = useWorkItemTestCases(
     project,
     selectedWorkItemId,
@@ -1134,6 +1134,15 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
               ))}
             </select>
           </label>
+          {isWorkItemStatesError && (
+            <p
+              className={styles.sidebarStatesNotice}
+              role="note"
+              {...{ 'data-testid': 'qa-lab-work-item-states-warning' }}
+            >
+              Could not load all states. Showing states from the loaded work items.
+            </p>
+          )}
           <label className={`${styles.sidebarFilterLabel} ${styles.sidebarFilterWide}`}>
             Assigned to
             <select

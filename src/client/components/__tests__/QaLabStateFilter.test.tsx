@@ -189,4 +189,56 @@ describe('QaLabView State filter from allowed states', () => {
 
     expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states', 'New']);
   });
+
+  it('shows no notice when the allowed states loaded', () => {
+    render(<QaLabView project="MaxView" />);
+
+    expect(screen.queryByTestId('qa-lab-work-item-states-warning')).toBeNull();
+  });
+
+  it('shows a notice and falls back to the states on the loaded items when the allowed states fail', () => {
+    jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error('states failed'),
+    } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
+
+    render(<QaLabView project="MaxView" />);
+
+    expect(screen.getByTestId('qa-lab-work-item-states-warning')).toHaveTextContent(
+      'Could not load all states.',
+    );
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual([
+      'All states',
+      'Active',
+      'In Progress',
+      'New',
+    ]);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-type'), {
+      target: { value: 'Bug' },
+    });
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states', 'Active']);
+  });
+
+  it('offers only All states when the allowed states fail and no items are loaded', () => {
+    jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error('states failed'),
+    } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
+    jest.mocked(useQaLabWorkItems).mockReturnValue({
+      data: { items: [], truncated: false },
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useQaLabWorkItems>);
+
+    render(<QaLabView project="MaxView" />);
+
+    expect(screen.getByTestId('qa-lab-work-item-states-warning')).toBeInTheDocument();
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states']);
+  });
 });

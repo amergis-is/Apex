@@ -86,6 +86,14 @@
   grid-column: 1 / -1;
 }
 
+.sidebarStatesNotice {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
 .sidebarFilterSelect {
   padding: 6px 8px;
   background: var(--bg-tertiary);
