@@ -570,6 +570,45 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     expect(screen.queryByTestId('decision-requirements-roadmap')).not.toBeInTheDocument();
   });
 
+  it('keeps a planned phase with no mapped requirements in the roadmap', async () => {
+    const original = adminView().data;
+    const file = { ...original.attachments[0], fileName: 'CLM modules.xlsx' };
+    const source = { attachmentId: file.id, page: null, sheet: 'Modules', quote: 'B4: Support audit exports' };
+    const run = {
+      ...original.evaluationRuns[0],
+      allowFileText: true,
+      fileContext: [{ attachmentId: file.id, fileName: file.fileName, status: 'included' as const, truncated: false }],
+      result: { evaluation: { ...evaluation, assessment: { ...evaluation.assessment, coverage: [
+        { requirement: 'Support audit exports', source, phase: 'Pilot', acceptance: 'Check the audit export.', gap: '' },
+      ] } }, draftApplied: true },
+    };
+    mockAdminDetail.mockReturnValue(adminView({
+      fileTextApproved: true, attachments: [file], evaluationRuns: [run],
+      draft: {
+        ...original.draft, fromAi: true, sourceEvaluationRunId: run.id,
+        content: {
+          ...proposal,
+          phases: [{ name: 'Vendor selection', deliverables: ['Signed order form'] }, { name: 'Pilot', deliverables: ['Form'] }],
+          delivery: {
+            platform: 'web', developers: 1, confidence: 'medium', basis: 'Reviewed scope', contingency: 25,
+            stages: [
+              { phase: 'Vendor selection', release: 'MVP', development: 0, integration: 0, migration: 0, testing: 0,
+                product: 10, waitWeeks: 2, dependency: '', acceptance: 'Signed order form by week 4.' },
+              { phase: 'Pilot', release: 'MVP', development: 30, integration: 0, migration: 0, testing: 0,
+                product: 10, waitWeeks: 0, dependency: 'Vendor selection', acceptance: 'Check the audit export.' },
+            ],
+            resources: [],
+            coverage: [{ requirement: 'Support audit exports', phase: 'Pilot', gap: '' }],
+          },
+        },
+      },
+    }));
+    render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const roadmap = await screen.findByTestId('decision-requirements-roadmap');
+    expect(roadmap).toHaveTextContent(/Vendor selection\s*No requirements mapped yet\.\s*Pilot/);
+    expect(roadmap).toHaveTextContent('Support audit exports');
+  });
+
   it('leads with the next action, labels the matching source, and preserves a real zero workbook score', async () => {
     const original = adminView().data;
     const file = { ...original.attachments[0], fileName: 'Scope.xlsx' };

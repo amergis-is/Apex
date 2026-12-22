@@ -424,7 +424,7 @@ export function DecisionStudio({
               )}
               {analysisOpen && !failed && <OpenUiDocument
                 response={decisionOpenUi(doc, 3, scenario ? null : draft, {
-                  sources: proseSources, showSummary: false, showRequirements: roadmap.length === 0,
+                  sources: proseSources, showSummary: false, showRequirements: !roadmap.some(([, rows]) => rows.length > 0),
                 })}
                 onFailure={rendererFailed}
               />}

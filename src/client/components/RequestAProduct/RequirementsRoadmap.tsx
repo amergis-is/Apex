@@ -55,12 +55,13 @@ export function requirementsRoadmap(data: AdminRequestView, run?: EvaluationRunV
     rows.push(row);
     groups.set(row.phase, rows);
   }
-  return [...groups].filter(([, rows]) => rows.length > 0);
+  // Keep planned phases with no mapped requirements, such as vendor selection, so the sequence stays complete.
+  return [...groups];
 }
 
 export function RequirementsRoadmap({ groups }: { groups: ReturnType<typeof requirementsRoadmap> }) {
-  if (!groups.length) return null;
   const count = groups.reduce((sum, [, rows]) => sum + rows.length, 0);
+  if (!count) return null;
   return (
     <details className={styles.source} data-testid="decision-requirements-roadmap">
       <summary>Requirements roadmap ({count})</summary>
@@ -68,7 +69,7 @@ export function RequirementsRoadmap({ groups }: { groups: ReturnType<typeof requ
       {groups.map(([phase, rows]) => (
         <div key={phase} className={styles.roadmapPhase}>
           <h4>{phase}</h4>
-          <ul>
+          {rows.length ? <ul>
             {rows.map((row) => (
               <li key={row.requirement}>
                 <strong>{row.requirement}</strong>
@@ -82,7 +83,7 @@ export function RequirementsRoadmap({ groups }: { groups: ReturnType<typeof requ
                 )}
               </li>
             ))}
-          </ul>
+          </ul> : <p>No requirements mapped yet.</p>}
         </div>
       ))}
     </details>
