@@ -19,6 +19,7 @@ import {
   usePublishAdoTestSuite,
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
+  useQaLabWorkItemStates,
   useWorkItemTestCases,
 } from '../hooks/useQaLab';
 import { env } from '../config/env';
@@ -58,6 +59,16 @@ const WORK_ITEM_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'Technical Backlog Item', label: 'TBI' },
   { value: 'Bug', label: 'Bug' },
 ];
+
+/** Work item types whose allowed states the State filter can list. */
+const WORK_ITEM_STATE_TYPES = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+  'Production Issue',
+] as const;
 
 /** Sentinel for the assignee filter: show only items with no assignee. */
 const UNASSIGNED_FILTER = '__unassigned__';
@@ -658,6 +669,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     isError: isWorkItemListError,
     error: workItemListError,
   } = useQaLabWorkItems(project);
+  const { data: workItemStates } = useQaLabWorkItemStates(project);
   const { data, isLoading, isError, error, refetch } = useWorkItemTestCases(
     project,
     selectedWorkItemId,
@@ -673,11 +685,18 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
   );
 
   const stateOptions = useMemo(() => {
+    const statesByType = workItemStates?.statesByType;
+    if (statesByType) {
+      const allowed = workItemType
+        ? (statesByType[workItemType] ?? [])
+        : WORK_ITEM_STATE_TYPES.flatMap((type) => statesByType[type] ?? []);
+      return Array.from(new Set(allowed.filter(Boolean))).sort();
+    }
     const source = workItemType
       ? testableItems.filter((item) => item.workItemType === workItemType)
       : testableItems;
     return Array.from(new Set(source.map((item) => item.state).filter(Boolean))).sort();
-  }, [testableItems, workItemType]);
+  }, [testableItems, workItemType, workItemStates?.statesByType]);
 
   const assigneeOptions = useMemo(
     () => Array.from(

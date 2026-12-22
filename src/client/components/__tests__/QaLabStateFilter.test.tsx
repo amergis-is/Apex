@@ -1,0 +1,192 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { useAppShell } from '../../hooks/useAppShell';
+import {
+  useAdoCaseReview,
+  useAdoGenerationCandidates,
+  useCreateWorkItemBug,
+  useDeleteAdoTestCases,
+  useGenerateTestCasesForAdoWorkItem,
+  useGenerateTestCasesForPrd,
+  usePublishAdoTestSuite,
+  useQaLabAssignableUsers,
+  useQaLabWorkItemDetail,
+  useQaLabWorkItems,
+  useQaLabWorkItemStates,
+  useWorkItemTestCases,
+} from '../../hooks/useQaLab';
+import { QaLabView } from '../QaLabView';
+
+jest.mock('../../config/env', () => ({
+  env: {
+    VITE_ADO_ORG: 'org',
+  },
+}));
+
+jest.mock('../../hooks/useAppShell', () => ({
+  useAppShell: jest.fn(),
+}));
+
+jest.mock('../../hooks/useQaLab', () => {
+  const actual = jest.requireActual<typeof import('../../hooks/useQaLab')>('../../hooks/useQaLab');
+  return {
+    ...actual,
+    useQaLabWorkItems: jest.fn(),
+    useQaLabWorkItemStates: jest.fn(),
+    useWorkItemTestCases: jest.fn(),
+    useQaLabWorkItemDetail: jest.fn(),
+    useGenerateTestCasesForPrd: jest.fn(),
+    useGenerateTestCasesForAdoWorkItem: jest.fn(),
+    usePublishAdoTestSuite: jest.fn(),
+    useDeleteAdoTestCases: jest.fn(),
+    useAdoCaseReview: jest.fn(),
+    useAdoGenerationCandidates: jest.fn(),
+    useCreateWorkItemBug: jest.fn(),
+    useQaLabAssignableUsers: jest.fn(),
+  };
+});
+
+const ITEMS = [
+  {
+    id: 1,
+    title: 'Checkout fails with a card error',
+    workItemType: 'Bug',
+    state: 'Active',
+    assignedTo: null,
+  },
+  {
+    id: 2,
+    title: 'Approve timesheet',
+    workItemType: 'Product Backlog Item',
+    state: 'New',
+    assignedTo: null,
+  },
+  {
+    id: 3,
+    title: 'Onboarding',
+    workItemType: 'Epic',
+    state: 'In Progress',
+    assignedTo: null,
+  },
+];
+
+const STATES_BY_TYPE = {
+  Epic: ['In Progress', 'New'],
+  Feature: ['New'],
+  'Product Backlog Item': ['Active', 'New'],
+  'Technical Backlog Item': ['New'],
+  Bug: ['Active', 'In Test', 'New'],
+};
+
+const idleMutation = () => ({ mutateAsync: jest.fn(), isPending: false, error: null });
+
+function optionLabels(testId: string): (string | null)[] {
+  return Array.from(screen.getByTestId(testId).querySelectorAll('option')).map(
+    (option) => option.textContent,
+  );
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+
+  jest.mocked(useAppShell).mockReturnValue({
+    can: () => false,
+  } as unknown as ReturnType<typeof useAppShell>);
+  jest.mocked(useQaLabWorkItems).mockReturnValue({
+    data: { items: ITEMS, truncated: false },
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItems>);
+  jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+    data: { statesByType: STATES_BY_TYPE },
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
+  jest.mocked(useWorkItemTestCases).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: jest.fn(),
+  } as unknown as ReturnType<typeof useWorkItemTestCases>);
+  jest.mocked(useQaLabWorkItemDetail).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItemDetail>);
+  jest.mocked(useGenerateTestCasesForPrd).mockReturnValue(
+    idleMutation() as unknown as ReturnType<typeof useGenerateTestCasesForPrd>,
+  );
+  jest.mocked(useGenerateTestCasesForAdoWorkItem).mockReturnValue(
+    idleMutation() as unknown as ReturnType<typeof useGenerateTestCasesForAdoWorkItem>,
+  );
+  jest.mocked(usePublishAdoTestSuite).mockReturnValue(
+    idleMutation() as unknown as ReturnType<typeof usePublishAdoTestSuite>,
+  );
+  jest.mocked(useDeleteAdoTestCases).mockReturnValue(
+    idleMutation() as unknown as ReturnType<typeof useDeleteAdoTestCases>,
+  );
+  jest.mocked(useAdoCaseReview).mockReturnValue({
+    data: undefined,
+  } as unknown as ReturnType<typeof useAdoCaseReview>);
+  jest.mocked(useAdoGenerationCandidates).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useAdoGenerationCandidates>);
+  jest.mocked(useCreateWorkItemBug).mockReturnValue(
+    idleMutation() as unknown as ReturnType<typeof useCreateWorkItemBug>,
+  );
+  jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+    data: { users: [] },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
+});
+
+describe('QaLabView State filter from allowed states', () => {
+  it('offers a Bug state that no loaded Bug has, and shows an empty list when it is selected', () => {
+    render(<QaLabView project="MaxView" />);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-type'), {
+      target: { value: 'Bug' },
+    });
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual([
+      'All states',
+      'Active',
+      'In Test',
+      'New',
+    ]);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-state'), {
+      target: { value: 'In Test' },
+    });
+    expect(screen.queryByTestId('qa-lab-work-item-1')).toBeNull();
+    expect(screen.getByText('No matching work items.')).toBeInTheDocument();
+  });
+
+  it('lists each allowed state once when All types is selected', () => {
+    render(<QaLabView project="MaxView" />);
+
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual([
+      'All states',
+      'Active',
+      'In Progress',
+      'In Test',
+      'New',
+    ]);
+  });
+
+  it('does not offer a state that Azure DevOps does not allow for the selected type', () => {
+    render(<QaLabView project="MaxView" />);
+
+    fireEvent.change(screen.getByTestId('qa-lab-filter-work-item-type'), {
+      target: { value: 'Feature' },
+    });
+
+    expect(optionLabels('qa-lab-filter-work-item-state')).toEqual(['All states', 'New']);
+  });
+});
