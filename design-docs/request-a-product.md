@@ -88,7 +88,7 @@ The product intake skill decides when to produce a roadmap and how to sequence t
 PostgreSQL stores preliminary refinements and private comparisons per admin, request, evaluation and draft revision. They do not expire (no TTL). Reopening the same revision restores its private comparison without a model call. A different admin, evaluation or revision cannot inherit that comparison.
 Ordinary questions do not trigger a second model call. A failed render leaves the saved review available.
 
-Optional research sends only the terms submitted under **Comparison assumptions and public research**. Never enter confidential search terms. Enter private rates under **Hosting and operations**, not in comparison assumptions or chat.
+Optional research sends only the terms submitted under **Public search**. Never enter confidential search terms. Add planning assumptions in Ask Apex. Enter private rates under **Hosting and operations**, not in search terms or chat.
 Development tries a loopback SearXNG JSON endpoint (`http://127.0.0.1:8888/search` by default).
 Other environments can use `SEARXNG_URL` for a local instance. Tavily uses the existing server credentials when local search is unavailable.
 No search account is required for evaluation, chat or rendering. Treat web results as leads, not vendor quotes.

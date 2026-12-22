@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProductProposalContent } from '../../../shared/types/productRequestProposal';
 import { validateProposal } from '../../../shared/utils/productRequestProposal';
 import type { ProductAssessment } from '../../../shared/types/productRequestEvaluation';
@@ -93,11 +93,51 @@ export function ReviewFrame({
   preview = false,
 }: ReviewFrameProps) {
   const [hidden, setHidden] = useState(() => window.innerWidth <= 850);
+  const [assistantWidth, setAssistantWidth] = useState<number | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const splitRef = useRef<HTMLDivElement>(null);
   const { draft } = data;
   const [completedTurns, setCompletedTurns] = useState(0);
   const [scenario, setScenario] = useState<Scenario>();
   const [chatBusy, setChatBusy] = useState(false);
   const binding = `${data.id}:${data.evaluationRuns[0]?.id}:${data.fileTextApproved}:${draft?.revision ?? 0}`;
+  const clampWidth = useCallback((nextWidth: number) => {
+    const containerWidth = splitRef.current?.getBoundingClientRect().width || window.innerWidth;
+    const maxWidth = Math.max(465, Math.min(800, Math.floor(containerWidth * 0.6)));
+    return Math.min(maxWidth, Math.max(280, Math.round(nextWidth)));
+  }, []);
+  const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    if ((event.button !== undefined && event.button !== 0) || !splitRef.current) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture?.(event.pointerId);
+    const left = splitRef.current.getBoundingClientRect().left;
+    setResizing(true);
+    const onMove = (moveEvent: PointerEvent) => {
+      setAssistantWidth(clampWidth(moveEvent.clientX - left));
+    };
+    const onStop = () => {
+      setResizing(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onStop);
+      window.removeEventListener('pointercancel', onStop);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onStop);
+    window.addEventListener('pointercancel', onStop);
+  }, [clampWidth]);
+  const onResizeKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setAssistantWidth(null);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const current = assistantWidth ?? Math.round(splitRef.current?.firstElementChild?.getBoundingClientRect().width ?? 360);
+    setAssistantWidth(clampWidth(current + (event.key === 'ArrowRight' ? 24 : -24)));
+  }, [assistantWidth, clampWidth]);
+  const showSplit = !aiBlocked && !hidden && !preview;
   return (
     <div
       id="draft-heading"
@@ -130,7 +170,11 @@ export function ReviewFrame({
         </div>
       )}
       {!preview && notices}
-      <div className={!aiBlocked && !hidden && !preview ? sheet.split : sheet.single}>
+      <div
+        ref={splitRef}
+        className={showSplit ? `${sheet.split}${resizing ? ` ${sheet.resizing}` : ''}` : sheet.single}
+        style={showSplit && assistantWidth ? ({ '--assistant-width': `${assistantWidth}px` } as React.CSSProperties) : undefined}
+      >
         {!aiBlocked && (
           <ProposalAssistant
             key={`${data.id}:${data.evaluationRuns[0]?.id}:${data.fileTextApproved}`}
@@ -147,6 +191,18 @@ export function ReviewFrame({
               onTurnFinished();
             }}
             onClose={() => setHidden(true)}
+          />
+        )}
+        {showSplit && (
+          <button
+            type="button"
+            aria-label="Resize Ask Apex panel"
+            title="Drag to resize Ask Apex (double-click to reset)"
+            className={sheet.resizer}
+            data-testid="proposal-assistant-resizer"
+            onPointerDown={startResize}
+            onDoubleClick={() => setAssistantWidth(null)}
+            onKeyDown={onResizeKeyDown}
           />
         )}
         <div style={{ minWidth: 0 }}>

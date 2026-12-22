@@ -710,6 +710,24 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     expect(end.scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('lets Platform Admins drag or keyboard-resize the Ask Apex panel and double-click to reset', () => {
+    mockAdminDetail.mockReturnValue(adminView());
+    render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const resizer = screen.getByTestId('proposal-assistant-resizer');
+    const split = resizer.parentElement as HTMLElement;
+    jest.spyOn(split, 'getBoundingClientRect').mockReturnValue({
+      left: 0, width: 1200, top: 0, right: 1200, bottom: 800, height: 800, x: 0, y: 0, toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(resizer, { button: 0, clientX: 360, pointerId: 1 });
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 540 }));
+    fireEvent(window, new MouseEvent('pointerup'));
+    expect(split.style.getPropertyValue('--assistant-width')).toBe('540px');
+    fireEvent.keyDown(resizer, { key: 'ArrowRight' });
+    expect(split.style.getPropertyValue('--assistant-width')).toBe('564px');
+    fireEvent.doubleClick(resizer);
+    expect(split.style.getPropertyValue('--assistant-width')).toBe('');
+  });
+
   it('opens the private canvas automatically and reads only the cached result after a harness turn', async () => {
       const [run] = adminView().data.evaluationRuns;
       mockAdminDetail.mockReturnValue(adminView({
@@ -744,9 +762,10 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
       expect(await studio.findByText('Pilot the form')).toBeVisible();
       expect(generate).toHaveBeenCalledWith('/api/product-requests/admin/r1/canvas',
         { revision: 0, evaluationId: run.id, cachedOnly: true, update: false });
-      expect(studio.getByText('USD 110')).toBeVisible();
-      fireEvent.click(studio.getByRole('button', { name: '3 years' }));
+      expect(studio.getByText('USD 100')).toBeVisible();
+      expect(studio.getByText('USD 10')).toBeVisible();
       expect(studio.getByText('USD 130')).toBeVisible();
+      expect(studio.queryByRole('group', { name: 'Ownership period' })).not.toBeInTheDocument();
       expect(mockSend).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: 'Update canvas from chat' }));
       expect(mockSend).toHaveBeenCalledWith(expect.stringContaining('using my latest decisions in this chat'), { model: 'picked-model' });

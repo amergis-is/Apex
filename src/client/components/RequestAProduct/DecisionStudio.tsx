@@ -9,6 +9,12 @@ import { RequirementsRoadmap, requirementsRoadmap } from './RequirementsRoadmap'
 import styles from './DecisionStudio.module.css';
 
 const assets = '/api/product-requests/admin/canvas-assets';
+/** Format one estimate range, such as a one-time or yearly cost. Missing or invalid input shows "Not priced". */
+function moneyRange(currency: string, range: number[] | undefined) {
+  if (!/^[A-Z]{3}$/.test(currency) || range?.length !== 2 || !range.every(Number.isFinite)) return 'Not priced';
+  const [low, high] = range;
+  return `${currency} ${low.toLocaleString()}${high !== low ? `–${high.toLocaleString()}` : ''}`;
+}
 // The iframe isolates OpenUI's global styles and React runtime. No request data goes into HTML.
 const shell = `<!doctype html><html lang="en"><head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
@@ -139,9 +145,7 @@ export function DecisionStudio({
   const scenario = showSaved ? null : comparison;
   const [pending, setPending] = useState(true);
   const [error, setError] = useState('');
-  const [years, setYears] = useState<1 | 3>(1);
   const [query, setQuery] = useState('');
-  const [assumptions, setAssumptions] = useState('');
   const [failed, setFailed] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
   const rendererFailed = React.useCallback(() => setFailed(true), []);
@@ -171,7 +175,7 @@ export function DecisionStudio({
   const dependency = !scenario && draft?.dependencies.find((item) => item.trim());
   const winner = doc?.options[0];
   const delivery = winner && !['Review', 'Decline', 'Defer'].includes(winner.path);
-  const cost = winner && ownershipCost(winner, years);
+  const cost = winner && ownershipCost(winner, 3);
   const approved = data.fileTextApproved && data.attachments.length > 0;
   const roadmapRun = draft?.delivery?.coverage?.length
     ? savedRun : latest?.result?.evaluation ? latest : savedRun;
@@ -186,7 +190,7 @@ export function DecisionStudio({
   const load = React.useCallback(
     async (
       mode: 'open' | 'turn' | 'research',
-      terms?: { publicQuery: string; assumptions: string }
+      terms?: { publicQuery: string }
     ) => {
       const sequence = Symbol();
       request.current = sequence;
@@ -208,7 +212,6 @@ export function DecisionStudio({
         if (mode !== 'open') setShowSaved(false);
         if (mode !== 'turn') {
           setQuery(result?.publicQuery ?? '');
-          setAssumptions(result?.assumptions ?? '');
         }
       } catch (err) {
         if (sequence === request.current)
@@ -284,21 +287,12 @@ export function DecisionStudio({
           )}
         </div>
         <details className={styles.research}>
-          <summary>Comparison assumptions and public research</summary>
+          <summary>Public search</summary>
           <p>
-            Only the search terms go to public search engines. The AI sees
-            comparison assumptions. Enter internal rates under Hosting and operations.
+            Only these search terms go to public search engines. Add planning
+            assumptions in Ask Apex.
           </p>
           <div className={styles.actions}>
-            <input
-              disabled={pending}
-              maxLength={600}
-              aria-label="Planning assumptions"
-              value={assumptions}
-              onChange={(e) => setAssumptions(e.target.value)}
-              placeholder="Example: 50 users, 10,000 documents per year"
-              data-testid="decision-studio-assumptions-input"
-            />
             <input
               disabled={pending}
               maxLength={200}
@@ -311,16 +305,11 @@ export function DecisionStudio({
             <button
               className={styles.primary}
               type="button"
-              disabled={pending}
+              disabled={pending || !query.trim()}
               data-testid="decision-studio-research-btn"
-              onClick={() =>
-                void load('research', {
-                  publicQuery: query.trim(),
-                  assumptions: assumptions.trim(),
-                })
-              }
+              onClick={() => void load('research', { publicQuery: query.trim() })}
             >
-              {query.trim() ? 'Search and compare' : 'Apply assumptions'}
+              Search public sources
             </button>
           </div>
         </details>
@@ -354,23 +343,6 @@ export function DecisionStudio({
               <span className={styles.label}>
                 {winner.path === 'Review' ? 'Needs clarification' : `Recommended · ${winner.path}`}
               </span>
-              {delivery && <div
-                role="group"
-                className={styles.period}
-                aria-label="Ownership period"
-              >
-                {([1, 3] as const).map((period) => (
-                  <button
-                    type="button"
-                    key={period}
-                    aria-pressed={years === period}
-                    onClick={() => setYears(period)}
-                    data-testid={`decision-studio-period-${period}`}
-                  >
-                    {period === 1 ? 'First year' : '3 years'}
-                  </button>
-                ))}
-              </div>}
             </div>
             <h2 aria-live="polite">{prose(doc.recommendation)}</h2>
             <p>{prose(doc.reason)}</p>
@@ -384,7 +356,15 @@ export function DecisionStudio({
             </section>
             {delivery && <dl className={styles.metrics}>
               <div>
-                <dt>{years}-year cost</dt>
+                <dt>One-time cost</dt>
+                <dd>{moneyRange(winner.currency, winner.setup)}</dd>
+              </div>
+              <div>
+                <dt>Yearly cost</dt>
+                <dd>{moneyRange(winner.currency, winner.annual)}</dd>
+              </div>
+              <div>
+                <dt>3-year total</dt>
                 <dd>{costText}</dd>
               </div>
               <div>
@@ -443,7 +423,7 @@ export function DecisionStudio({
                 <DeliveryPlanning key={revision} data={data} draft={data.draft} plan={draft.delivery} />
               )}
               {analysisOpen && !failed && <OpenUiDocument
-                response={decisionOpenUi(doc, years, scenario ? null : draft, {
+                response={decisionOpenUi(doc, 3, scenario ? null : draft, {
                   sources: proseSources, showSummary: false, showRequirements: roadmap.length === 0,
                 })}
                 onFailure={rendererFailed}
