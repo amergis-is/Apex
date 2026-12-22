@@ -69,6 +69,7 @@ jest.mock('../services/adoTestCaseSuiteService', () => {
 });
 
 const mockListAssignableUsers = jest.fn();
+const mockListWorkItemStates = jest.fn();
 const mockAdoServiceProjects: string[] = [];
 
 jest.mock('../services/azureDevOps', () => {
@@ -77,7 +78,10 @@ jest.mock('../services/azureDevOps', () => {
     ...actual,
     AzureDevOpsService: jest.fn().mockImplementation((project: string) => {
       mockAdoServiceProjects.push(project);
-      return { listProjectAssignableUsers: (...args: unknown[]) => mockListAssignableUsers(...args) };
+      return {
+        listProjectAssignableUsers: (...args: unknown[]) => mockListAssignableUsers(...args),
+        listProjectWorkItemStates: (...args: unknown[]) => mockListWorkItemStates(...args),
+      };
     }),
   };
 });
@@ -470,5 +474,54 @@ describe('GET /api/interviews/work-items/assignable-users', () => {
 
     expect(res.status).toBe(403);
     expect(mockListAssignableUsers).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/interviews/work-items/states', () => {
+  const url = '/api/interviews/work-items/states';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAdoServiceProjects.length = 0;
+    mockState.allowPermission = true;
+  });
+
+  it('returns the allowed states grouped by work item type for the project', async () => {
+    mockListWorkItemStates.mockResolvedValue({
+      Bug: ['New', 'In Test'],
+      'Production Issue': ['New'],
+    });
+
+    const res = await request(buildApp()).get(`${url}?project=MaxView`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      statesByType: { Bug: ['New', 'In Test'], 'Production Issue': ['New'] },
+    });
+    expect(mockAdoServiceProjects).toEqual(['MaxView']);
+  });
+
+  it('requires a project', async () => {
+    const res = await request(buildApp()).get(url);
+
+    expect(res.status).toBe(400);
+    expect(mockListWorkItemStates).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty map for the Apex project without calling Azure DevOps', async () => {
+    const res = await request(buildApp()).get(`${url}?project=Apex`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ statesByType: {} });
+    expect(mockListWorkItemStates).not.toHaveBeenCalled();
+  });
+
+  it('denies a user without QA Lab access', async () => {
+    mockState.allowPermission = false;
+
+    const res = await request(buildApp()).get(`${url}?project=MaxView`);
+
+    expect(res.status).toBe(403);
+    expect(mockListWorkItemStates).not.toHaveBeenCalled();
   });
 });

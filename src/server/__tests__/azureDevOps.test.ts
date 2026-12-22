@@ -1,4 +1,4 @@
-import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths } from '../services/azureDevOps';
+import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths, resetWorkItemStatesCache } from '../services/azureDevOps';
 import { resetAdoConnectionCache } from '../services/adoConnection';
 import { TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
 import * as azdev from 'azure-devops-node-api';
@@ -41,6 +41,7 @@ describe('AzureDevOpsService', () => {
       getRevisions: jest.fn(),
       updateWorkItem: jest.fn(),
       createWorkItem: jest.fn(),
+      getWorkItemTypeStates: jest.fn(),
     };
 
     // Mock Core API
@@ -173,6 +174,88 @@ describe('AzureDevOpsService', () => {
         ],
       });
       expect(mockWitApi.getWorkItems.mock.calls[0][1]).toContain('System.AssignedTo');
+    });
+  });
+
+  describe('listProjectWorkItemStates', () => {
+    beforeEach(() => {
+      resetWorkItemStatesCache();
+    });
+
+    it('returns the allowed states for every QA Lab type and skips a type the project does not define', async () => {
+      mockWitApi.getWorkItemTypeStates.mockImplementation(async (_project: string, type: string) => {
+        if (type === 'Production Issue') {
+          throw Object.assign(new Error('Work item type not found'), { statusCode: 404 });
+        }
+        if (type === 'Bug') {
+          return [{ name: 'New' }, { name: 'In Test' }, { name: 'New' }, { name: '' }, {}];
+        }
+        return [{ name: 'New' }, { name: 'Done' }];
+      });
+
+      const service = new AzureDevOpsService('MaxView');
+      const result = await service.listProjectWorkItemStates();
+
+      expect(result).toEqual({
+        Epic: ['New', 'Done'],
+        Feature: ['New', 'Done'],
+        'Product Backlog Item': ['New', 'Done'],
+        'Technical Backlog Item': ['New', 'Done'],
+        Bug: ['New', 'In Test'],
+      });
+      expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledTimes(6);
+      expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledWith('MaxView', 'Bug');
+      expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledWith('MaxView', 'Production Issue');
+    });
+
+    it('caches the result per project and reads Azure DevOps again after the TTL', async () => {
+      mockWitApi.getWorkItemTypeStates.mockResolvedValue([{ name: 'New' }]);
+      const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      try {
+        const service = new AzureDevOpsService('MaxView');
+        await service.listProjectWorkItemStates();
+        await service.listProjectWorkItemStates();
+        expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledTimes(6);
+
+        await new AzureDevOpsService('OtherProject').listProjectWorkItemStates();
+        expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledTimes(12);
+
+        nowSpy.mockReturnValue(1_000_000 + 10 * 60 * 1000 + 1);
+        await service.listProjectWorkItemStates();
+        expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledTimes(18);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('shares one lookup between concurrent first requests for the same project', async () => {
+      mockWitApi.getWorkItemTypeStates.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return [{ name: 'New' }];
+      });
+
+      const service = new AzureDevOpsService('MaxView');
+      const [first, second] = await Promise.all([
+        service.listProjectWorkItemStates(),
+        service.listProjectWorkItemStates(),
+      ]);
+
+      expect(first.Bug).toEqual(['New']);
+      expect(second.Bug).toEqual(['New']);
+      expect(mockWitApi.getWorkItemTypeStates).toHaveBeenCalledTimes(6);
+    });
+
+    it('does not cache a failed lookup', async () => {
+      mockWitApi.getWorkItemTypeStates
+        .mockRejectedValueOnce(Object.assign(new Error('ADO down'), { statusCode: 500 }))
+        .mockResolvedValue([{ name: 'New' }]);
+
+      const service = new AzureDevOpsService('MaxView');
+      await expect(service.listProjectWorkItemStates()).rejects.toThrow('ADO down');
+
+      const result = await service.listProjectWorkItemStates();
+      expect(result.Bug).toEqual(['New']);
+      expect(mockWitApi.getWorkItemTypeStates.mock.calls.length).toBeGreaterThan(6);
     });
   });
 

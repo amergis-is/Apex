@@ -180,6 +180,11 @@ export interface QaLabAssignableUsers {
   users: QaLabAssignableUser[];
 }
 
+/** Every state Azure DevOps allows for a work item type, grouped by type name. */
+export interface QaLabWorkItemStates {
+  statesByType: Record<string, string[]>;
+}
+
 export interface QaAdoGenerationItem {
   id: number;
   parentId: number | null;
