@@ -3,6 +3,7 @@
  * The evaluation fields match .cursor/skills/product-intake-evaluation/SKILL.md.
  * Spec: design-docs/request-a-product.md (EVAL-01, EVAL-02).
  */
+import { z } from 'zod';
 import type { DecisionDocument } from './intakeDecisionPreview';
 import type { ProposalRecommendation } from './productRequestProposal';
 
@@ -29,13 +30,38 @@ export const EVALUATION_HOSTING = [
   'undecided',
 ] as const;
 
+export const MAX_COVERAGE_REQUIREMENTS = 24;
+
+const requirementSource = z.object({
+  attachmentId: z.string(),
+  page: z.number().nullable(),
+  sheet: z.string().optional(),
+  quote: z.string(),
+});
+
+export const requirementCoverage = z.object({
+  requirement: z.string().trim().min(1),
+  phase: z.string().trim().min(1),
+  gap: z.string(),
+  acceptance: z.string().optional(),
+  source: requirementSource.optional(),
+  priority: z.string().optional(),
+  solution: z.string().optional(),
+});
+export type RequirementCoverage = z.infer<typeof requirementCoverage>;
+
+/** Leave previous comparisons stored, but only their requirement and source are useful as a roadmap fallback. */
+export const legacyRequirementsScorecard = z.object({
+  rows: z.array(z.object({ requirement: z.string().trim().min(1), source: requirementSource })).max(MAX_COVERAGE_REQUIREMENTS),
+});
+
 /** Admin-only assessment. Apex supplies quotes and page numbers from the approved passages. */
 export interface ProductAssessment {
   businessCase: string;
   requirements: string[];
   /** Private design detail for complex proposals. These are not part of a sent version. */
   architecture?: Array<{ from: string; flow: string; to: string }>;
-  coverage?: Array<{ requirement: string; priority: string; solution: string; gap: string; phase: string }>;
+  coverage?: RequirementCoverage[];
   technicalApproach: string;
   alternatives: string;
   deliveryPlan: string;
@@ -54,6 +80,7 @@ export interface ProductAssessment {
 export interface IntakeEvaluation {
   /** Absent on older runs. */
   assessment?: ProductAssessment;
+  requirementsScorecard?: z.infer<typeof legacyRequirementsScorecard>;
   /** Optional ordering of known decision blocks, never markup. */
   canvasLayout?: DecisionDocument['layout'];
   /** Short admin-only decision support. Never required to recover an assessment. */

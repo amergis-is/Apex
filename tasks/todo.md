@@ -605,3 +605,44 @@ Focused commands used below:
 - [x] Clarify that simple adoption needs a phase, not a detailed effort plan. Keep existing proposal checks.
 - [x] Verify the instructions and a synthetic request that explicitly asks for an Apex module.
 - Verification: 464 feature unit tests, 118 chat harness tests, and 37 integration tests passed. A live evaluation recommended Microsoft Lists and Power Automate without listing Apex. Its draft failed validation. A separate proposal-only test returned a valid Microsoft Lists and Power Automate draft.
+
+## Task 26: Separate assessment from drafting
+
+- [x] Confirm that the reported request lost its assessment due to an invalid rating.
+- [x] Confirm the Bedrock grammar limit. Constrain ratings and required proposal fields in separate schemas.
+- [x] Save the checked assessment before drafting. Do not retry either stage automatically.
+- [x] Skip drafting for clarification. Keep a draft with valid core fields when optional detail checks fail.
+- [x] Verify stage recovery on a scratch database and representative cases with live Bedrock.
+- Verification: 468 feature unit tests and 39 integration tests passed. Live checks covered reuse, decline, and clarification. The final draft schemas produced valid delivery and decline drafts. The unclear intake did not make a draft call.
+
+## Task 27: Advise before asking for clarification
+
+- [x] Use the existing workflow as the baseline for cost and process changes.
+- [x] Ask the evaluator and private canvas to rank viable options before leadership decides.
+- [x] Keep clarification for missing requester facts that prevent useful advice.
+- [x] Verify evaluation and comparison prompts plus representative cases with live Bedrock.
+- Verification: 143 targeted unit tests passed. Live synthetic CLM and scheduling requests recommended testing the existing platform first with no requester questions. An intake without a workflow produced one question. The original request was not rerun.
+
+## Task 28: Draft a scorecard from the submitted evidence
+
+- [x] Generate optional, cited requirement rows during the approved assessment.
+- [x] Keep suggested weights and unverified fit separate from verified workbook scores.
+- [x] Show the scorecard in the private canvas, not the requester proposal.
+- [x] Verify evidence handling, approval withdrawal, and live complex and simple cases.
+- Verification: 471 unit tests and 39 integration tests passed. Live Bedrock produced five cited requirements across two options for a synthetic CLM replacement. It skipped the scorecard for a spelling correction. No original request was rerun.
+
+## Task 29: Put assessment decisions in the skill
+
+- [x] Consolidate recommendation, clarification, evidence and scorecard guidance in the skill.
+- [x] Keep the assessment response schema, citation checks and OpenUI rendering unchanged.
+- [x] Keep assessment-only instructions out of proposal edits and private comparisons.
+- [x] Verify prompt composition and check representative cases with live Bedrock.
+- Verification: 472 Request a Product unit tests and 39 evaluation integration tests passed. Live checks covered CLM replacement, reuse, a simple change and missing scope. The CLM case compared two options across six cited requirements without a requester question.
+
+## Task 30: Replace the fit matrix with a requirements roadmap
+
+- [x] Put roadmap scope and phase choices in the intake skill.
+- [x] Reuse assessment and proposal coverage for one private view with source links and acceptance checks.
+- [x] Keep verified workbook scores under evidence and preserve legacy cited requirements.
+- [x] Verify legacy display, source approval, and live complex and simple cases.
+- Verification: 472 Request a Product unit and UI tests and 39 evaluation integration tests passed. Live Bedrock produced five cited requirements in three phases for a synthetic CLM replacement. It skipped the roadmap for a spelling correction. No existing request was rerun.

@@ -117,11 +117,15 @@ function validationMessage(errors: readonly string[], stage: 'assessment' | 'pro
     technicalApproach: 'technical approach', businessCase: 'business case', alternatives: 'alternatives',
     financialAnalysis: 'financial analysis', deliveryPlan: 'delivery plan', clarifyingQuestions: 'questions',
     hostingRecommendation: 'hosting recommendation', verdict: 'verdict',
+    confidence: 'confidence', techVelocity: 'technology change', nativeBenefit: 'fit rating',
+    audience: 'audience', priority: 'priority', risk: 'risk rating', deliveryApproach: 'delivery approach',
+    recommendedLane: 'delivery lane',
     risks: 'risks', assumptions: 'assumptions', recommendation: 'recommendation', phases: 'phases',
     deliveryTime: 'timeline', oneTimeCost: 'one-time cost', recurringCost: 'recurring cost',
     projectDecision: 'project decision', scopeIncluded: 'scope', scopeExcluded: 'exclusions', nextStep: 'next step',
   };
-  const section = Object.keys(sections).find((key) => issue.includes(key));
+  const section = Object.keys(sections).find((key) => issue.includes(`/${key} `) || issue.includes(`/${key}/`) ||
+    issue.includes(`.${key} `) || issue.includes(`'${key}'`) || issue.startsWith(`${key} `) || issue.startsWith(`${key}.`));
   const reason = issue.includes('must have required property') ? 'a required field is missing'
     : issue.includes('must NOT have fewer than') ? 'a required list is empty or too short'
     : issue.includes('must NOT have additional properties') ? 'an unexpected field is present'
@@ -161,7 +165,7 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
       }
     }
     const first = await attempt(input.systemPrompt);
-    // A new evaluation or an explicit proposal retry gets exactly one model call.
+    // Each assessment and draft stage gets one model call. Only edits can repair in place.
     if (first.ok || mode !== 'edit') return first;
     return attempt(`${input.systemPrompt}\n\nValidation failed: ${first.errors.slice(0, 5).join('; ')}. Return only the corrected JSON.`);
   }
@@ -264,10 +268,10 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
       await failRunningEvaluation(runId, 'proposal-incomplete', validationMessage(checked.errors, 'proposal'));
       return;
     }
-    await recordEvaluation(runId, { evaluation, proposal: checked.output.proposal });
+    await recordEvaluation(runId, { evaluation, proposal: checked.output.proposal }, checked.output.proposalWarnings);
   }
 
-  async function recordEvaluation(runId: string, raw: unknown): Promise<RecordOutcome> {
+  async function recordEvaluation(runId: string, raw: unknown, proposalWarnings?: unknown): Promise<RecordOutcome> {
     const [found] = await database
       .select({ requestId: productRequestEvaluationRuns.requestId })
       .from(productRequestEvaluationRuns)
@@ -333,6 +337,7 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
           result: {
             evaluation: outcome.evaluation,
             proposal: outcome.proposal,
+            ...(Array.isArray(proposalWarnings) && proposalWarnings.length > 0 ? { proposalWarnings } : {}),
             draftApplied: decision.apply,
             ...(decision.apply ? {} : { notAppliedReason: decision.reason }),
           },
@@ -593,13 +598,31 @@ export function createEvaluationRunService(database: ProductRequestsDb, deps: Ev
       }
       const evaluation = checked.output.evaluation as IntakeEvaluation;
       const { proposal, proposalErrors } = checked.output;
+      if (evaluation.verdict !== 'needs-clarification' && proposal === undefined && !proposalErrors) {
+        // Save the assessment before requesting a draft. If drafting times out or the
+        // server restarts, the admin can resume here without buying another assessment.
+        const saved = await database.transaction(async (tx) => {
+          const [current] = await tx.select({ status: productRequests.status, updatedAt: productRequests.updatedAt })
+            .from(productRequests).where(eq(productRequests.id, run.requestId)).for('update');
+          if (current?.status !== 'submitted' || current.updatedAt !== run.inputSnapshot.requestUpdatedAt) return false;
+          const [updated] = await tx.update(evaluations).set({ result: { evaluation } })
+            .where(and(eq(evaluations.id, run.id), eq(evaluations.status, 'running'))).returning({ id: evaluations.id });
+          return Boolean(updated);
+        });
+        if (!saved) {
+          await failRunningEvaluation(run.id, 'request-changed', 'The request changed during assessment. Run the evaluation again.');
+          return true;
+        }
+        await draftFromAssessment(evaluation, kickoffContext, run.bedrockModelId, usage, run.id);
+        return true;
+      }
       if (evaluation.verdict !== 'needs-clarification' && !proposal) {
-        // Preserve the assessment and citations for an explicit proposal-only retry.
+        // Older combined results can still be read without discarding their assessment.
         await failRunningEvaluation(run.id, 'proposal-incomplete',
           validationMessage(Array.isArray(proposalErrors) ? proposalErrors : [], 'proposal'), evaluation);
         return true;
       }
-      await recordEvaluation(run.id, { evaluation, proposal: proposal ?? null });
+      await recordEvaluation(run.id, { evaluation, proposal: proposal ?? null }, checked.output.proposalWarnings);
       return true;
     },
 

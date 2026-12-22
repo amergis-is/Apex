@@ -356,6 +356,11 @@ const EvaluationControls: React.FC<EvaluationControlsProps> = ({
       ) : (
         !latest && <p className={styles.hint}>No evaluation has run yet.</p>
       )}
+      {!!latest?.result?.proposalWarnings?.length && (
+        <p className={styles.notice} role="status">
+          The AI draft is ready. Review the draft before sending it. Apex left out these details because they did not pass checks: {latest.result.proposalWarnings.join(', ')}.
+        </p>
+      )}
       {(hasFiles || canEvaluate) && (
         <details
           className={styles.reviewTools}
@@ -732,7 +737,7 @@ export const ProposalReviewPage: React.FC<{
         )}
         {preparing ? <p role="status">Preparing the requester preview. Nothing has been sent.</p> :
           needsAnswer || scenario?.blocked ? (
-            <p className={styles.hint}>Confirm the open decision with the requester or ask Apex to update the canvas with a proposed solution.</p>
+            <p className={styles.hint}>Ask Apex to rank the options using the information already provided. Contact the requester only if a missing business fact blocks useful advice.</p>
           ) : (workspace || preliminary) && !blocked && (
             <p className={styles.hint}>You’ll review the proposal before sending it. Approval does not create a project.</p>
           )}
@@ -884,7 +889,7 @@ export const ProposalReviewPage: React.FC<{
             }
           >
             {requesterPreview || <div className={sheet.paper}>
-              <DecisionCanvas data={data} run={latestRun} evaluation={preliminary} />
+              <DecisionCanvas data={data} run={latestRun} evaluation={preliminary} showRoadmap={false} />
             </div>}
           </ReviewFrame>
         )}
@@ -954,7 +959,7 @@ export const ProposalReviewPage: React.FC<{
                 ) : (
                   <details className={styles.reviewTools}>
                     <summary>Assessment and alternatives</summary>
-                    <DecisionCanvas data={data} run={latestRun} evaluation={evaluation} />
+                    <DecisionCanvas data={data} run={latestRun} evaluation={evaluation} showRoadmap={false} />
                   </details>
                 ))}
               {submitted && !preliminary && !preparingDraft && discoveryActions}

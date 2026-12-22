@@ -257,6 +257,11 @@ export const EvaluationRun: React.FC<EvaluationRunProps> = ({ run, open, showQue
         completed && <p className={styles.notice}>This attempt has no recorded summary or rationale.</p>
       )}
       {showQuestions && <AssessmentList title="Questions for the requester" items={evaluationQuestions(run)} />}
+      {!open && !!run.result?.proposalWarnings?.length && (
+        <p className={styles.notice}>
+          Apex left these details out of the draft because they did not pass checks: {run.result.proposalWarnings.join(', ')}.
+        </p>
+      )}
       {run.result?.draftApplied === false && run.result.notAppliedReason && (
         <p className={styles.notice}>
           {NOT_APPLIED_TEXT[run.result.notAppliedReason] ?? 'This result did not replace the draft.'}

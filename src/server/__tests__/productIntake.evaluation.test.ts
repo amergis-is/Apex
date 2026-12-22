@@ -134,6 +134,7 @@ describe('combined Bedrock evaluation', () => {
     return { ...evaluation, ratings, decision, canvasLayout: layout };
   }
   const evaluation = compact(EVALUATION_FIXTURES.build.evaluation);
+  const draftRequest = buildBedrockProposalPrompt(EVALUATION_FIXTURES.build.evaluation, 'Intake');
   const row = (field: string, ...values: string[]) => ({ field, values });
   const proposal = {
     nextStep: 'Check routing.',
@@ -153,16 +154,36 @@ describe('combined Bedrock evaluation', () => {
       row('option.oneTimeCost', 'Manual', 'estimated', 'Setup', '20', '40', 'USD'),
     ],
   };
+  const typed = (value: ReturnType<typeof compact>) => ({
+    ...value, assessment: { ...value.assessment, coverage: [] },
+    ratings: Object.fromEntries(value.ratings.map(({ field, value }) => [field, value])),
+  });
+  const structured = {
+    nextStep: 'Check routing.',
+    projectDecision: { decision: 'new-project', reason: 'Separate backlog.' },
+    outcome: 'Track requests.', rationale: 'Avoid lost requests.', summary: 'Build a queue.',
+    solutionName: 'Request queue', actionOwner: '', successCriteria: '',
+    scopeIncluded: ['Form', 'Queue'], scopeExcluded: ['Purchasing'],
+    phases: [{ name: 'Pilot', deliverables: ['Queue', 'Form'] }, { name: 'Release', deliverables: ['Training'] }],
+    dependencies: ['User list'], risks: ['Old list'], assumptions: [],
+    deliveryTime: { status: 'estimated', note: 'Two developers', min: 6, max: 10, unit: 'weeks' },
+    oneTimeCost: { status: 'not-estimated', note: 'Rates needed.', min: 0, max: 0, currency: '' },
+    recurringCost: { status: 'estimated', note: 'Hosting', min: 50.5, max: 150, currency: 'USD', interval: 'monthly' },
+    highlights: [{ label: 'Team', value: 'Facilities' }],
+    approach: [{ name: 'Submit', description: 'Use a form.' }],
+    options: [{ name: 'Manual', kind: 'Reuse', benefit: 'Quick', tradeoff: 'Slow routing' }],
+    details: proposal.rows.filter(({ field }) => field.startsWith('option.')),
+  };
 
   it('fits a compact provider grammar, resolves citations and expands the full proposal', () => {
-    expect(outputSchema.required).toEqual(['evaluation', 'proposal']);
-    expect(JSON.stringify(outputSchema).length).toBeLessThan(3500);
+    expect(outputSchema.required).toEqual(['evaluation']);
     expect(JSON.stringify(outputSchema)).not.toMatch(/"oneOf"|"minimum"|"pattern"|"maxItems"|"maxLength"/);
     expect(systemPrompt).toContain('section1 for approach, section2 for delivery phases, section3 for risks and section4 for assumptions');
     const source = { attachmentId: 'test', page: 2, quote: 'Offline routing.' };
-    const assessment = { ...evaluation.assessment, evidence: [{ passageId: 'P1', finding: 'Verify routing.' }] };
-    const text = JSON.stringify({ evaluation: { ...evaluation, assessment }, proposal });
-    expect(checkJudgeOutput(text, outputSchema).ok).toBe(true);
+    const assessment = { ...evaluation.assessment, coverage: [], evidence: [{ passageId: 'P1', finding: 'Verify routing.' }] };
+    const text = JSON.stringify({ evaluation: { ...typed(evaluation), assessment }, proposal: structured });
+    expect(checkJudgeOutput(JSON.stringify({ evaluation: { ...typed(evaluation), assessment } }), outputSchema).ok).toBe(true);
+    expect(checkJudgeOutput(JSON.stringify({ proposal: structured }), draftRequest.outputSchema).ok).toBe(true);
     const result = checkBedrockEvaluationJson(text, new Map([['P1', source]]));
     expect(result).toMatchObject({ ok: true, output: {
       evaluation: {
@@ -182,7 +203,7 @@ describe('combined Bedrock evaluation', () => {
   });
 
   it('expands delivery rows and calculates launch estimates without trusting the model totals', () => {
-    expect(systemPrompt).toContain('If new cloud hosting is needed, use a separate AWS deployment managed through Apex');
+    expect(draftRequest.systemPrompt).toContain('If new cloud hosting is needed, use a separate AWS deployment managed through Apex');
     const rows = [...proposal.rows,
       row('stage', 'Pilot', 'MVP', '60', '0', '0', '0', '15', '1', 'Test data', 'User can submit.'),
       row('delivery', 'web', 'medium', 'Pilot group known.', '1', '25'),
@@ -202,14 +223,57 @@ describe('combined Bedrock evaluation', () => {
     expect(check()).toMatchObject({ ok: true, output: { proposalErrors: expect.any(Array) } });
   });
 
+  it('builds cited phase coverage without option scores and drops unsupported or malformed rows', () => {
+    const pdf = { attachmentId: 'brief', page: 2, quote: 'Keep seven years of audit history.' };
+    const excel = { attachmentId: 'modules', page: null, sheet: 'Modules', quote: 'B4: Route renewal alerts to owners' };
+    const passages = new Map<string, typeof pdf | typeof excel>([['P1', pdf], ['P2', excel]]);
+    const payload = {
+      ...typed(evaluation),
+      assessment: { ...evaluation.assessment, coverage: [
+        ['Retain audit history', 'Prove migration', 'Reconcile a sample of audit records.', 'Confirm export format.', 'P1'],
+        ['Alert owners before renewals', 'Roll out', 'A test contract alerts its owner before expiry.', '', 'P2'],
+        ['Uncited requirement', 'Roll out', 'Run a test.', '', 'P99'],
+        ['Bad shape'],
+      ] },
+    };
+    const output = buildBedrockEvaluationPrompt({ skillMarkdown: SKILL, kickoffContext: 'Intake', referenceText: 'Approved files' });
+    const text = JSON.stringify({ evaluation: payload });
+    expect(checkJudgeOutput(text, output.outputSchema).ok).toBe(true);
+    expect(output.outputSchema).toEqual(outputSchema);
+    const checked = checkBedrockEvaluationJson(text, passages);
+    expect(checked).toMatchObject({ ok: true, output: { evaluation: { assessment: {
+      coverage: [
+        { requirement: 'Retain audit history', phase: 'Prove migration', acceptance: 'Reconcile a sample of audit records.', source: pdf },
+        { requirement: 'Alert owners before renewals', phase: 'Roll out', source: excel },
+      ],
+    } } } });
+    if (!checked.ok) throw new Error('Expected an assessment');
+    const saved = checked.output.evaluation as IntakeEvaluation;
+    expect(parseEvaluation(saved)).toMatchObject({ ok: true, value: { assessment: { coverage: saved.assessment?.coverage } } });
+    expect(buildBedrockProposalPrompt(saved, 'Intake').prompt).toContain('Retain audit history');
+    expect(buildBedrockProposalPrompt(saved, 'Intake').prompt).not.toContain(excel.quote);
+    for (const result of [
+      checkBedrockEvaluationJson(text),
+      checkBedrockEvaluationJson(JSON.stringify({ evaluation: {
+        ...payload, assessment: { ...payload.assessment, coverage: [['bad shape']] },
+      } }), passages),
+      checkBedrockEvaluationJson(JSON.stringify({ evaluation: {
+        ...payload, assessment: { ...payload.assessment, coverage: [] },
+      } }), passages),
+    ]) {
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.output.evaluation).not.toHaveProperty('assessment.coverage');
+    }
+  });
+
   it('rejects new Apex feature recommendations but still reads the historical lane', () => {
     expect(systemPrompt).toContain('Never recommend using or extending the Apex application');
-    expect(systemPrompt).toMatch(/^recommendedLane: .*committed-product.*$/m);
-    expect(systemPrompt).not.toMatch(/^recommendedLane: .*platform-feature/m);
+    expect(checkJudgeOutput(JSON.stringify({ evaluation: typed(evaluation) }), outputSchema).ok).toBe(true);
     const historical: IntakeEvaluation = {
       ...EVALUATION_FIXTURES.build.evaluation, recommendedLane: 'platform-feature', entersInterviewFlow: false,
     };
     expect(parseEvaluation(historical)).toMatchObject({ ok: true, value: { recommendedLane: 'platform-feature' } });
+    expect(checkJudgeOutput(JSON.stringify({ evaluation: typed(compact(historical)) }), outputSchema).ok).toBe(false);
     const rejection = { ok: false, errors: ['New evaluations cannot use the platform-feature lane'] };
     expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: historical }))).toEqual(rejection);
     expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: compact(historical), proposal }))).toEqual(rejection);
@@ -234,8 +298,8 @@ describe('combined Bedrock evaluation', () => {
   });
 
   it('requires a project decision in the provider response, not just a prompt instruction', () => {
-    const text = JSON.stringify({ evaluation, proposal: { ...proposal, projectDecision: undefined } });
-    expect(checkJudgeOutput(text, outputSchema).ok).toBe(false);
+    const text = JSON.stringify({ evaluation: typed(evaluation), proposal: { ...structured, projectDecision: undefined } });
+    expect(checkJudgeOutput(JSON.stringify({ proposal: { ...structured, projectDecision: undefined } }), draftRequest.outputSchema).ok).toBe(false);
     expect(checkBedrockEvaluationJson(text)).toMatchObject({
       ok: true, output: { evaluation: { verdict: 'build' }, proposalErrors: expect.any(Array) },
     });
@@ -245,24 +309,94 @@ describe('combined Bedrock evaluation', () => {
     const saved = EVALUATION_FIXTURES.build.evaluation;
     const { outputSchema, systemPrompt } = buildBedrockProposalPrompt(saved, 'Intake');
     expect(outputSchema.required).toEqual(['proposal']);
-    expect(JSON.stringify(outputSchema).length).toBeLessThan(800);
     expect(systemPrompt).toContain('The saved recommendation is "build"');
-    const text = JSON.stringify({ proposal });
+    const text = JSON.stringify({ proposal: structured });
     expect(checkJudgeOutput(text, outputSchema).ok).toBe(true);
     expect(checkBedrockProposalJson(text, saved)).toMatchObject({
       ok: true, output: { proposal: { recommendation: 'build', scopeIncluded: ['Form', 'Queue'] } },
     });
-    const invalid = { ...proposal, rows: proposal.rows.filter(({ field }) => field !== 'scopeIncluded') };
-    expect(checkJudgeOutput(JSON.stringify({ proposal: invalid }), outputSchema).ok).toBe(true);
+    const invalid = { ...structured, scopeIncluded: undefined };
+    expect(checkJudgeOutput(JSON.stringify({ proposal: invalid }), outputSchema).ok).toBe(false);
     expect(checkBedrockProposalJson(JSON.stringify({ proposal: invalid }), saved).ok).toBe(false);
+    const invalidEstimate = { ...structured, oneTimeCost: { ...structured.oneTimeCost, status: 'not-applicable' } };
+    expect(checkJudgeOutput(JSON.stringify({ proposal: invalidEstimate }), outputSchema).ok).toBe(false);
+  });
+
+  it('uses a decline draft contract without delivery phases, project decisions or estimates', () => {
+    const saved = EVALUATION_FIXTURES.decline.evaluation;
+    const { outputSchema } = buildBedrockProposalPrompt(saved, 'Intake');
+    const draft = {
+      outcome: 'Open standard PDF files.', rationale: 'The current viewer handles these files.',
+      scopeIncluded: [], scopeExcluded: [], dependencies: [], risks: [], assumptions: [],
+      nextStep: 'Share the instructions for the existing viewer.', summary: 'Use the existing viewer.',
+      actionOwner: '', successCriteria: '', highlights: [], options: [], details: [],
+    };
+    expect(checkJudgeOutput(JSON.stringify({ proposal: draft }), outputSchema).ok).toBe(true);
+    expect(checkJudgeOutput(JSON.stringify({ proposal: { ...draft, phases: [] } }), outputSchema).ok).toBe(false);
+    expect(checkBedrockProposalJson(JSON.stringify({ proposal: draft }), saved)).toMatchObject({
+      ok: true, output: { proposal: {
+        recommendation: 'decline', phases: [], projectDecision: { decision: 'no-new-project' },
+        deliveryTime: { status: 'not-applicable' }, oneTimeCost: { status: 'not-applicable' },
+        recurringCost: { status: 'not-applicable' },
+      } },
+    });
   });
 
   it('keeps clarification separate from drafting and rejects an unwanted draft', () => {
     const clarification = compact(EVALUATION_FIXTURES.clarification.evaluation);
-    const text = JSON.stringify({ evaluation: clarification, proposal: null });
+    const text = JSON.stringify({ evaluation: typed(clarification) });
     expect(checkJudgeOutput(text, outputSchema).ok).toBe(true);
     expect(checkBedrockEvaluationJson(text)).toMatchObject({ ok: true, output: { proposal: null } });
     expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: clarification, proposal })).ok).toBe(false);
+  });
+
+  it('uses a neutral clarification summary only when a real question is present', () => {
+    const evaluation = {
+      ...typed(compact(EVALUATION_FIXTURES.clarification.evaluation)),
+      buildBuyRentSummary: ' ', rationale: '',
+    };
+    expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation }))).toMatchObject({
+      ok: true, output: { evaluation: { buildBuyRentSummary: 'More information is needed before recommending a solution.' }, proposal: null },
+    });
+    expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: { ...evaluation, clarifyingQuestions: [] } })).ok).toBe(false);
+  });
+
+  it('keeps only the first useful question from a new structured clarification', () => {
+    const evaluation = {
+      ...typed(compact(EVALUATION_FIXTURES.clarification.evaluation)),
+      buildBuyRentSummary: '',
+      clarifyingQuestions: ['', 'What work needs to improve?', 'Who uses it?', 'How often?', 'What tools does it use?'],
+    };
+    expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation }))).toMatchObject({
+      ok: true, output: { evaluation: { clarifyingQuestions: ['What work needs to improve?'] }, proposal: null },
+    });
+  });
+
+  it('constrains every rating in the provider schema, not just the verdict', () => {
+    const good = typed(evaluation);
+    for (const field of Object.keys(good.ratings)) {
+      for (const values of [{ ...good.ratings, [field]: 'unsupported' }, { ...good.ratings, [field]: undefined }]) {
+        expect(checkJudgeOutput(JSON.stringify({ evaluation: { ...good, ratings: values } }), outputSchema).ok).toBe(false);
+      }
+    }
+  });
+
+  it('retains the core draft if its optional effort plan or comparison is malformed', () => {
+    const input = {
+      ...structured,
+      details: [...structured.details, row('stage', 'Wrong phase'), row('option.oneTimeCost', 'Not an option')],
+    };
+    const text = JSON.stringify({ evaluation: typed(evaluation), proposal: input });
+    expect(checkJudgeOutput(JSON.stringify({ proposal: input }), draftRequest.outputSchema).ok).toBe(true);
+    expect(checkBedrockEvaluationJson(text)).toMatchObject({ ok: true, output: {
+      proposalWarnings: ['Alternative estimates', 'Detailed delivery plan'],
+      proposal: {
+        scopeIncluded: structured.scopeIncluded, phases: structured.phases,
+        highlights: [{ label: 'Team', value: 'Facilities' }],
+        options: [{ name: 'Manual', benefit: 'Quick' }],
+        oneTimeCost: { status: 'not-estimated', missing: 'Rates needed.' },
+      },
+    } });
   });
 
   it('accepts a clarification when there is no hosting decision or enough detail for findings', () => {
@@ -447,6 +581,10 @@ describe('adaptive proposal generation', () => {
     });
     expect(assessment.systemPrompt).not.toContain('Vendor X');
     expect(assessment.systemPrompt).toContain('independently of uploaded preferences');
+    expect(assessment.systemPrompt).toMatch(/Rank the viable paths and\s+give a provisional verdict now/);
+    expect(assessment.systemPrompt).toContain('use its current process and costs as the baseline');
+    expect(assessment.systemPrompt).toContain('Never ask the business to choose the strategy first');
+    expect(assessment.systemPrompt).toMatch(/Use needs-clarification only\s+when you cannot identify a workflow or business outcome/);
     const draft = buildBedrockProposalPrompt(evaluation, 'Intake');
     expect(draft.systemPrompt).toContain('Never repeat it in options');
     expect(draft.systemPrompt).toContain('actionOwner');
@@ -457,6 +595,24 @@ describe('adaptive proposal generation', () => {
       expect(systemPrompt).toContain('Never invent a source, vendor quote');
       expect(systemPrompt).toContain('quantities × unit rates');
     }
+  });
+
+  it('takes assessment decisions from the skill without changing the model contract or proposal edits', () => {
+    const base = { kickoffContext: 'Intake', referenceText: 'Approved files' };
+    const original = buildBedrockEvaluationPrompt({ ...base, skillMarkdown: SKILL });
+    const skillMarkdown = SKILL.replace(
+      /<!-- apex-assessment:start -->[\s\S]*?<!-- apex-assessment:end -->/,
+      '<!-- apex-assessment:start -->\nTest assessment guidance.\n<!-- apex-assessment:end -->',
+    );
+    const changed = buildBedrockEvaluationPrompt({ ...base, skillMarkdown });
+    expect(changed.outputSchema).toEqual(original.outputSchema);
+    expect(changed.systemPrompt).toContain('Test assessment guidance.');
+    expect(original.systemPrompt).toContain('Choose phase names and order from the work');
+    expect(changed.systemPrompt).not.toContain('Choose phase names and order from the work');
+    expect(evaluationFramework(skillMarkdown)).not.toContain('Test assessment guidance.');
+    expect(buildBedrockSuggestionPrompt({
+      ...base, skillMarkdown, currentDraft: report, instruction: 'Explain the pilot.',
+    }).systemPrompt).not.toContain('Test assessment guidance.');
   });
 
   it('uses assessed alternatives and corrected requirements without repeating the files or admin checks', () => {
@@ -716,7 +872,7 @@ describe('specification', () => {
     expect(prompt).toContain('Which teams?');
     expect(systemPrompt).not.toContain('Approved scope notes');
     expect(systemPrompt).not.toContain('Which teams?');
-    expect(systemPrompt).toContain('Use "low-code-solution" only for recommendedLane');
+    expect(systemPrompt).toContain('Return the named ratings in evaluation.ratings');
     expect(systemPrompt).not.toMatch(/AskQuestion|\.ai-pilot|Write tool|AGENTS\.md/);
     expect(systemPrompt).toContain('Reconcile the questionnaire');
   });
@@ -732,8 +888,8 @@ describe('specification', () => {
     expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: { ...evaluation, clarifyingQuestions: [] } })).ok).toBe(false);
   });
 
-  it('rejects blank summaries, missing assessments and empty clarification rationale', () => {
-    const { evaluation } = EVALUATION_FIXTURES.clarification;
+  it('rejects a substantive verdict without an assessment, summary or rationale', () => {
+    const { evaluation } = EVALUATION_FIXTURES.build;
     for (const change of [{ buildBuyRentSummary: '  ' }, { rationale: '' }, { assessment: undefined }]) {
       expect(checkBedrockEvaluationJson(JSON.stringify({ evaluation: { ...evaluation, ...change } })).ok).toBe(false);
     }

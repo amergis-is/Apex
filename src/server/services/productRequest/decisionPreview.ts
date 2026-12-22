@@ -142,7 +142,10 @@ matrix for requirement fit or financial drivers, checks for risks and mitigation
 Use 2–6 short items per section. Omit irrelevant sections. Avoid repeated prose, markdown, URLs and internal codes.
 Cite decision-critical claims using the exact supplied passage or search ID only in citations or structured charge sources.
 Keep IDs out of prose. Include a short finding for each citation. Use [] without sources. Never manufacture IDs.
-Stay consistent with the current assessment and saved draft unless explicitly comparing a scenario.
+Respect binding constraints in the saved assessment and draft. Keep a saved direction unless comparing a scenario.
+A prior clarification verdict is not a reason to defer
+when the evidence describes a workflow or outcome. Give your own provisional recommendation in that case, without
+changing the saved decision. Do not ask leadership to choose a path before you rank the options.
 Never claim to have sent or changed a draft. ${DECISION_LAYOUT_PROMPT}`;
 
 /** Only the explicit public query leaves Apex for search. Never append intake, chat or file contents. */

@@ -116,9 +116,13 @@ describe('start (EVAL-01, EVAL-02)', () => {
     const started = await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: false });
     expect(started).toMatchObject({ ok: true, attemptNumber: 1, status: 'pending' });
     expect(invokeText).not.toHaveBeenCalled();
+    const { evaluation, proposal } = EVALUATION_FIXTURES.build;
+    invokeText.mockResolvedValueOnce(JSON.stringify({ evaluation }))
+      .mockResolvedValueOnce(JSON.stringify({ proposal }));
     expect(await runs.processNextEvaluation()).toBe(true);
-    expect(invokeText).toHaveBeenCalledTimes(1);
-    expect(invokeText.mock.calls[0][2]?.outputSchema?.required).toEqual(['evaluation', 'proposal']);
+    expect(invokeText).toHaveBeenCalledTimes(2);
+    expect(invokeText.mock.calls[0][2]?.outputSchema?.required).toEqual(['evaluation']);
+    expect(invokeText.mock.calls[1][2]?.outputSchema?.required).toEqual(['proposal']);
     const [prompt, usage, options] = invokeText.mock.calls[0];
     expect(prompt).not.toContain('Scope notes');
     expect(prompt).toContain('Requester preference for AI features in the proposed product: Yes');
@@ -173,7 +177,8 @@ describe('start (EVAL-01, EVAL-02)', () => {
 
   it('extracts a real PDF, checks citations, reuses approved context for edits, and honors withdrawal', async () => {
     const quote = 'Use barcode scan for checkout.';
-    const id = await submitted({}, [{ fileName: 'scope.pdf', bytes: productRequestPdf(['Cover page.'], [], [quote]) }]);
+    const auditQuote = 'Record the transaction time.';
+    const id = await submitted({}, [{ fileName: 'scope.pdf', bytes: productRequestPdf([auditQuote], [], [quote]) }]);
     expect(await runs.start({ requestId: id, requestedBy: null, allowFileText: true })).toEqual({ ok: false, reason: 'awaiting-ai-review' });
     const view = await review.getForAdmin(id);
     expect(view?.fileReview).toMatchObject([{ status: 'included', truncated: false }]);
@@ -182,7 +187,13 @@ describe('start (EVAL-01, EVAL-02)', () => {
     const fixture = EVALUATION_FIXTURES.build;
     const evidence = [{ passageId: 'P2', finding: 'Support barcode scanners.' }];
     invokeText.mockResolvedValueOnce(JSON.stringify({
-      evaluation: { ...fixture.evaluation, canvasLayout: ['action', 'section2'], assessment: { ...fixture.evaluation.assessment, evidence } },
+      evaluation: {
+        ...fixture.evaluation, canvasLayout: ['action', 'section2'],
+        assessment: { ...fixture.evaluation.assessment, evidence, coverage: [
+          ['Use barcode scans', 'Pilot', 'A scan completes checkout.', 'Test scan routing.', 'P2'],
+          ['Record transaction time', 'Roll out', 'History shows the checkout time.', '', 'P1'],
+        ] },
+      },
       proposal: fixture.proposal,
     }));
     await runs.start({ requestId: id, requestedBy: ADMIN, allowFileText: true });
@@ -198,6 +209,13 @@ describe('start (EVAL-01, EVAL-02)', () => {
     expect(run.result.evaluation.assessment.citationReview).toBeUndefined();
     expect(run.result.evaluation.canvasLayout).toEqual(['action', 'section2']);
     expect((await draftOf(id)).content).toEqual(fixture.proposal);
+    expect((await review.getForAdmin(id))?.evaluationRuns[0].result).toMatchObject({
+      evaluation: { assessment: { coverage: [
+        { source: { page: 3, quote }, phase: 'Pilot', acceptance: 'A scan completes checkout.' },
+        { source: { page: 1, quote: auditQuote }, phase: 'Roll out', acceptance: 'History shows the checkout time.' },
+      ] } },
+    });
+    expect(JSON.stringify(await intake.getOwn(id, OWNER))).not.toContain('Test scan routing.');
     const edit = { requestId: id, requestedBy: ADMIN, instruction: 'Explain the pilot.' };
     await runs.startSuggestion(edit);
     invokeText.mockResolvedValueOnce(JSON.stringify(suggestionFixture(fixture.proposal)));
@@ -509,21 +527,63 @@ describe('recovery (EVAL-04)', () => {
     expect(await runs.start(retry)).toEqual({ ok: false, reason: 'stale-assessment' });
   });
 
-  it('keeps a legacy assessment through a proposal retry outage and refuses reuse after a request change', async () => {
+  it('saves the assessment before drafting, then retries the draft alone after an outage', async () => {
+    const id = await submitted();
+    const start = { requestId: id, requestedBy: ADMIN, allowFileText: false };
+    await runs.start(start);
+    const { evaluation } = EVALUATION_FIXTURES.build;
+    let assessmentAtDraft: unknown;
+    invokeText.mockResolvedValueOnce(JSON.stringify({ evaluation })).mockImplementationOnce(async () => {
+      [assessmentAtDraft] = await runRows(id);
+      throw new Error('Sensitive provider error text');
+    });
+    await runs.processNextEvaluation();
+    const [failed] = await runRows(id);
+    expect(assessmentAtDraft).toMatchObject({ status: 'running', result: { evaluation } });
+    expect(failed).toMatchObject({ error_category: 'proposal-incomplete', result: { evaluation } });
+    expect(failed.failure_detail).not.toContain('Sensitive');
+    expect(invokeText).toHaveBeenCalledTimes(2);
+    expect(invokeText.mock.calls[0][2]?.outputSchema?.required).toEqual(['evaluation']);
+    expect(invokeText.mock.calls[1][2]?.outputSchema?.required).toEqual(['proposal']);
+
+    await runs.start({ ...start, retryProposalFrom: failed.id });
+    const { proposal } = EVALUATION_FIXTURES.build;
+    const missing = { status: 'not-estimated', note: 'Confirm rates.', min: 0, max: 0 };
+    invokeText.mockResolvedValueOnce(JSON.stringify({ proposal: {
+      ...proposal, deliveryTime: { ...missing, unit: 'weeks' }, oneTimeCost: { ...missing, currency: '' },
+      recurringCost: { ...missing, currency: '', interval: 'monthly' },
+      details: [{ field: 'stage', values: ['Invalid optional plan'] }],
+    } }));
+    await runs.processNextEvaluation();
+    const [, run] = await runRows(id);
+    expect(run).toMatchObject({ status: 'draft_ready', result: { evaluation, proposalWarnings: ['Detailed delivery plan'] } });
+    expect(await draftOf(id)).not.toBeNull();
+    expect(invokeText.mock.calls[2][2]?.outputSchema?.required).toEqual(['proposal']);
+    expect(invokeText).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not spend a drafting call if the request changed during assessment', async () => {
+    const id = await submitted();
+    const start = { requestId: id, requestedBy: ADMIN, allowFileText: false };
+    await runs.start(start);
+    invokeText.mockImplementationOnce(async () => {
+      await pool.query(`UPDATE product_requests SET updated_at = updated_at + interval '1 second' WHERE id = $1`, [id]);
+      return JSON.stringify({ evaluation: EVALUATION_FIXTURES.build.evaluation });
+    });
+    await runs.processNextEvaluation();
+    expect((await runRows(id))[0]).toMatchObject({ status: 'failed', error_category: 'request-changed' });
+    expect(await draftOf(id)).toBeNull();
+    expect(invokeText).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses proposal retry after a request change even when a checked assessment exists', async () => {
     const id = await submitted();
     const start = { requestId: id, requestedBy: ADMIN, allowFileText: false };
     await runs.start(start);
     invokeText.mockResolvedValueOnce(JSON.stringify({ evaluation: EVALUATION_FIXTURES.build.evaluation }))
-      .mockRejectedValueOnce(new Error('Sensitive provider error text'));
+      .mockRejectedValueOnce(new Error('Provider failed'));
     await runs.processNextEvaluation();
-    const [legacy] = await runRows(id);
-    expect(legacy.error_category).toBe('proposal-incomplete');
-    expect(invokeText).toHaveBeenCalledTimes(1);
-    await runs.start({ ...start, retryProposalFrom: legacy.id });
-    await runs.processNextEvaluation();
-    const [, run] = await runRows(id);
-    expect(run.result.evaluation).toEqual(EVALUATION_FIXTURES.build.evaluation);
-    expect(run.failure_detail).not.toContain('Sensitive');
+    const [run] = await runRows(id);
     await pool.query(`UPDATE product_requests SET updated_at = updated_at + interval '1 second' WHERE id = $1`, [id]);
     expect(await runs.start({ ...start, retryProposalFrom: run.id })).toEqual({ ok: false, reason: 'stale-assessment' });
     expect(invokeText).toHaveBeenCalledTimes(2);

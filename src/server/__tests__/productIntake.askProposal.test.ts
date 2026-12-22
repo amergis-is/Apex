@@ -190,6 +190,7 @@ describe('private decision canvas', () => {
     expect(invoke.mock.calls[0][0]).toContain('Only approved material');
     expect(invoke.mock.calls[0][0]).toContain('Use 25 seats');
     expect(invoke.mock.calls[0][2]?.systemPrompt).toContain('Decision canvas');
+    expect(invoke.mock.calls[0][2]?.systemPrompt).toContain('A prior clarification verdict is not a reason to defer');
     expect(cacheCanvas).toHaveBeenCalledWith({ userId: 'admin', requestId: id, evaluationId, revision: 3 }, expect.anything(), false);
     expect(response.body.sources).toEqual([{ id: 'P1', label: 'scope.txt', excerpt: 'Only approved material' }]);
     expect(response.body.document.options.map(({ name }: { name: string }) => name)).toEqual(['Workflow', 'App']);

@@ -69,7 +69,7 @@ Keep the current approval and data-handling rules. Preserve saved reviews and re
 
 ## Follow-up: Preserve clarification for sparse intake
 
-Accept an undecided hosting choice and empty findings when the evaluation asks for clarification. Keep the existing checks for other verdicts. Name the validation rule for rejected results without logging model text. Keep one model call per approved evaluation. See Task 22.
+Accept an undecided hosting choice and empty findings when the evaluation asks for clarification. Keep the existing checks for other verdicts. Name the validation rule for rejected results without logging model text. See Task 22. Task 26 replaces the single-call approach.
 
 ## Follow-up: Keep assessments with no findings
 
@@ -84,3 +84,25 @@ Use the compact proposal schema for a proposal-only retry. A live test showed th
 ## Follow-up: Keep departmental solutions outside Apex
 
 Use Apex for intake and delivery coordination. Compare departmental solutions by workflow fit, ownership, and cost. Exclude the Apex application from all AI recommendations. Keep older evaluations readable and do not offer their Apex feature lane for new evaluations. See Task 25.
+
+## Follow-up: Separate assessment from drafting
+
+Bedrock accepts strict rating and draft schemas separately. It rejects the combined schema. Replace the single-call approach with one call per required stage after admin approval.
+
+Save the checked assessment before drafting. Do not retry either stage automatically. Ask for clarification without generating a draft. Keep a valid core draft when optional detail checks fail. See Task 26.
+
+## Follow-up: Advise before asking for clarification
+
+Give a provisional recommendation when the workflow or outcome is known. Compare cost or process improvements on the current platform with viable replacements. Name the best first test and what changes the recommendation. Treat leadership approval as a later decision, not an input the evaluator needs. See Task 27.
+
+## Follow-up: Draft a scorecard from the submitted evidence
+
+For complex requests, use the existing assessment call to propose a requirements scorecard from approved files. Cite each requirement and option finding. Keep unverified fit distinct from gaps and verified workbook scores. Show the draft only to reviewers in the decision canvas. See Task 28.
+
+## Follow-up: Put assessment decisions in the skill
+
+Keep decision rules and examples in the product intake skill. Keep the Bedrock response contract, citation checks and existing rendering in code. Preserve the separate assessment and proposal calls. See Task 29.
+
+## Follow-up: Replace the fit matrix with a requirements roadmap
+
+Use the skill to identify useful phases and checks from the submitted evidence. Use the existing coverage data in one private requirements view. Keep the recommendation separate and show verified workbook scores under evidence only. See Task 30.

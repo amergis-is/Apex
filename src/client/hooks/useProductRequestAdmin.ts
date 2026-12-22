@@ -32,6 +32,7 @@ export interface EvaluationRunView {
   result: {
     evaluation?: IntakeEvaluation;
     proposal?: ProductProposalContent;
+    proposalWarnings?: string[];
     questions?: string[];
     draftApplied?: boolean;
     notAppliedReason?: string | null;

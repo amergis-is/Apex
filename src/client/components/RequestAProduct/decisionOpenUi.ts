@@ -174,7 +174,9 @@ export function decisionOpenUi(
   document: DecisionDocument,
   years: 1 | 3,
   proposal?: ProductProposalContent | null,
-  { sources = [], showSummary = true }: { sources?: DecisionPreview['sources']; showSummary?: boolean } = {},
+  { sources = [], showSummary = true, showRequirements = true }: {
+    sources?: DecisionPreview['sources']; showSummary?: boolean; showRequirements?: boolean;
+  } = {},
 ) {
   const resolve = decisionSourceText(sources);
   const brief = withSourceLabels(document, resolve);
@@ -267,6 +269,7 @@ export function decisionOpenUi(
       });
       blocks.push(heading('Developer blueprint'), `Tabs([${tabs.join(',')}])`);
     } else if (slot === 'requirements') {
+      if (!showRequirements) continue;
       const coverage = plan?.coverage;
       if (coverage?.length) {
         blocks.push(

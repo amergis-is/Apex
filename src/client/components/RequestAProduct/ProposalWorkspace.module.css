@@ -245,36 +245,6 @@
   color: var(--text-secondary);
 }
 
-.score progress {
-  width: 100%;
-  accent-color: var(--accent-color);
-}
-
-.matrix {
-  overflow-x: auto;
-  margin: 12px 0;
-}
-
-.matrix table {
-  width: 100%;
-  min-width: 530px;
-  font-size: 0.86rem;
-  border-collapse: collapse;
-}
-
-.matrix th,
-.matrix td,
-.matrix caption {
-  text-align: left;
-  padding: 8px;
-  vertical-align: top;
-  border-bottom: 1px solid var(--border-color-light);
-}
-
-.matrix thead {
-  background: var(--bg-tertiary);
-}
-
 @media (max-width: 850px) {
   .split {
     grid-template-columns: minmax(0, 1fr);

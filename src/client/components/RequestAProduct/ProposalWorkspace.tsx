@@ -32,113 +32,37 @@ const EngineeringNotes: React.FC<{
   assessment: ProductAssessment;
   run: AdminRequestView['evaluationRuns'][number];
 }> = ({ assessment, run }) => {
-  const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState(0);
-  const { architecture = [], coverage = [], requirements: items } = assessment;
+  const { architecture = [] } = assessment;
   const edge = architecture[selected] ?? architecture[0];
-  const scores = run.fileContext.flatMap((file) => (file.status === 'included' ? (file.scores ?? []) : []));
-  const match = (item: string) => item.toLowerCase().includes(filter.trim().toLowerCase());
-  const matches = items.filter(match);
-  const rows = coverage.filter((row) => Object.values(row).some(match));
+  if (!edge) return null;
   return (
-    <>
-      {edge && (
-        <details className={styles.reviewTools}>
-          <summary>Proposed architecture · Admin only</summary>
-          <p className={styles.hint}>Assessment {run.attemptNumber} · Check against any later draft edits.</p>
-          <div className={sheet.map}>
-            {architecture.map(({ from, flow, to }, i) => (
-              <button
-                type="button"
-                key={i}
-                aria-pressed={i === selected}
-                onClick={() => setSelected(i)}
-                data-testid={`proposal-architecture-edge-${i}`}
-              >
-                <strong>{from}</strong>
-                <span>{flow} →</span>
-                <strong>{to}</strong>
-              </button>
-            ))}
-          </div>
-          <div className={sheet.explanation}>
-            <strong>
-              {edge.from} → {edge.to}
-            </strong>{' '}
-            · {edge.flow}
-            <p>{assessment.technicalApproach}</p>
-          </div>
-        </details>
-      )}
-      <details className={styles.reviewTools}>
-        <summary>Requirements and coverage · Admin only ({items.length})</summary>
-        <p className={styles.hint}>
-          Assessment {run.attemptNumber} · Proposed coverage reflects the evaluation, not later edits.
-        </p>
-        {scores.map(({ sheet: source, label, earned, possible, percent, rows: count }, i) => (
-          <div key={i} className={sheet.score}>
-            <strong>
-              {source} · {label}
-            </strong>{' '}
-            {earned}/{possible} ({percent}%) · {count} visible rows
-            <progress max={100} value={percent} aria-label={`${source} ${label}`} />
-          </div>
+    <details className={styles.reviewTools}>
+      <summary>Proposed architecture · Admin only</summary>
+      <p className={styles.hint}>Assessment {run.attemptNumber} · Check against any later draft edits.</p>
+      <div className={sheet.map}>
+        {architecture.map(({ from, flow, to }, i) => (
+          <button
+            type="button"
+            key={i}
+            aria-pressed={i === selected}
+            onClick={() => setSelected(i)}
+            data-testid={`proposal-architecture-edge-${i}`}
+          >
+            <strong>{from}</strong>
+            <span>{flow} →</span>
+            <strong>{to}</strong>
+          </button>
         ))}
-        {(items.length > 4 || coverage.length > 0) && (
-          <div className={styles.field}>
-            <input
-              type="search"
-              aria-label="Find a requirement"
-              placeholder="Find a requirement"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              data-testid="proposal-requirements-search"
-            />
-          </div>
-        )}
-        {!!rows.length && (
-          <div className={sheet.matrix}>
-            <table>
-              <caption>Selected requirements and proposed delivery</caption>
-              <thead>
-                <tr>
-                  {['Requirement', 'Priority', 'Solution', 'Gap', 'Phase'].map((k) => (
-                    <th key={k} scope="col">
-                      {k}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, i) => (
-                  <tr key={i}>
-                    <th scope="row">{row.requirement}</th>
-                    <td>{row.priority}</td>
-                    <td>{row.solution}</td>
-                    <td>{row.gap}</td>
-                    <td>{row.phase}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {!matches.length && !rows.length ? (
-          <p>No matching requirements.</p>
-        ) : (
-          !!matches.length && (
-            <details open={!rows.length}>
-              <summary>Requirements ({matches.length})</summary>
-              <ul className={styles.bulletList}>
-                {matches.map((item, index) => (
-                  <li key={index}>{item}</li>
-                ))}
-              </ul>
-            </details>
-          )
-        )}
-      </details>
-    </>
+      </div>
+      <div className={sheet.explanation}>
+        <strong>
+          {edge.from} → {edge.to}
+        </strong>{' '}
+        · {edge.flow}
+        <p>{assessment.technicalApproach}</p>
+      </div>
+    </details>
   );
 };
 

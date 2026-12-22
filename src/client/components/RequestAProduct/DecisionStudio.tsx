@@ -5,6 +5,7 @@ import type { AdminRequestView } from '../../hooks/useProductRequestAdmin';
 import { postJson } from '../../hooks/useProductRequests';
 import { decisionOpenUi, ownershipCost } from './decisionOpenUi';
 import { DeliveryPlanning } from './DeliveryPlanning';
+import { RequirementsRoadmap, requirementsRoadmap } from './RequirementsRoadmap';
 import styles from './DecisionStudio.module.css';
 
 const assets = '/api/product-requests/admin/canvas-assets';
@@ -172,10 +173,13 @@ export function DecisionStudio({
   const delivery = winner && !['Review', 'Decline', 'Defer'].includes(winner.path);
   const cost = winner && ownershipCost(winner, years);
   const approved = data.fileTextApproved && data.attachments.length > 0;
+  const roadmapRun = draft?.delivery?.coverage?.length
+    ? savedRun : latest?.result?.evaluation ? latest : savedRun;
+  const roadmap = requirementsRoadmap(data, roadmapRun, draft);
   const workbookScores = approved ? (savedRun?.fileContext ?? []).flatMap((file) =>
-    file.status === 'included' ? (file.scores ?? []).map((score) => ({ file, score })) : [],
+    file.status === 'included' && data.attachments.some(({ id: attachmentId }) => attachmentId === file.attachmentId)
+      ? (file.scores ?? []).map((score) => ({ file, score })) : [],
   ) : [];
-  const hasWorkbook = data.attachments.some((file) => /\.xlsx$/i.test(file.fileName));
   const costText = cost
     ? `${cost.currency} ${cost.min.toLocaleString()}${cost.max !== cost.min ? `–${cost.max.toLocaleString()}` : ''}`
     : 'Not priced';
@@ -398,6 +402,7 @@ export function DecisionStudio({
                 {warning}
               </p>
             ))}
+            <RequirementsRoadmap groups={roadmap} />
             <details className={styles.source} data-testid="decision-evidence">
               <summary>Review evidence ({current.sources.length})</summary>
               <p>{current.files.length ? `Included: ${current.files.join(', ')}` : 'No attachment text used.'}</p>
@@ -415,24 +420,20 @@ export function DecisionStudio({
                   <blockquote>{source.excerpt}</blockquote>
                 </details>
               ))}
+              {workbookScores.length > 0 && (
+                <details className={styles.source} data-testid="decision-workbook-scores">
+                  <summary>Scores from submitted workbooks</summary>
+                  <p>These scores describe the workbook’s rated rows. They do not rank the options in this proposal.</p>
+                  <ul>
+                    {workbookScores.map(({ file, score }, i) => (
+                      <li key={`${file.attachmentId}-${score.sheet}-${i}`}>
+                        {file.fileName} · {score.sheet} · {score.label}: {score.percent}% ({score.earned}/{score.possible} weighted points; {score.rows} {score.rows === 1 ? 'rated row' : 'rated rows'})
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </details>
-            {hasWorkbook && (
-              <details className={styles.source} data-testid="decision-workbook-scores">
-                <summary>Workbook fit {workbookScores.length ? `(${workbookScores.length} ${workbookScores.length === 1 ? 'score' : 'scores'})` : '· Not scored'}</summary>
-                {workbookScores.length ? (
-                  <>
-                    <p>These scores describe the workbook’s rated rows. They do not rank the options in this proposal.</p>
-                    <ul>
-                      {workbookScores.map(({ file, score }, i) => (
-                        <li key={`${file.attachmentId}-${score.sheet}-${i}`}>
-                          {file.fileName} · {score.sheet} · {score.label}: {score.percent}% ({score.earned}/{score.possible} weighted points; {score.rows} {score.rows === 1 ? 'rated row' : 'rated rows'})
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : <p>Apex needs an approved workbook with weights and complete ratings on a stated scale to show a score.</p>}
-              </details>
-            )}
             <details className={styles.source} data-testid="decision-analysis" onToggle={(event) => {
               setAnalysisOpen(event.currentTarget.open);
             }}>
@@ -442,7 +443,9 @@ export function DecisionStudio({
                 <DeliveryPlanning key={revision} data={data} draft={data.draft} plan={draft.delivery} />
               )}
               {analysisOpen && !failed && <OpenUiDocument
-                response={decisionOpenUi(doc, years, scenario ? null : draft, { sources: proseSources, showSummary: false })}
+                response={decisionOpenUi(doc, years, scenario ? null : draft, {
+                  sources: proseSources, showSummary: false, showRequirements: roadmap.length === 0,
+                })}
                 onFailure={rendererFailed}
               />}
             </details>

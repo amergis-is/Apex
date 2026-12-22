@@ -493,6 +493,83 @@ function adminView(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
+  it('shows a private phased roadmap before and after drafting instead of vendor ratings', async () => {
+    const original = adminView().data;
+    const file = { ...original.attachments[0], fileName: 'CLM modules.xlsx' };
+    const source = { attachmentId: file.id, page: null, sheet: 'Modules', quote: 'B4: Notify contract owners' };
+    const evalWithRoadmap = {
+      ...evaluation,
+      assessment: {
+        ...evaluation.assessment,
+        coverage: [
+          { requirement: 'Support audit exports', source, phase: 'Prove migration', acceptance: 'Reconcile a sample of audit events.', gap: 'Verify the export format.' },
+          { requirement: 'Notify contract owners', source, phase: 'Roll out', acceptance: 'The owner receives a renewal alert.', gap: '' },
+        ],
+      },
+    };
+    const run = {
+      ...original.evaluationRuns[0],
+      allowFileText: true,
+      fileContext: [{ attachmentId: file.id, fileName: file.fileName, status: 'included' as const, truncated: false }],
+      result: { evaluation: evalWithRoadmap, draftApplied: true },
+    };
+    const setup = (fileTextApproved: boolean, draftReady = true) => adminView({
+      fileTextApproved, attachments: [file],
+      draft: draftReady ? { ...original.draft, fromAi: true, sourceEvaluationRunId: run.id } : null,
+      evaluationRuns: [{ ...run, status: draftReady ? 'draft_ready' : 'failed' }],
+    });
+    const expectRoadmap = async () => {
+      const roadmap = await screen.findByTestId('decision-requirements-roadmap');
+      expect(roadmap).toHaveTextContent('Prove migration');
+      expect(roadmap).toHaveTextContent('Roll out');
+      expect(roadmap).toHaveTextContent('Done when: The owner receives a renewal alert.');
+      expect(roadmap).toHaveTextContent('CLM modules.xlsx · Sheet Modules');
+      expect(roadmap).not.toHaveTextContent(/weight|%|Needs verification/);
+    };
+    mockAdminDetail.mockReturnValue(setup(true));
+    const { rerender } = render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    await expectRoadmap();
+    expect(screen.queryByTestId('decision-workbook-scores')).not.toBeInTheDocument();
+    mockAdminDetail.mockReturnValue(adminView({
+      fileTextApproved: true, attachments: [file], evaluationRuns: [run],
+      draft: {
+        ...original.draft, fromAi: true, sourceEvaluationRunId: run.id,
+        content: { ...proposal, delivery: {
+          platform: 'web', developers: 1, confidence: 'medium', basis: 'Reviewed scope', contingency: 25,
+          stages: [{ phase: 'Pilot', release: 'MVP', development: 30, integration: 0, migration: 0, testing: 0,
+            product: 10, waitWeeks: 0, dependency: '', acceptance: 'Check the audit export.' }],
+          resources: [], coverage: [{ requirement: 'Support audit exports', phase: 'Pilot', gap: 'Ask for an export sample.' }],
+        } },
+      },
+    }));
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const planned = await screen.findByTestId('decision-requirements-roadmap');
+    expect(planned).toHaveTextContent('Pilot');
+    expect(planned).not.toHaveTextContent('Prove migration');
+    expect(planned).toHaveTextContent('Reconcile a sample of audit events.');
+    expect(planned).toHaveTextContent('Ask for an export sample.');
+    mockAdminDetail.mockReturnValue(setup(true, false));
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    await expectRoadmap();
+    mockAdminDetail.mockReturnValue(adminView({
+      fileTextApproved: true, attachments: [file],
+      evaluationRuns: [{ ...run, result: { ...run.result, evaluation: {
+        ...evalWithRoadmap,
+        requirementsScorecard: {
+          rows: [{ requirement: 'Record approvals', source: { ...source, quote: 'B5: Record approvals' } }],
+        },
+      } } }],
+    }));
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const legacy = await screen.findByTestId('decision-requirements-roadmap');
+    expect(legacy).toHaveTextContent('Not yet assigned');
+    expect(legacy).toHaveTextContent('Record approvals');
+    expect(legacy).toHaveTextContent('Prove migration');
+    mockAdminDetail.mockReturnValue(setup(false));
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    expect(screen.queryByTestId('decision-requirements-roadmap')).not.toBeInTheDocument();
+  });
+
   it('leads with the next action, labels the matching source, and preserves a real zero workbook score', async () => {
     const original = adminView().data;
     const file = { ...original.attachments[0], fileName: 'Scope.xlsx' };
@@ -523,12 +600,20 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     expect(next).toHaveTextContent('Dependency to confirm: Confirm access with Support.');
     expect(screen.getByTestId('decision-analysis')).not.toHaveAttribute('open');
     expect(screen.getByTestId('decision-evidence')).toHaveTextContent('Access not supported');
+    expect(screen.getByTestId('decision-evidence')).toContainElement(screen.getByTestId('decision-workbook-scores'));
     expect(screen.getByTestId('decision-workbook-scores')).toHaveTextContent('0% (0/5 weighted points; 1 rated row)');
+
+    const approved = setup(true);
+    mockAdminDetail.mockReturnValue({
+      ...approved, data: { ...approved.data, attachments: [{ ...file, id: 'another-file' }] },
+    });
+    rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    expect(screen.queryByTestId('decision-workbook-scores')).not.toBeInTheDocument();
 
     mockAdminDetail.mockReturnValue(setup(false));
     rerender(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
-    expect(await screen.findByTestId('decision-workbook-scores')).toHaveTextContent('Not scored');
-    expect(screen.getByTestId('decision-evidence')).not.toHaveTextContent('Access not supported');
+    expect(await screen.findByTestId('decision-evidence')).not.toHaveTextContent('Access not supported');
+    expect(screen.queryByTestId('decision-workbook-scores')).not.toBeInTheDocument();
     expect(screen.getByTestId('decision-next-action')).not.toHaveTextContent('Scope.xlsx');
   });
 
@@ -1075,12 +1160,14 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
       evaluation: { ...evaluation, verdict: 'build' },
       draftApplied: false,
       notAppliedReason: 'manual-draft',
+      proposalWarnings: ['Detailed delivery plan'],
       proposal: { ...proposal, outcome: 'New suggested outcome' },
     };
     mockAdminDetail.mockReturnValue(
       adminView({ evaluationRuns: [{ ...previous, result }] })
     );
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    expect(screen.getByText(/Apex left out these details.*Detailed delivery plan/)).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: 'Review current draft' })
     ).toHaveAttribute('href', '#draft-heading');
@@ -1713,7 +1800,14 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
   });
 
   it('shows private assessment details and calculated scores only while reviewing', async () => {
-    const [run] = adminView().data.evaluationRuns;
+    const original = adminView().data;
+    const [run] = original.evaluationRuns;
+    const file = {
+      ...original.attachments[0],
+      id: 'f1',
+      fileName: 'inputs.xlsx',
+      contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
     const assessment = {
       ...evaluation.assessment,
       architecture: [{ from: 'Time clock', flow: 'Timesheets', to: 'Payroll' }],
@@ -1729,17 +1823,20 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
     };
     mockAdminDetail.mockReturnValue(
       adminView({
+        fileTextApproved: true,
+        attachments: [file],
         evaluationRuns: [
           {
             ...run,
+            allowFileText: true,
             result: {
               evaluation: { ...evaluation, verdict: 'build', assessment },
             },
             fileContext: [
               {
                 status: 'included',
-                attachmentId: 'f1',
-                fileName: 'inputs.xlsx',
+                attachmentId: file.id,
+                fileName: file.fileName,
                 scores: [
                   {
                     label: 'Fit / 5',
@@ -1757,17 +1854,18 @@ describe('Platform Admin review (EVAL-02, REV-01, AGR-01)', () => {
       })
     );
     render(<ProposalReviewPage requestId="r1" onBack={jest.fn()} />);
+    const roadmap = await screen.findByTestId('decision-requirements-roadmap');
+    expect(roadmap).toHaveTextContent('Verify calendar');
+    const scores = screen.getByTestId('decision-workbook-scores');
+    expect(screen.getByTestId('decision-evidence')).toContainElement(scores);
+    expect(scores).toHaveTextContent('85% (17/20 weighted points; 2 rated rows)');
     fireEvent.click(await screen.findByText(/Saved proposal · revision/));
-    fireEvent.click(screen.getByText(/Requirements and coverage/));
-    expect(screen.getByRole('progressbar')).toHaveValue(85);
-    expect(screen.getByText('Verify calendar')).toBeVisible();
-    fireEvent.change(screen.getByRole('searchbox'), {
-      target: { value: 'no results' },
-    });
-    expect(screen.getByText('No matching requirements.')).toBeVisible();
+    fireEvent.click(screen.getByText(/Proposed architecture · Admin only/));
+    expect(screen.getByTestId('proposal-architecture-edge-0')).toHaveTextContent('Time clock');
     fireEvent.click(screen.getByTestId('preview-proposal'));
-    expect(screen.queryByText(/Time clock/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/17\/20/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('proposal-architecture-edge-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('decision-requirements-roadmap')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('decision-workbook-scores')).not.toBeInTheDocument();
   });
 
   it('requests a scoped AI edit and undoes only the revision it applied', async () => {

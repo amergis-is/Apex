@@ -4,6 +4,7 @@ import type { ProductProposalContent } from '../../../shared/types/productReques
 import { formatCost, formatDuration } from '../../../shared/utils/productRequestProposal';
 import type { AdminRequestView, EvaluationRunView } from '../../hooks/useProductRequestAdmin';
 import { RECOMMENDATION_LABELS } from './ProposalView';
+import { RequirementsRoadmap, requirementsRoadmap } from './RequirementsRoadmap';
 import styles from './RequestAProduct.module.css';
 import sheet from './ProposalView.module.css';
 
@@ -85,9 +86,10 @@ interface DecisionCanvasProps {
   data: AdminRequestView;
   run: EvaluationRunView;
   evaluation: IntakeEvaluation;
+  showRoadmap?: boolean;
 }
 
-export function DecisionCanvas({ data, run, evaluation }: DecisionCanvasProps) {
+export function DecisionCanvas({ data, run, evaluation, showRoadmap = true }: DecisionCanvasProps) {
   const [selection, setSelection] = useState(0);
   const { assessment, decision, verdict, confidence, risk, priority } = evaluation;
   const discovery = verdict === 'needs-clarification';
@@ -156,6 +158,7 @@ export function DecisionCanvas({ data, run, evaluation }: DecisionCanvasProps) {
           <small>No proposal has been prepared. Review the options privately before asking the requester.</small>
         )}
       </section>
+      {showRoadmap && <RequirementsRoadmap groups={requirementsRoadmap(data, run)} />}
       {active && (
         <section className={sheet.options}>
           <h3>Options to compare</h3>
