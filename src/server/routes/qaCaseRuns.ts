@@ -177,6 +177,28 @@ router.get('/work-items/assignable-users', requirePermission('planning:qa'), asy
   }
 });
 
+/**
+ * QA Lab: every state Azure DevOps allows for each QA Lab work item type in
+ * the selected project, including states that no work item uses yet.
+ */
+router.get('/work-items/states', requirePermission('planning:qa'), async (req, res, next) => {
+  try {
+    const project = typeof req.query.project === 'string' ? req.query.project.trim() : '';
+    if (!project) {
+      res.status(400).json({ error: 'A project query parameter is required' });
+      return;
+    }
+    if (project.toLowerCase() === 'apex') {
+      res.json({ statesByType: {} });
+      return;
+    }
+
+    res.json({ statesByType: await new AzureDevOpsService(project).listProjectWorkItemStates() });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** Azure DevOps refused the request for a reason the tester can read, such as an assignee it does not accept. */
 function isAdoRejection(err: unknown): err is Error {
   if (!(err instanceof Error)) return false;
