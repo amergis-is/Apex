@@ -1,4 +1,5 @@
 import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths } from '../services/azureDevOps';
+import { resetAdoConnectionCache } from '../services/adoConnection';
 import { TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
 import * as azdev from 'azure-devops-node-api';
 import { retryWithBackoff } from '../utils/retry';
@@ -21,6 +22,7 @@ describe('AzureDevOpsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAdoConnectionCache();
     
     // Set up environment variables
     process.env = {
@@ -67,8 +69,10 @@ describe('AzureDevOpsService', () => {
   });
 
   describe('constructor', () => {
-    it('should create service with environment variables', () => {
+    it('should create service with environment variables', async () => {
       const service = new AzureDevOpsService();
+      // The SDK client is built per call, once the credential is resolved.
+      await (service as any).api();
       expect(azdev.WebApi).toHaveBeenCalledWith(
         'https://dev.azure.com/test-org',
         undefined,
@@ -123,6 +127,7 @@ describe('AzureDevOpsService', () => {
             'System.Title': 'A backlog item',
             'System.State': 'New',
             'System.WorkItemType': 'Product Backlog Item',
+            'System.AssignedTo': { displayName: 'Grace Hopper', uniqueName: 'grace@example.com' },
           },
         },
         {
@@ -157,10 +162,82 @@ describe('AzureDevOpsService', () => {
       expect(result).toEqual({
         truncated: false,
         items: [
-          { id: 90441, title: 'A backlog item', state: 'New', workItemType: 'Product Backlog Item' },
-          { id: 12, title: 'A bug', state: 'Active', workItemType: 'Bug' },
+          {
+            id: 90441,
+            title: 'A backlog item',
+            state: 'New',
+            workItemType: 'Product Backlog Item',
+            assignedTo: 'Grace Hopper',
+          },
+          { id: 12, title: 'A bug', state: 'Active', workItemType: 'Bug', assignedTo: null },
         ],
       });
+      expect(mockWitApi.getWorkItems.mock.calls[0][1]).toContain('System.AssignedTo');
+    });
+  });
+
+  describe('listProjectAssignableUsers', () => {
+    it('lists the members of every team once by email, sorted by name, and skips a team that cannot be read', async () => {
+      mockCoreApi.getTeams = jest.fn().mockResolvedValue([
+        { id: 't1', name: 'Dev' },
+        { id: 't2', name: 'QA' },
+        { id: 't3', name: 'Broken' },
+      ]);
+      mockCoreApi.getTeamMembersWithExtendedProperties = jest.fn(async (_project: string, team: string) => {
+        if (team === 'Broken') throw new Error('Team not readable');
+        if (team === 'Dev') {
+          return [
+            { identity: { displayName: 'Grace Hopper', uniqueName: 'Grace@Example.com' } },
+            { identity: { displayName: 'Ada Lovelace', uniqueName: 'ada@example.com' } },
+          ];
+        }
+        return [
+          { identity: { displayName: 'Grace Hopper', uniqueName: 'grace@example.com' } },
+          { identity: { displayName: 'No Email' } },
+        ];
+      });
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      const service = new AzureDevOpsService('MaxView');
+      const users = await service.listProjectAssignableUsers();
+
+      expect(users).toEqual([
+        { name: 'Ada Lovelace', email: 'ada@example.com' },
+        { name: 'Grace Hopper', email: 'grace@example.com' },
+      ]);
+      expect(mockCoreApi.getTeams).toHaveBeenCalledWith('MaxView');
+      errorSpy.mockRestore();
+    });
+  });
+
+  describe('createBugWorkItem', () => {
+    const spec = {
+      title: 'Totals are wrong',
+      reproStepsHtml: '',
+      parentId: 10,
+      areaPath: 'MaxView',
+      attachments: [],
+    };
+
+    beforeEach(() => {
+      mockWitApi.getWorkItem.mockResolvedValue({ fields: { 'System.IterationPath': 'MaxView\\Sprint 1' } });
+      mockWitApi.createWorkItem.mockResolvedValue({ id: 555 });
+    });
+
+    it('sets the assignee when one is given', async () => {
+      const service = new AzureDevOpsService('MaxView');
+      await service.createBugWorkItem({ ...spec, assignedTo: 'grace@example.com' });
+
+      const patch = mockWitApi.createWorkItem.mock.calls[0][1] as Array<{ path: string; value: unknown }>;
+      expect(patch).toContainEqual({ op: 'add', path: '/fields/System.AssignedTo', value: 'grace@example.com' });
+    });
+
+    it('leaves the assignee out when none is given', async () => {
+      const service = new AzureDevOpsService('MaxView');
+      await service.createBugWorkItem(spec);
+
+      const patch = mockWitApi.createWorkItem.mock.calls[0][1] as Array<{ path: string }>;
+      expect(patch.some((operation) => operation.path === '/fields/System.AssignedTo')).toBe(false);
     });
   });
 
@@ -1784,6 +1861,67 @@ describe('AzureDevOpsService', () => {
         path: '/relations/-',
         value: { rel: 'Microsoft.VSTS.Common.TestedBy-Forward', url: 'https://dev.azure.com/test-org/_apis/wit/workItems/600' },
       }], 777, 'MatterWorx');
+    });
+  });
+
+  describe('getBugParentFields', () => {
+    it('returns areaPath, teamProject, and workItemType for an existing work item', async () => {
+      const getWorkItem = jest.fn().mockResolvedValue({
+        fields: {
+          'System.AreaPath': 'MatterWorx\\Core',
+          'System.TeamProject': 'MatterWorx',
+          'System.WorkItemType': 'Product Backlog Item',
+        },
+      });
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      const result = await service.getBugParentFields(18452);
+
+      expect(getWorkItem).toHaveBeenCalledWith(
+        18452,
+        ['System.AreaPath', 'System.TeamProject', 'System.WorkItemType'],
+        undefined,
+        undefined,
+        'MatterWorx',
+      );
+      expect(result).toEqual({
+        areaPath: 'MatterWorx\\Core',
+        teamProject: 'MatterWorx',
+        workItemType: 'Product Backlog Item',
+      });
+    });
+
+    it('returns null when getWorkItem returns null, undefined, or missing fields', async () => {
+      const getWorkItem = jest
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({});
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      expect(await service.getBugParentFields(101)).toBeNull();
+      expect(await service.getBugParentFields(102)).toBeNull();
+      expect(await service.getBugParentFields(103)).toBeNull();
+    });
+
+    it('returns null when getWorkItem throws a 404 error', async () => {
+      const err = Object.assign(new Error('Work item does not exist'), { statusCode: 404 });
+      const getWorkItem = jest.fn().mockRejectedValue(err);
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      expect(await service.getBugParentFields(99999)).toBeNull();
+    });
+
+    it('rethrows non-404 errors from getWorkItem', async () => {
+      const err = Object.assign(new Error('Internal Server Error'), { statusCode: 500 });
+      const getWorkItem = jest.fn().mockRejectedValue(err);
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ getWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      await expect(service.getBugParentFields(18452)).rejects.toThrow('Internal Server Error');
     });
   });
 });

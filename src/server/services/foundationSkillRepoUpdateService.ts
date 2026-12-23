@@ -891,7 +891,7 @@ export async function updateRepoWithFoundationSkills(
       ? `chore/apex-skills-rollback-${version.replace(/\./g, '-')}-${randomBytes(3).toString('hex')}`
       : `chore/apex-skills-${version.replace(/\./g, '-')}-${randomBytes(3).toString('hex')}`;
   const sessionId = makeSessionId(repo, version);
-  const remote = resolveGitRemote(provider, project, repo);
+  const remote = await resolveGitRemote(provider, project, repo);
 
   let workspaceDir: string | null = null;
   let prUrl: string | null = null;

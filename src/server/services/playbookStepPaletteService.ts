@@ -9,8 +9,15 @@ import { listStepTypeDescriptors } from './playbookSteps/registry';
  */
 const NOT_ADDABLE_STEP_TYPES = new Set(['interview', 'build']);
 
+/**
+ * Connector nodes are retired from the palette. Agent steps have built-in connector capabilities,
+ * and published graphs that already hold a connector still run.
+ */
+const NOT_ADDABLE_STEP_TYPES_WITH_RETIRED_CONNECTOR = new Set([...NOT_ADDABLE_STEP_TYPES, 'connector']);
+
 /** Step types exposed to the authoring canvas palette. */
 export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
+  const notAddable = NOT_ADDABLE_STEP_TYPES_WITH_RETIRED_CONNECTOR;
   return listStepTypeDescriptors().map((descriptor) => ({
     stepType: descriptor.stepType,
     schemaVersion: descriptor.schemaVersion,
@@ -20,6 +27,6 @@ export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
     inputJsonSchema: toJSONSchema(descriptor.inputSchema) as Record<string, unknown>,
     outputJsonSchema: toJSONSchema(descriptor.outputSchema) as Record<string, unknown>,
     canSuspend: descriptor.canSuspend,
-    addable: !NOT_ADDABLE_STEP_TYPES.has(descriptor.stepType),
+    addable: !notAddable.has(descriptor.stepType),
   }));
 }

@@ -293,6 +293,36 @@ describe('qaCaseRunService', () => {
     expect(ado.linkBugToTestResult).toHaveBeenCalledWith(777, 900, 100000);
   });
 
+  it('assigns the Bug to the trimmed assignee email when one is given', async () => {
+    dbState.runs = [draft()];
+    dbState.files = [];
+    const ado = makeAdo();
+
+    await createRunBug('suite-1', 'TC-1', ado, { assignedTo: '  grace@example.com ' });
+
+    expect(ado.createBugWorkItem.mock.calls[0][0].assignedTo).toBe('grace@example.com');
+  });
+
+  it('leaves the Bug unassigned when the assignee is missing or blank', async () => {
+    dbState.runs = [draft()];
+    dbState.files = [];
+    const ado = makeAdo();
+
+    await createRunBug('suite-1', 'TC-1', ado, { assignedTo: '   ' });
+
+    expect('assignedTo' in ado.createBugWorkItem.mock.calls[0][0]).toBe(false);
+  });
+
+  it('refuses an assignee that is not text or is over 256 characters, before Azure DevOps is called', async () => {
+    dbState.runs = [draft()];
+    const ado = makeAdo();
+
+    await expect(createRunBug('suite-1', 'TC-1', ado, { assignedTo: 42 })).rejects.toBeInstanceOf(QaCaseRunInputError);
+    await expect(createRunBug('suite-1', 'TC-1', ado, { assignedTo: 'a'.repeat(257) }))
+      .rejects.toBeInstanceOf(QaCaseRunInputError);
+    expect(ado.createBugWorkItem).not.toHaveBeenCalled();
+  });
+
   it('refuses a Bug when the failure has no comment', async () => {
     dbState.runs = [draft({ stepResults: [{ order: 2, outcome: 'failed', comment: '', ...steps[1] }] })];
     const ado = makeAdo();

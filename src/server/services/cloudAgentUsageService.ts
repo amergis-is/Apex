@@ -5,7 +5,7 @@
  */
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
-import { agentRuns, aiUsageEvents, devSessions } from '../db/schema';
+import { agentRuns, aiUsageEvents, devSessions, playbookStepRuns } from '../db/schema';
 import type { AgentRunExecutionSnapshot, AgentRunStatus, ExecutionSnapshot } from '../../shared/types/agentRunLifecycle';
 import type { AiUsageStatus } from '../../shared/types/aiCostAnalytics';
 import { computeCost, estimateTokens } from './aiUsageService';
@@ -116,6 +116,19 @@ export async function recordCloudAgentUsage(input: RecordCloudAgentUsageInput): 
   const tokenSource = tokens ? 'exact' : 'estimated';
   const workItemId = snapshot?.cloudAgent?.workItemId ?? snapshot?.cloudAgent?.bugWorkItemId;
   const userId = run?.requestedByUserId ?? await sessionAuthorId(run?.devSessionId);
+  let entityType: string | null = run?.devSessionId ? 'dev-session' : null;
+  let entityId: string | null = run?.devSessionId ?? null;
+  if (!entityType && playbookStepRuns) {
+    const [playbookStep] = await db
+      .select({ runId: playbookStepRuns.runId })
+      .from(playbookStepRuns)
+      .where(eq(playbookStepRuns.agentRunId, input.runId))
+      .limit(1);
+    if (playbookStep) {
+      entityType = 'playbook-run';
+      entityId = playbookStep.runId;
+    }
+  }
 
   await db.insert(aiUsageEvents).values({
     provider: 'cursor',
@@ -126,8 +139,8 @@ export async function recordCloudAgentUsage(input: RecordCloudAgentUsageInput): 
     skillPath: snapshot?.skillPath ?? null,
     threadId: run?.threadId ?? null,
     runId: input.runId,
-    entityType: run?.devSessionId ? 'dev-session' : null,
-    entityId: run?.devSessionId ?? null,
+    entityType,
+    entityId,
     workItemId: workItemId != null ? String(workItemId) : null,
     userId,
     inputTokens,

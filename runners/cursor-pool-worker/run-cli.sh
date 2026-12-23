@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# One cloud-agent run inside the container. Clones with ADO_PAT, runs the
+# One cloud-agent run inside the container. Clones with the Azure DevOps credential (ADO_PAT, or ADO_BEARER_TOKEN for a managed identity), runs the
 # Cursor CLI, pushes the branch, then opens the pull request as the developer
 # who started the run (ADO_USER_TOKEN). Does not call the Cloud Agents API.
 set -euo pipefail
 
 : "${CURSOR_API_KEY:?CURSOR_API_KEY is required}"
-: "${ADO_PAT:?ADO_PAT is required}"
+if [ -z "${ADO_PAT:-}" ] && [ -z "${ADO_BEARER_TOKEN:-}" ]; then
+  echo "ADO_PAT or ADO_BEARER_TOKEN is required" >&2
+  exit 1
+fi
 : "${REPO_URL:?REPO_URL is required}"
 : "${AGENT_BASE_BRANCH:?AGENT_BASE_BRANCH is required}"
 : "${AGENT_BRANCH:?AGENT_BRANCH is required}"
@@ -44,6 +47,18 @@ git config --global credential.useHttpPath true
 # only authenticates the push.
 git config --global user.email "${AGENT_AUTHOR_EMAIL:-apex-cloud-agent@local}"
 git config --global user.name "${AGENT_AUTHOR_NAME:-Apex Cloud Agent}"
+# A managed-identity token is sent as a host-scoped header only on Azure DevOps git requests
+# (never globally, so GitHub submodules or other HTTPS hosts never receive the Entra token).
+# A PAT goes through the credential helper.
+if [ -n "${ADO_BEARER_TOKEN:-}" ]; then
+  git config --global "http.https://dev.azure.com/.extraHeader" "Authorization: Bearer ${ADO_BEARER_TOKEN}"
+  repo_host="$(printf '%s' "${REPO_URL}" | sed -nE 's#^https://([^/@]+)(/.*)?$#\1#p')"
+  case "${repo_host}" in
+    *.dev.azure.com|*.visualstudio.com)
+      git config --global "http.https://${repo_host}/.extraHeader" "Authorization: Bearer ${ADO_BEARER_TOKEN}"
+      ;;
+  esac
+fi
 
 emit_activity() {
   printf 'APEX_ACTIVITY %s\n' "$(jq -nc \
@@ -205,7 +220,11 @@ if [ -n "${ADO_USER_TOKEN:-}" ]; then
   auth_header="Authorization: Bearer ${ADO_USER_TOKEN}"
 else
   echo "APEX_ACTIVITY {\"id\":\"pr:auth\",\"kind\":\"status\",\"title\":\"No developer token\",\"detail\":\"Opening the pull request as the service account\",\"status\":\"running\"}"
-  auth_header="Authorization: Basic $(printf ':%s' "${ADO_PAT}" | base64 -w 0)"
+  if [ -n "${ADO_BEARER_TOKEN:-}" ]; then
+    auth_header="Authorization: Bearer ${ADO_BEARER_TOKEN}"
+  else
+    auth_header="Authorization: Basic $(printf ':%s' "${ADO_PAT}" | base64 -w 0)"
+  fi
 fi
 # The branch is already on the remote. A failed pull-request call must not
 # exit non-zero: Azure would retry the replica and run the agent again.

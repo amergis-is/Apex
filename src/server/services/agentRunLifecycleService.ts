@@ -394,6 +394,9 @@ export async function enqueue(input: EnqueueAgentRunInput): Promise<{ runId: str
             ...(input.snapshot.cloudAgent.pullRequestAuthorId
               ? { pullRequestAuthorId: input.snapshot.cloudAgent.pullRequestAuthorId }
               : {}),
+            ...(input.snapshot.cloudAgent.apexAuthored
+              ? { apexAuthored: true }
+              : {}),
             ...(input.snapshot.cloudAgent.delivery
               ? { delivery: input.snapshot.cloudAgent.delivery }
               : {}),

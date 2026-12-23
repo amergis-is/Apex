@@ -27,6 +27,8 @@ import * as playbookEngine from './playbookEngine';
 import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecution';
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
+import { drainQueuedRunsAfterTerminal } from './playbookRunService';
+import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
   type PlaybookGraph,
@@ -70,21 +72,25 @@ export interface PlaybookAdvanceOutcome {
  * Marks a run finished. Guarded on `running` so a run that expired or was cancelled underneath us
  * is never overwritten — the same conditional-update discipline the step transitions use.
  */
-async function markRunCompleted(runId: string): Promise<boolean> {
+async function markRunCompleted(runId: string): Promise<string | null> {
   const updated = await db
     .update(playbookRuns)
     .set({ status: 'completed', completedAt: nowIso(), updatedAt: nowIso() })
     .where(and(eq(playbookRuns.id, runId), eq(playbookRuns.status, 'running')))
-    .returning({ id: playbookRuns.id });
+    .returning({ project: playbookRuns.project });
 
-  return updated.length > 0;
+  return updated[0]?.project ?? null;
 }
 
-async function markRunFailed(runId: string): Promise<void> {
-  await db
+/** Returns the run's project when this call moved the run to failed, otherwise null. */
+async function markRunFailed(runId: string): Promise<string | null> {
+  const updated = await db
     .update(playbookRuns)
     .set({ status: 'failed', completedAt: nowIso(), updatedAt: nowIso() })
-    .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])));
+    .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])))
+    .returning({ project: playbookRuns.project });
+
+  return updated[0]?.project ?? null;
 }
 
 /**
@@ -102,11 +108,19 @@ async function applyEngineOutcome(
   }
   if (outcome.endedAs === 'failed') {
     console.error('[playbook] Workflow execution failed:', { runId, error: outcome.error });
-    await markRunFailed(runId);
+    const project = await markRunFailed(runId);
+    if (project) {
+      drainQueuedRunsAfterTerminal(project);
+      await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId });
+    }
     return { advanced: true, endedAs: 'failed' };
   }
   if (outcome.endedAs === 'completed') {
-    await markRunCompleted(runId);
+    const project = await markRunCompleted(runId);
+    if (project) {
+      drainQueuedRunsAfterTerminal(project);
+      await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_completed', runId });
+    }
     return { advanced: true, endedAs: 'completed' };
   }
   // Parked. Whatever wakes it — an approval, a terminal event, the sweep — advances from there.

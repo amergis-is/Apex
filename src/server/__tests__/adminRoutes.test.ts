@@ -10,6 +10,7 @@ import express from 'express';
 import adminRouter from '../routes/admin';
 import * as rbacService from '../services/rbacService';
 import * as projectSettingsService from '../services/projectSettingsService';
+import { adoServiceIdentity } from '../services/adoServiceIdentity';
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
 
@@ -18,6 +19,7 @@ let mockPermissions = new Set(['admin:roles']);
 jest.mock('../services/rbacService');
 jest.mock('../services/projectSettingsService');
 jest.mock('../services/groupService');
+jest.mock('../services/adoServiceIdentity');
 
 jest.mock('@cursor/sdk', () => ({
   Cursor: {
@@ -1593,5 +1595,76 @@ describe('GET /api/admin/available-models', () => {
     expect(res.body).toHaveProperty('models');
     // SDK must NOT have been called again — the cached result is served.
     expect(MockCursor.models.list).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/admin/ado-identity-health', () => {
+  const mockIdentity = adoServiceIdentity as jest.MockedFunction<typeof adoServiceIdentity>;
+  const originalMode = process.env.ADO_AUTH_MODE;
+
+  beforeEach(() => {
+    mockPermissions = new Set(['admin:roles']);
+    mockIdentity.mockReset();
+  });
+
+  afterEach(() => {
+    if (originalMode === undefined) delete process.env.ADO_AUTH_MODE;
+    else process.env.ADO_AUTH_MODE = originalMode;
+  });
+
+  it('reports the identity and matches the expected Apex display name', async () => {
+    process.env.ADO_AUTH_MODE = 'managed_identity';
+    mockIdentity.mockResolvedValue({ id: 'id-1', account: 'apex-acct', displayName: 'Apex' });
+
+    const res = await request(buildApp('oid-1')).get('/api/admin/ado-identity-health');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      mode: 'managed_identity',
+      authenticatedUser: { providerDisplayName: 'Apex', account: 'apex-acct' },
+      expectedDisplayName: 'Apex',
+      matchesExpected: true,
+    });
+  });
+
+  it('reports a mismatch when Azure DevOps names a different identity', async () => {
+    delete process.env.ADO_AUTH_MODE;
+    mockIdentity.mockResolvedValue({ id: 'id-2', account: 'jane@example.com', displayName: 'Jane Developer' });
+
+    const res = await request(buildApp('oid-1')).get('/api/admin/ado-identity-health');
+
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBe('pat');
+    expect(res.body.matchesExpected).toBe(false);
+  });
+
+  it('returns 503 with the error when the identity check fails', async () => {
+    delete process.env.ADO_AUTH_MODE;
+    mockIdentity.mockRejectedValue(new Error('Azure DevOps is not configured on this server: ADO_PAT is not set (ADO_AUTH_MODE is pat).'));
+
+    const res = await request(buildApp('oid-1')).get('/api/admin/ado-identity-health');
+
+    expect(res.status).toBe(503);
+    expect(res.body.mode).toBe('pat');
+    expect(res.body.error).toContain('ADO_PAT is not set');
+  });
+
+  it('returns 503 without checking Azure DevOps when ADO_AUTH_MODE is unknown', async () => {
+    process.env.ADO_AUTH_MODE = 'oauth';
+
+    const res = await request(buildApp('oid-1')).get('/api/admin/ado-identity-health');
+
+    expect(res.status).toBe(503);
+    expect(res.body.error).toContain('ADO_AUTH_MODE must be one of');
+    expect(mockIdentity).not.toHaveBeenCalled();
+  });
+
+  it('is gated by admin:roles', async () => {
+    mockPermissions = new Set();
+
+    const res = await request(buildApp('oid-1')).get('/api/admin/ado-identity-health');
+
+    expect(res.status).toBe(403);
+    expect(mockIdentity).not.toHaveBeenCalled();
   });
 });

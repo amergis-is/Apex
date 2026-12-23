@@ -3880,7 +3880,7 @@ async function eagerPushDevSession(
 
   // Push branch to remote
   try {
-    const remote = resolveGitRemote(
+    const remote = await resolveGitRemote(
       kickoff.skillProvider ?? 'ado',
       kickoff.project,
       kickoff.repo
@@ -4151,6 +4151,7 @@ export function resolveInteractiveWorkflowClass(
   if (state.isInterviewThread) return 'interview';
   if (state.thread.kickoff.agentModule === 'brainstorm') return 'brainstorm';
   if (state.thread.kickoff.askApex) return 'ask-apex';
+  if (state.thread.kickoff.myWorkItem) return 'assistant';
   const assistantType = state.thread.kickoff.assistantType;
   if (assistantType === 'prd' || assistantType === 'design-doc') {
     return 'assistant';

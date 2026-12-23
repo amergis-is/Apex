@@ -7,6 +7,7 @@ import React, {
 } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppShell } from '../hooks/useAppShell';
+import { PlaybookAutomatePill } from './PlaybookAutomatePill';
 import {
   useFeatureRequests,
   useUpdateFeatureRequest,
@@ -398,6 +399,11 @@ export const FeatureRequestsView: React.FC = () => {
               </p>
             </div>
             <div className={gridStyles.headerActions}>
+              <PlaybookAutomatePill
+                module="prod-support"
+                label="Triage Playbooks"
+                data-testid="feature-requests-triage-playbooks"
+              />
               {canManage && (
                 <button
                   type="button"

@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useNotifications, useMarkAsRead, useMarkAllAsRead } from '../hooks/useNotifications';
+import {
+  useNotifications,
+  useMarkAsRead,
+  useMarkAllAsRead,
+  useDecideNotificationGate,
+} from '../hooks/useNotifications';
 import { useNotificationContext } from '../contexts/NotificationContext';
 import { NotificationPreferences } from './NotificationPreferences';
 import type { AppNotification, NotificationType } from '../../shared/types/notification';
@@ -32,6 +37,7 @@ export function getTypeIcon(type: NotificationType): React.ReactNode {
         </svg>
       );
     case 'user-action':
+    case 'playbook-action':
       return (
         <svg viewBox="0 0 16 16" fill="none">
           <path d="M8 8a3 3 0 100-6 3 3 0 000 6z" />
@@ -39,6 +45,7 @@ export function getTypeIcon(type: NotificationType): React.ReactNode {
         </svg>
       );
     case 'background':
+    case 'playbook-update':
       return (
         <svg viewBox="0 0 16 16" fill="none">
           <path d="M3 8.5L6 11.5 13 4.5" />
@@ -84,6 +91,20 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ onClose 
   const { decrementUnread, resetUnread } = useNotificationContext();
   const navigate = useNavigate();
   const [showPreferences, setShowPreferences] = useState(false);
+  const decideGate = useDecideNotificationGate();
+  const [decisionError, setDecisionError] = useState<{ id: string; message: string } | null>(null);
+
+  const handleDecision = (item: AppNotification, decision: 'approved' | 'rejected') => {
+    setDecisionError(null);
+    decideGate.mutate(
+      { notificationId: item.id, decision },
+      {
+        onSuccess: () => decrementUnread(),
+        onError: (err) =>
+          setDecisionError({ id: item.id, message: err.message || 'Apex could not record that decision.' }),
+      },
+    );
+  };
 
   const handleItemClick = (item: AppNotification) => {
     if (!item.read) {
@@ -170,8 +191,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ onClose 
                 const walkthroughItem = isWalkthroughPublishNotificationLink(item.link);
                 const diagramShareItem = isDiagramShareNotificationLink(item.link);
                 return (
+                  <div key={item.id} className={styles['center-item-wrap']}>
                   <button
-                    key={item.id}
                     type="button"
                     className={`${styles['center-item']} ${!item.read ? styles['center-item-unread'] : ''}`}
                     onClick={() => handleItemClick(item)}
@@ -191,6 +212,38 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ onClose 
                     </div>
                     {!item.read && <span className={styles['center-item-dot']} />}
                   </button>
+                  {item.canDecideInline && !item.read && (
+                    <div className={styles['center-item-decision']}>
+                      <button
+                        type="button"
+                        className={styles['center-decision-approve']}
+                        disabled={decideGate.isPending}
+                        onClick={() => handleDecision(item, 'approved')}
+                        data-testid={`notification-item-approve-${item.id}`}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className={styles['center-decision-reject']}
+                        disabled={decideGate.isPending}
+                        onClick={() => handleDecision(item, 'rejected')}
+                        data-testid={`notification-item-reject-${item.id}`}
+                      >
+                        Reject
+                      </button>
+                      {decisionError?.id === item.id && (
+                        <span
+                          role="alert"
+                          className={styles['center-decision-error']}
+                          data-testid={`notification-item-decision-error-${item.id}`}
+                        >
+                          {decisionError.message}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  </div>
                 );
               })}
             </div>

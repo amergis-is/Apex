@@ -11,6 +11,8 @@ import {
   validateConfiguredRepository,
 } from '../services/foundationSkillAuthorizeService';
 import * as groupService from '../services/groupService';
+import { adoAuthMode, type AdoAuthMode } from '../services/adoAuthProvider';
+import { adoServiceIdentity, clearAdoServiceIdentityCache } from '../services/adoServiceIdentity';
 import * as buildProfileService from '../services/buildProfileService';
 import { isBuildFromPromptEnabled } from '../services/buildAccessService';
 import { isSuperAdminRequest } from '../utils/superAdmin';
@@ -833,6 +835,35 @@ router.put('/app-settings/teamsNotifications', async (req: Request, res: Respons
     res.json({ enabledTypes });
   } catch {
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// The Azure DevOps identity the server calls as (ADO_AUTH_MODE). After the ADO admin adds the
+// Apex managed identity, `matchesExpected` should be true.
+const ADO_APEX_DISPLAY_NAME = 'Apex';
+
+router.get('/ado-identity-health', async (_req: Request, res: Response): Promise<void> => {
+  let mode: AdoAuthMode;
+  try {
+    mode = adoAuthMode();
+  } catch (err) {
+    res.status(503).json({ error: err instanceof Error ? err.message : 'Invalid ADO_AUTH_MODE' });
+    return;
+  }
+  try {
+    clearAdoServiceIdentityCache();
+    const identity = await adoServiceIdentity();
+    res.json({
+      mode,
+      authenticatedUser: { providerDisplayName: identity.displayName, account: identity.account },
+      expectedDisplayName: ADO_APEX_DISPLAY_NAME,
+      matchesExpected: identity.displayName === ADO_APEX_DISPLAY_NAME,
+    });
+  } catch (err) {
+    res.status(503).json({
+      mode,
+      error: err instanceof Error ? err.message : 'Azure DevOps identity check failed',
+    });
   }
 });
 

@@ -24,6 +24,21 @@ import { QaCaseNotFoundError } from './qaCaseRegenerationService';
 export const MAX_RUN_COMMENT_LENGTH = 4000;
 export const MAX_RUN_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_RUN_ATTACHMENTS = 20;
+export const MAX_BUG_ASSIGNEE_LENGTH = 256;
+
+/**
+ * Reads the optional assignee email a Bug is created with. A missing or blank value means
+ * unassigned. Anything that is not text, or is too long, comes back as an `error`.
+ */
+export function parseBugAssignee(raw: unknown): { assignedTo: string | undefined; error: string | null } {
+  if (raw === undefined || raw === null) return { assignedTo: undefined, error: null };
+  if (typeof raw !== 'string') return { assignedTo: undefined, error: 'Assignee must be text' };
+  const trimmed = raw.trim();
+  if (trimmed.length > MAX_BUG_ASSIGNEE_LENGTH) {
+    return { assignedTo: undefined, error: `Assignee must be at most ${MAX_BUG_ASSIGNEE_LENGTH} characters` };
+  }
+  return { assignedTo: trimmed.length > 0 ? trimmed : undefined, error: null };
+}
 
 export type QaCaseRunAdo = Pick<
   AzureDevOpsService,
@@ -149,7 +164,14 @@ export async function removeRunAttachment(suiteId: string, localCaseId: string, 
  * none is. The Bug is a child of the PBI; it is linked to the Test Case now when the case
  * is in Azure DevOps, otherwise when the case is published.
  */
-export async function createRunBug(suiteId: string, localCaseId: string, ado: QaCaseRunAdo): Promise<QaLabCaseRun> {
+export async function createRunBug(
+  suiteId: string,
+  localCaseId: string,
+  ado: QaCaseRunAdo,
+  options: { assignedTo?: unknown } = {},
+): Promise<QaLabCaseRun> {
+  const { assignedTo, error: assigneeError } = parseBugAssignee(options.assignedTo);
+  if (assigneeError) throw new QaCaseRunInputError(assigneeError);
   const runCase = await resolveRunCase(suiteId, localCaseId);
   const run = (await findDraft(runCase)) ?? (await findLastPublished(runCase));
   if (!run) throw new QaCaseRunInputError('Record a failed result before filing a Bug');
@@ -174,6 +196,7 @@ export async function createRunBug(suiteId: string, localCaseId: string, ado: Qa
     parentId: runCase.parentWorkItemId,
     ...(runCase.ado ? { testCaseId: runCase.ado.testCaseId } : {}),
     areaPath: projectAreaPath(runCase.project, runCase.sourceSnapshot),
+    ...(assignedTo ? { assignedTo } : {}),
     attachments: files,
   });
   if (run.adoRunId !== null && run.adoResultId !== null) {
@@ -517,7 +540,7 @@ async function toRun(row: RunRow, steps?: QaLabTestCaseStep[]): Promise<QaLabCas
   };
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -525,6 +548,6 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function multiline(value: string): string {
+export function multiline(value: string): string {
   return escapeHtml(value.trim()).replace(/\r?\n/g, '<br/>');
 }

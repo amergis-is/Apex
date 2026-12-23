@@ -1,9 +1,9 @@
 /**
- * The `cursor-agent` step type (the Agent task).
+ * The `cursor-agent` step type (autonomous Agent task).
  *
- * This file is the autonomous mode. When the pinned Skill declares `skill-type: interactive`,
- * `executeCursorAgentStep` hands the step to `agentTaskChat.ts` instead, which chats with an
- * assignee and resumes on approval. Everything below describes the autonomous mode.
+ * Interactive human-in-the-loop agent tasks use the separate `interactive-agent` step type in
+ * `agentTaskChat.ts`, which runs on `ai-runs-interactive`. Autonomous `cursor-agent` steps run on
+ * the isolated V2 document worker so bursts of Playbook runs never saturate the interactive pool.
  *
  * Its one hard rule is negative: it must never await the agent run's completion. A process-resident
  * waiter is precisely what the engine was adopted to eliminate, so the adapter enqueues, records the
@@ -42,9 +42,7 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill, assertAgentTaskConfigForMode, assertAgentTaskHandoffTarget } from '../playbookAgentTaskMode';
-import { iterationIndex } from '../playbookLoopCursor';
-import { startAgentTaskChat } from './agentTaskChat';
+import { assertAgentTaskConfigForMode } from '../playbookAgentTaskMode';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
@@ -84,11 +82,6 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
 }
 
 /**
- * Admits the step's agent run on the V2 document lane and returns its run id, or null when the
- * router did not reach a worker. The router's in-process fallback is a no-op here: running the
- * agent on App Service would hide a V2 failure, so the caller fails the step as retryable instead.
- */
-/**
  * The V2 specification must carry the same Skill bytes the policy was hashed from.
  * `prepareBackgroundWorkflowTurn` loads a catalog copy, and that copy can differ from the
  * App Service file the policy already pinned. The worker then refuses the run.
@@ -120,6 +113,12 @@ function bindPolicySkill<T extends { prompt: string; skillContent?: string }>(
   };
 }
 
+/**
+ * Admits the step's agent run on the isolated V2 document worker lane and returns its run id, or
+ * null when the router did not reach a worker. The router's in-process fallback is a no-op here:
+ * running the agent on App Service would hide a V2 failure, so the caller fails the step as
+ * retryable instead.
+ */
 async function routeStepThroughV2(input: {
   userId: string;
   project: string;
@@ -173,6 +172,9 @@ export async function executeCursorAgentStep(
   context: PlaybookStepExecutionContext
 ): Promise<PlaybookStepOutcome> {
   const config = parseStepInput<CursorAgentStepConfig>(STEP_TYPE, context.config);
+  if (config.handoffToGate || config.reviewByInitiator) {
+    assertAgentTaskConfigForMode(context.stepId, context.config, 'autonomous');
+  }
 
   /*
    * Before anything exists to clean up. Validating after the thread and agent run were created
@@ -201,7 +203,6 @@ export async function executeCursorAgentStep(
     skillPath,
     skillContent,
     mcpProfile: config.mcpProfile,
-    readOnlyHandoff: Boolean(config.handoffToGate || config.reviewByInitiator),
     repository: skillConfig?.skillRepo ?? context.project,
     provider: skillConfig?.skillProvider,
     enforce: true,
@@ -209,9 +210,8 @@ export async function executeCursorAgentStep(
       ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
       : {}),
   });
-  const graphNodeId = config.handoffToGate ? iterationIndex(context.stepId).baseId : context.stepId;
   const frozenPolicy = context.graph?.nodes.find(
-    (node) => node.id === graphNodeId
+    (node) => node.id === context.stepId
   )?.agentPolicy;
   if (
     frozenPolicy
@@ -231,25 +231,6 @@ export async function executeCursorAgentStep(
   const policy = frozenPolicy
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
-
-  // The published node can choose how to run an upstream Skill. Each chat turn adds the outcome
-  // instruction itself, so the opening context carries the bare prompt.
-  const mode = agentTaskModeOfSkill(skillContent, config.agentMode);
-  if (config.handoffToGate || config.reviewByInitiator) {
-    assertAgentTaskConfigForMode(context.stepId, context.config, mode);
-  }
-  if (config.handoffToGate) {
-    assertAgentTaskHandoffTarget(context.graph, graphNodeId, config.handoffToGate);
-  }
-  if (mode === 'interactive') {
-    return startAgentTaskChat({
-      context,
-      config,
-      skillContent,
-      skillConfig,
-      prompt: await withWorkItemSection(config.prompt, context),
-    });
-  }
 
   const prompt = await withWorkItemSection(stepPrompt, context);
 

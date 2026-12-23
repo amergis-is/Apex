@@ -11,6 +11,7 @@ interface NotificationContextValue {
   isConnected: boolean;
   decrementUnread: () => void;
   resetUnread: () => void;
+  showLocalToast: (title: string) => void;
 }
 
 const NotificationContext = createContext<NotificationContextValue>({
@@ -20,6 +21,7 @@ const NotificationContext = createContext<NotificationContextValue>({
   isConnected: false,
   decrementUnread: () => {},
   resetUnread: () => {},
+  showLocalToast: () => {},
 });
 
 export const useNotificationContext = () => useContext(NotificationContext);
@@ -56,6 +58,43 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
     void playGenerationSound(prefs.generationSoundId);
   }, []);
 
+  const prependToast = useCallback((notification: AppNotification) => {
+    setToasts((prev) => {
+      const next = [notification, ...prev];
+      if (next.length > MAX_TOASTS) {
+        const removed = next.pop()!;
+        const timerId = toastTimers.current.get(removed.id);
+        if (timerId != null) {
+          window.clearTimeout(timerId);
+          toastTimers.current.delete(removed.id);
+        }
+      }
+      return next;
+    });
+
+    const timerId = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== notification.id));
+      toastTimers.current.delete(notification.id);
+    }, TOAST_DURATION_MS);
+    toastTimers.current.set(notification.id, timerId);
+  }, []);
+
+  const showLocalToast = useCallback((title: string) => {
+    const randomId = globalThis.crypto?.randomUUID?.()
+      ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const id = `local-${randomId}`;
+    prependToast({
+      id,
+      userId: '',
+      type: 'user-action',
+      title,
+      body: null,
+      link: null,
+      read: true,
+      createdAt: new Date().toISOString(),
+    });
+  }, [prependToast]);
+
   useEffect(() => {
     soundPrefsRef.current = soundPrefs;
   }, [soundPrefs]);
@@ -82,25 +121,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
 
           if (data.toast) {
             maybePlayGenerationSound(data.notification);
-
-            setToasts((prev) => {
-              const next = [data.notification, ...prev];
-              if (next.length > MAX_TOASTS) {
-                const removed = next.pop()!;
-                const timerId = toastTimers.current.get(removed.id);
-                if (timerId != null) {
-                  window.clearTimeout(timerId);
-                  toastTimers.current.delete(removed.id);
-                }
-              }
-              return next;
-            });
-
-            const timerId = window.setTimeout(() => {
-              setToasts((prev) => prev.filter((t) => t.id !== data.notification.id));
-              toastTimers.current.delete(data.notification.id);
-            }, TOAST_DURATION_MS);
-            toastTimers.current.set(data.notification.id, timerId);
+            prependToast(data.notification);
           }
         }
       } catch {
@@ -117,7 +138,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
       }
       toastTimers.current.clear();
     };
-  }, [maybePlayGenerationSound]);
+  }, [maybePlayGenerationSound, prependToast]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -137,7 +158,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({ chil
   }, []);
 
   return (
-    <NotificationContext.Provider value={{ unreadCount, toasts, dismissToast, isConnected, decrementUnread, resetUnread }}>
+    <NotificationContext.Provider value={{ unreadCount, toasts, dismissToast, isConnected, decrementUnread, resetUnread, showLocalToast }}>
       {children}
     </NotificationContext.Provider>
   );

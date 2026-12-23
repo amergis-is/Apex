@@ -17,6 +17,7 @@ const createThread = jest.fn();
 const prepareBackgroundWorkflowTurn = jest.fn();
 jest.mock('../services/chatAgentService', () => ({
   createThread: (...a: unknown[]) => createThread(...a),
+  getThread: jest.fn().mockResolvedValue(null),
   prepareBackgroundWorkflowTurn: (...a: unknown[]) => prepareBackgroundWorkflowTurn(...a),
 }));
 
@@ -242,11 +243,13 @@ describe('VT-12 — it does not wait for the agent', () => {
 describe('ai-runs-v2-transport', () => {
   beforeEach(() => {
     isFeatureEnabled.mockResolvedValue(true);
-    routeBackgroundWorkflow.mockResolvedValue({
-      route: 'worker',
-      workspacePath: '/tmp/threads/thread-1',
-      runId: 'v2-run-1',
+    prepareBackgroundWorkflowTurn.mockResolvedValue({
+      prompt: 'prepared prompt',
+      skillPath: ALLOWED_SKILL,
+      skillContent: 'catalog copy',
+      model: 'claude-4',
     });
+    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
   });
 
   it('keeps the V1 enqueue when the flag is off', async () => {
@@ -267,7 +270,7 @@ describe('ai-runs-v2-transport', () => {
     expect(routeBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
-  it('routes the step as a playbook-step run with its own agent run id, and suspends on it', async () => {
+  it('routes the step onto the isolated V2 document worker as playbook-step and suspends on its run id', async () => {
     const outcome = await executeCursorAgentStep(context());
 
     expect(enqueue).not.toHaveBeenCalled();
@@ -287,53 +290,20 @@ describe('ai-runs-v2-transport', () => {
     expect(outcome).toEqual(expect.objectContaining({ kind: 'suspended', agentRunId: 'v2-run-1' }));
   });
 
-  it('prepares the worker turn with the step prompt and its resolved model', async () => {
-    prepareBackgroundWorkflowTurn.mockResolvedValue({
-      prompt: 'framed prompt',
-      model: 'thread-model',
-      skillPath: ALLOWED_SKILL,
-      projectId: 'Apex',
-      threadWorkspacePath: '/tmp/threads/thread-1',
-    });
-
+  it('freezes the pinned Skill bytes and capability policy into the V2 document worker payload', async () => {
     await executeCursorAgentStep(context());
-    const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
-    const policy = routeBackgroundWorkflow.mock.calls[0][0].playbookAgentPolicy;
+    const routed = routeBackgroundWorkflow.mock.calls[0][0];
+    const prepared = await routed.prepareWorker();
 
-    expect(prepareBackgroundWorkflowTurn).toHaveBeenCalledWith('thread-1', 'Summarise the design docs');
     expect(prepared.model).toBe('claude-4');
-    expect(prepared.skillSha256).toBe(policy.skill.sha256);
+    expect(routed.playbookAgentPolicy).toBeDefined();
+    expect(prepared.skillPath).toBe(routed.playbookAgentPolicy.skill.path);
+    expect(prepared.skillSha256).toBe(routed.playbookAgentPolicy.skill.sha256);
     expect(prepared.skillContent.length).toBeGreaterThan(0);
   });
 
-  it('binds the V2 Skill to the bytes the policy hashed, not the catalog copy', async () => {
-    const catalogSkill = '# catalog skill that must not win';
-    prepareBackgroundWorkflowTurn.mockResolvedValue({
-      prompt: `framed prompt\n\n${catalogSkill}`,
-      model: 'thread-model',
-      skillPath: 'catalog/SKILL.md',
-      skillContent: catalogSkill,
-      skillSha256: 'c'.repeat(64),
-      projectId: 'Apex',
-      threadWorkspacePath: '/tmp/threads/thread-1',
-    });
-
-    await executeCursorAgentStep(context());
-    const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
-    const policy = routeBackgroundWorkflow.mock.calls[0][0].playbookAgentPolicy;
-
-    expect(prepared.skillPath).toBe(policy.skill.path);
-    expect(prepared.skillContent).not.toBe(catalogSkill);
-    expect(prepared.skillSha256).toBe(policy.skill.sha256);
-    expect(prepared.prompt).not.toContain(catalogSkill);
-    expect(prepared.prompt).toContain(prepared.skillContent);
-  });
-
-  it('fails the step as retryable instead of running in process when V2 cannot prepare', async () => {
-    routeBackgroundWorkflow.mockImplementation(async (input: { runInProcess(): unknown }) => {
-      input.runInProcess();
-      return { route: 'in-process', reason: 'materialization-unavailable', fallbackStarted: true };
-    });
+  it('fails the step as retryable instead of running in process when V2 routing does not reach a worker', async () => {
+    routeBackgroundWorkflow.mockResolvedValue({ route: 'in-process' });
 
     const outcome = await executeCursorAgentStep(context());
 

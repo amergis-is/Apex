@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHomeDashboard } from '../hooks/useHomeDashboard';
 import { HomeDashboardSection } from './HomeDashboardSection';
+import { PlaybookSpotlightBanner } from './PlaybookSpotlightBanner';
 import styles from './AgentHome.module.css';
 
 export type HomeView = 'chat' | 'status';
@@ -110,6 +111,7 @@ export const AgentHome: React.FC<AgentHomeProps> = ({
           </button>
         )}
       </div>
+      <PlaybookSpotlightBanner {...{ 'data-testid': 'agent-home-playbook-spotlight' }} />
       {view === 'status' && statusAvailable && (
         <div className={styles.statusView} role="tabpanel" aria-label="Project status">
           <HomeDashboardSection

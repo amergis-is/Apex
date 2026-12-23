@@ -33,6 +33,7 @@ const RUN_TONES: Record<PlaybookRunStatus, PlaybookRunTone> = {
   completed: 'success',
   failed: 'error',
   expired: 'error',
+  queued: 'waiting',
   running: 'active',
   suspended: 'waiting',
   cancelled: 'muted',
@@ -61,7 +62,7 @@ export function computeRunStats(runs: readonly PlaybookRunSummary[]): PlaybookRu
     if (run.status === 'completed') completed += 1;
     else if (run.status === 'failed' || run.status === 'expired') failed += 1;
     else if (run.status === 'running') running += 1;
-    else if (run.status === 'suspended') waiting += 1;
+    else if (run.status === 'suspended' || run.status === 'queued') waiting += 1;
 
     if (run.completedAt) {
       const duration = new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime();

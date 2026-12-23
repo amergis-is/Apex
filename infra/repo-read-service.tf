@@ -65,8 +65,11 @@ resource "azurerm_container_app" "repo_read_service" {
   workload_profile_name        = var.repo_read_service_workload_profile_name
 
   identity {
-    type         = "UserAssigned"
-    identity_ids = [azurerm_user_assigned_identity.ai_runs_runner.id]
+    type = "UserAssigned"
+    identity_ids = [
+      azurerm_user_assigned_identity.ai_runs_runner.id,
+      azurerm_user_assigned_identity.ado.id,
+    ]
   }
 
   registry {
@@ -178,6 +181,14 @@ resource "azurerm_container_app" "repo_read_service" {
       env {
         name  = "ADO_PROJECT"
         value = var.ado_project
+      }
+      env {
+        name  = "ADO_AUTH_MODE"
+        value = var.ado_auth_mode
+      }
+      env {
+        name  = "ADO_MANAGED_IDENTITY_CLIENT_ID"
+        value = azurerm_user_assigned_identity.ado.client_id
       }
       env {
         name        = "ADO_PAT"

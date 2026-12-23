@@ -5,6 +5,7 @@ import type { DeploymentResult } from '../../shared/types/deploymentOutcome';
 import { DeploymentOutcomeModal } from './DeploymentOutcomeModal';
 import { DeploymentOutcomeReport } from './DeploymentOutcomeReport';
 import { CreateCabRequestModal } from './CreateCabRequestModal';
+import { PlaybookAutomatePill } from './PlaybookAutomatePill';
 import { CabReleaseAssistantPanel } from './CabReleaseAssistantPanel';
 import { ReleaseCabRequestAction } from './ReleaseCabRequestAction';
 import { ReleasePlatformModal } from './ReleasePlatformModal';
@@ -2526,6 +2527,11 @@ const ReleaseView: React.FC<ReleaseViewProps> = ({
               </div>
 
               <div className="toolbar-controls-right">
+                <PlaybookAutomatePill
+                  module="releases"
+                  label="Release Playbooks"
+                  data-testid="release-view-playbooks-pill"
+                />
                 <div className="toolbar-control-group">
                   <label htmlFor="release-group-by-select">Group By:</label>
                   <select

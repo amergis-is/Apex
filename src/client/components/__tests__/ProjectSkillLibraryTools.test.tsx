@@ -122,14 +122,13 @@ describe('skill library shows the whole skill file', () => {
     expect(sent).toContain('Read the catalog.');
   });
 
-  it('refuses to save when the type line was deleted by hand', async () => {
+  it('saves even when no skill-type line is present', async () => {
     openEditorOnExistingSkill();
     fireEvent.change(screen.getByTestId('skill-library-body'), {
       target: { value: SKILL_CONTENT.replace('metadata:\n  apex:\n    skill-type: autonomous\n', '') },
     });
     fireEvent.click(screen.getByTestId('skill-library-save'));
-    expect(await screen.findByText(/needs a type/)).toBeInTheDocument();
-    expect(save).not.toHaveBeenCalled();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   });
 });
 

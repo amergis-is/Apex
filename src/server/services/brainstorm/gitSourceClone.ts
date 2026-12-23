@@ -112,7 +112,7 @@ export async function resolveTemporarySha(input: {
   signal: AbortSignal;
 }): Promise<{ sha: string } | { error: 'UNREACHABLE' | 'REVISION_NOT_FOUND' }> {
   try {
-    const creds = credentialsForCloneUrl(new URL(input.url));
+    const creds = await credentialsForCloneUrl(new URL(input.url));
     const output = await git([
       ...LOCK,
       'ls-remote', '--', input.url, input.revision, `refs/heads/${input.revision}`, `refs/tags/${input.revision}`,
@@ -138,7 +138,7 @@ export interface TemporaryBundleInput {
  * holds no clone; App Service runs it only when repo-read is not configured.
  */
 export async function publishTemporaryCloneBundle(input: TemporaryBundleInput): Promise<'ok' | 'moved'> {
-  const creds = credentialsForCloneUrl(new URL(input.url));
+  const creds = await credentialsForCloneUrl(new URL(input.url));
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'brainstorm-temp-clone-'));
   const repoDir = path.join(scratch, 'repo');
   try {
@@ -211,7 +211,7 @@ export async function cloneTemporaryAtSha(input: {
     await clearRemoteSourceDestination(input.destination);
     return 'ok';
   }
-  const creds = credentialsForCloneUrl(new URL(input.url));
+  const creds = await credentialsForCloneUrl(new URL(input.url));
   await fs.mkdir(path.dirname(input.destination), { recursive: true });
   await fs.rm(input.destination, { recursive: true, force: true });
   await git(['init', input.destination], { abortSignal: input.signal });
@@ -252,7 +252,7 @@ export async function cloneCachedCommit(input: {
     if (isCloudBundleStorageConfigured()) {
       try {
         const { resolveGitRemote } = await import('../repoCacheService');
-        const remote = resolveGitRemote(input.identity.provider, input.identity.project, input.identity.repository);
+        const remote = await resolveGitRemote(input.identity.provider, input.identity.project, input.identity.repository);
         await requestRepoReadBundlePublish({
           url: remote.url,
           sha: input.sha,

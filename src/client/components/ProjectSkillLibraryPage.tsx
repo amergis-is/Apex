@@ -6,10 +6,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
-  Bot,
   FileText,
   Loader2,
-  MessagesSquare,
   Paperclip,
   PenLine,
   Plus,
@@ -26,7 +24,7 @@ import {
   useSetProjectSkillTools,
   useSkillDraftModels,
 } from '../hooks/useProjectSkillLibrary';
-import { DataGridFilterPills, DataGridToolbar } from './DataGridToolbar';
+import { DataGridToolbar } from './DataGridToolbar';
 import { absoluteTime, relativeTime } from './playbookStatusFormat';
 import pageStyles from './PlaybooksManagePage.module.css';
 import styles from './ProjectSkillLibraryPage.module.css';
@@ -39,32 +37,8 @@ import {
   skillFileName,
   skillNameFromTitle,
   type ProjectSkillLibraryItem,
-  type ProjectSkillType,
 } from '../utils/projectSkillLibrary';
 import { blankSkillFile, readSkillFile as readSkillFields, updateSkillFile } from '../utils/skillFile';
-
-type TypeFilter = 'all' | ProjectSkillType;
-
-const FILTER_OPTIONS = [
-  { label: 'All', value: 'all' },
-  { label: 'Autonomous', value: 'autonomous' },
-  { label: 'Interactive', value: 'interactive' },
-] as const;
-
-const SKILL_TYPES: { value: ProjectSkillType; label: string; hint: string; icon: typeof Bot }[] = [
-  {
-    value: 'autonomous',
-    label: 'Autonomous',
-    hint: 'Runs on its own and returns a result.',
-    icon: Bot,
-  },
-  {
-    value: 'interactive',
-    label: 'Interactive',
-    hint: 'Chats with a person in the run, who approves the result.',
-    icon: MessagesSquare,
-  },
-];
 
 interface AttachedFile {
   path: string;
@@ -152,7 +126,6 @@ const SkillEditor: React.FC<{
   const [content, setContent] = useState(seed.content);
   const file = useMemo(() => readSkillFields(content), [content]);
   const description = file.description;
-  const skillType: ProjectSkillType = file.skillType ?? 'autonomous';
   const instructions = file.body;
   const allowedTools = useMemo(() => new Set(tools.data?.allowed ?? []), [tools.data]);
   const [request, setRequest] = useState('');
@@ -187,7 +160,6 @@ const SkillEditor: React.FC<{
     try {
       const draft = await generate.mutateAsync({
         title,
-        skillType,
         request,
         ...(draftModelId ? { modelId: draftModelId } : {}),
       });
@@ -232,10 +204,6 @@ const SkillEditor: React.FC<{
     }
     if (!description.trim() || !instructions.trim()) {
       setError('A description and instructions are required.');
-      return;
-    }
-    if (!file.skillType) {
-      setError('The skill file needs a type under metadata.apex.skill-type: autonomous or interactive.');
       return;
     }
     try {
@@ -296,28 +264,6 @@ const SkillEditor: React.FC<{
             />
             <em>{slug ? `Saved as ${slug}` : 'The title becomes the skill name.'}</em>
           </label>
-
-          <fieldset className={styles.typeChoices}>
-            <legend>Type</legend>
-            {SKILL_TYPES.map(({ value, label, hint, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={skillType === value}
-                className={styles.typeChoice}
-                data-active={skillType === value}
-                onClick={() => setContent((current) => updateSkillFile(current, { skillType: value }))}
-                data-testid={`skill-library-type-${value}`}
-              >
-                <Icon size={16} aria-hidden />
-                <span>
-                  <strong>{label}</strong>
-                  <small>{hint}</small>
-                </span>
-              </button>
-            ))}
-          </fieldset>
 
           <section className={styles.aiPanel} aria-labelledby="skill-ai-title">
             <h3 id="skill-ai-title" className={styles.aiTitle}>
@@ -607,8 +553,6 @@ const SkillVersions: React.FC<{
                   v{version.versionNumber}
                 </span>
                 <span className={styles.versionMeta}>
-                  {version.skillType === 'interactive' ? 'Interactive' : 'Autonomous'}
-                  {' · '}
                   <time dateTime={version.createdAt} title={absoluteTime(version.createdAt)}>
                     {relativeTime(version.createdAt)}
                   </time>
@@ -689,8 +633,6 @@ const ToolAllowList: React.FC<{ project: string }> = ({ project }) => {
 
 const SkillTile: React.FC<{ skill: ProjectSkillLibraryItem; onOpen: () => void }> = ({ skill, onOpen }) => {
   const latest = skill.versions[0];
-  const interactive = latest?.skillType === 'interactive';
-  const TypeIcon = interactive ? MessagesSquare : Bot;
   return (
     <li>
       <button
@@ -702,9 +644,6 @@ const SkillTile: React.FC<{ skill: ProjectSkillLibraryItem; onOpen: () => void }
         <div className={pageStyles.cardTop}>
           <span className={pageStyles.stateBadge} data-state={latest?.status ?? 'draft'}>
             {latest ? `v${latest.versionNumber}` : 'Draft'}
-          </span>
-          <span className={styles.typeTag} data-type={interactive ? 'interactive' : 'autonomous'}>
-            <TypeIcon size={13} aria-hidden /> {interactive ? 'Interactive' : 'Autonomous'}
           </span>
         </div>
         <h2 className={pageStyles.cardTitle}>{skill.name}</h2>
@@ -743,21 +682,15 @@ const ProjectSkillLibraryPage: React.FC<{ project: string }> = ({ project }) => 
   const canManage = can('skills:manage');
   const library = useProjectSkillLibrary(project);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<TypeFilter>('all');
   const [dialog, setDialog] = useState<{ seed: SkillEditorSeed; editing: boolean } | null>(null);
   const [openSkillId, setOpenSkillId] = useState<string | null>(null);
 
   const skills = useMemo(() => library.data?.skills ?? [], [library.data]);
   const visible = useMemo(
-    () => filterProjectSkills(skills, search).filter((skill) => {
-      if (filter === 'all') return true;
-      const type = skill.versions[0]?.skillType === 'interactive' ? 'interactive' : 'autonomous';
-      return type === filter;
-    }),
-    [skills, search, filter],
+    () => filterProjectSkills(skills, search),
+    [skills, search],
   );
   const openSkill = skills.find((skill) => skill.id === openSkillId) ?? null;
-  const interactiveCount = skills.filter((skill) => skill.versions[0]?.skillType === 'interactive').length;
   const fileCount = skills.reduce((total, skill) => total + (skill.versions[0]?.files.length ?? 0), 0);
 
   const writeButton = canManage ? (
@@ -801,11 +734,6 @@ const ProjectSkillLibraryPage: React.FC<{ project: string }> = ({ project }) => 
           <span>in this project</span>
         </div>
         <div>
-          <dt>Interactive</dt>
-          <dd>{interactiveCount}</dd>
-          <span>chat with a person</span>
-        </div>
-        <div>
           <dt>Reference files</dt>
           <dd>{fileCount}</dd>
           <span>on the latest versions</span>
@@ -819,16 +747,7 @@ const ProjectSkillLibraryPage: React.FC<{ project: string }> = ({ project }) => 
         onSearchChange={setSearch}
         searchPlaceholder="Search skills"
         searchTestId="skill-library-search"
-      >
-        <DataGridFilterPills
-          options={FILTER_OPTIONS}
-          value={filter}
-          onChange={setFilter}
-          testIdPrefix="skill-library-filter"
-          aria-label="Filter skills by type"
-          data-testid="skill-library-filter"
-        />
-      </DataGridToolbar>
+      />
 
       {library.isPending ? (
         <ul className={pageStyles.grid} aria-busy="true" data-testid="skill-library-loading">

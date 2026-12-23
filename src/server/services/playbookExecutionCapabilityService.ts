@@ -15,7 +15,6 @@ import {
 } from './playbookMcpCapabilityService';
 import { bundleHashV1, type SkillBundleCompanion } from './playbookSkillBundle';
 import type { AgentTaskMode } from '../../shared/utils/playbookAgentTask';
-import { agentTaskModeOfSkill } from './playbookAgentTaskMode';
 import { playbookStepNeedsAzureCli } from './cursorExecutionSpecification';
 import {
   loadStoredProjectSkill,
@@ -267,7 +266,7 @@ export async function resolvePlaybookGraphAgentPolicies(input: {
   const policies: Array<{ nodeId: string; policy: PlaybookAgentRunPolicy; mode: AgentTaskMode }> = [];
   for (const node of input.graph.nodes) {
     // Cloud-agent steps count toward the agent cap, but they do not load a repository Skill.
-    if (node.stepType !== 'cursor-agent') continue;
+    if (node.stepType !== 'cursor-agent' && node.stepType !== 'interactive-agent') continue;
     const skillPath = playbookSkillPath(
       typeof node.config?.skillPath === 'string' ? node.config.skillPath : undefined,
     );
@@ -276,7 +275,7 @@ export async function resolvePlaybookGraphAgentPolicies(input: {
     const skillContent = stored?.content ?? await loadPlaybookSkillContent(skillPath);
     policies.push({
       nodeId: node.id,
-      mode: agentTaskModeOfSkill(skillContent, node.config?.agentMode),
+      mode: node.stepType === 'interactive-agent' ? 'interactive' : 'autonomous',
       policy: resolvePlaybookAgentRunPolicy({
         nodeId: node.id,
         skillPath,

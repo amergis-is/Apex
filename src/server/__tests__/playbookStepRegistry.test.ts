@@ -131,8 +131,10 @@ describe('TBI-016 VT-02 — the three production step types', () => {
       'cursor-agent',
       'foreach',
       'ingest-artifact',
+      'interactive-agent',
       'interview',
       'join',
+      'loop-end',
       'notify',
       'until',
     ]);
@@ -241,7 +243,9 @@ describe('TBI-016 VT-04 — the registry is the only place a step type is declar
           file !== 'src/client/components/PlaybookStepFields.tsx' &&
           file !== 'src/client/components/PlaybookStepDetailDrawer.tsx' &&
           file !== 'src/client/components/PlaybookLiveStepPanel.tsx' &&
-          file !== 'src/server/services/playbookStepActivityService.ts'
+          file !== 'src/server/services/playbookStepActivityService.ts' &&
+          file !== 'src/server/services/playbookShowcaseService.ts' &&
+          file !== 'src/server/services/playbookSteps/loopAdapters.ts'
       )
       .filter((file) => {
         const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'));

@@ -11,7 +11,7 @@ import https from 'https';
 /** Fetch a single file from any ADO git repo. Returns the raw text content. */
 export function fetchAdoFileGeneric(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   adoProject: string,
   repo: string,
   filePath: string,
@@ -19,7 +19,6 @@ export function fetchAdoFileGeneric(
   timeoutMs = 10_000,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(filePath);
     const encodedBranch = encodeURIComponent(branch);
     const apiUrl = new URL(
@@ -31,7 +30,7 @@ export function fetchAdoFileGeneric(
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'text/plain' },
+      headers: { Authorization: authorization, Accept: 'text/plain' },
     };
 
     const req = https.request(options, (res) => {
@@ -57,7 +56,7 @@ export function fetchAdoFileGeneric(
 /** Fetch a folder listing from any ADO git repo. Returns item paths. */
 export function fetchAdoTreeGeneric(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   adoProject: string,
   repo: string,
   folderPath: string,
@@ -66,7 +65,6 @@ export function fetchAdoTreeGeneric(
   timeoutMs = 10_000,
 ): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(folderPath);
     const encodedBranch = encodeURIComponent(branch);
     const apiUrl = new URL(
@@ -79,7 +77,7 @@ export function fetchAdoTreeGeneric(
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'application/json' },
+      headers: { Authorization: authorization, Accept: 'application/json' },
     };
 
     const req = https.request(options, (res) => {

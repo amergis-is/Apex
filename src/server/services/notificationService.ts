@@ -8,7 +8,11 @@ import type {
   NotificationType,
   NotificationSseEvent,
 } from '../../shared/types/notification';
+import type { NotifyChannel, NotifyTeamsResult } from '../../shared/types/playbook';
+import { TOAST_OFF_BY_DEFAULT } from '../../shared/types/notification';
 import { deliverPlaybookTeamsMessage } from './playbookConnectorRegistry';
+import type { GateCardTokens } from './playbookGateCardToken';
+import type { TeamsSendOptions } from './teamsBotService';
 import { writeSseEvent } from '../utils/sseResponse';
 
 // ── SSE Connection Manager ────────────────────────────────────────────────────
@@ -48,6 +52,29 @@ function pushToUser(userId: string, event: NotificationSseEvent): void {
 
 // ── Row → shared type mapper ──────────────────────────────────────────────────
 
+/** The Teams options a caller asked for. Undefined keeps the plain connector call. */
+function teamsSendOptions(
+  options:
+    | {
+        teamsGateTokens?: GateCardTokens;
+        teamsSummary?: string;
+        onTeamsSent?: TeamsSendOptions['onSent'];
+      }
+    | undefined,
+): TeamsSendOptions | undefined {
+  if (
+    !options ||
+    (!options.teamsGateTokens && !options.teamsSummary && !options.onTeamsSent)
+  ) {
+    return undefined;
+  }
+  return {
+    ...(options.teamsGateTokens ? { gateTokens: options.teamsGateTokens } : {}),
+    ...(options.teamsSummary ? { summary: options.teamsSummary } : {}),
+    ...(options.onTeamsSent ? { onSent: options.onTeamsSent } : {}),
+  };
+}
+
 function toAppNotification(row: typeof notifications.$inferSelect): AppNotification {
   return {
     id: row.id,
@@ -58,6 +85,8 @@ function toAppNotification(row: typeof notifications.$inferSelect): AppNotificat
     link: row.link,
     read: row.read,
     createdAt: row.createdAt,
+    // Only the prefix is checked here. The decision endpoint checks that the key belongs to the caller.
+    ...(row.dedupeKey?.startsWith('playbook-gate:') ? { canDecideInline: true } : {}),
   };
 }
 
@@ -77,9 +106,21 @@ function toNotificationPreference(row: typeof notificationPreferences.$inferSele
 export async function createNotification(
   userId: string,
   payload: { type: NotificationType; title: string; body?: string; link?: string },
-  options?: { dedupeKey?: string },
-): Promise<AppNotification> {
+  options?: {
+    dedupeKey?: string;
+    channels?: NotifyChannel[];
+    awaitTeams?: boolean;
+    /** Approve and Reject tokens for a Playbook approval card. Teams only. */
+    teamsGateTokens?: GateCardTokens;
+    /** Short preview of the gated step's output, shown on a Teams approval card. Teams only. */
+    teamsSummary?: string;
+    /** Receives the Teams activity id once the card is sent. Teams only. */
+    onTeamsSent?: TeamsSendOptions['onSent'];
+  },
+): Promise<AppNotification & { teamsResult?: NotifyTeamsResult }> {
   const dedupeKey = options?.dedupeKey ?? null;
+  // Omitted means every channel, which is the behavior every existing caller relies on.
+  const sendTeams = options?.channels ? options.channels.includes('teams') : true;
 
   if (dedupeKey) {
     const existing = await db.query.notifications.findFirst({
@@ -127,7 +168,7 @@ export async function createNotification(
   });
 
   const enabled = pref?.enabled ?? true;
-  const toastEnabled = pref?.toastEnabled ?? true;
+  const toastEnabled = pref?.toastEnabled ?? !TOAST_OFF_BY_DEFAULT.has(payload.type);
 
   if (enabled) {
     pushToUser(userId, {
@@ -137,7 +178,15 @@ export async function createNotification(
     });
   }
 
-  void deliverPlaybookTeamsMessage(userId, notification);
+  const teamsOptions = teamsSendOptions(options);
+  if (sendTeams && options?.awaitTeams) {
+    // The caller wants the outcome, so the Teams send finishes before this returns.
+    const teamsResult = await deliverPlaybookTeamsMessage(userId, notification, teamsOptions);
+    return { ...notification, teamsResult };
+  }
+  if (sendTeams) {
+    void deliverPlaybookTeamsMessage(userId, notification, teamsOptions);
+  }
 
   return notification;
 }

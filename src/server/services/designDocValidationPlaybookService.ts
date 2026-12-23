@@ -253,7 +253,7 @@ async function findActiveCanonicalRun(
     .where(and(
       eq(playbookRuns.project, project),
       eq(playbookDefinitionVersions.definitionId, definitionId),
-      inArray(playbookRuns.status, ['running', 'suspended']),
+      inArray(playbookRuns.status, ['queued', 'running', 'suspended']),
       sql`${playbookRuns.runInput}->>'documentId' = ${documentId}`,
     ))
     .limit(1);

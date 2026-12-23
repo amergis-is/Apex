@@ -86,6 +86,8 @@ export type PlaybookVersionStatus = (typeof PLAYBOOK_VERSION_STATUSES)[number];
  * malfunction, and a status view that conflates them tells an operator the wrong story.
  */
 export const PLAYBOOK_RUN_STATUSES = [
+  /** Accepted by admission but not started yet. Promoted FIFO when capacity opens. */
+  'queued',
   'running',
   'suspended',
   'completed',
@@ -132,7 +134,7 @@ export type PlaybookSuspendReason = 'approval_gate' | 'agent_run' | 'interview' 
  * union would put the vocabulary in two places and make adding a fourth a shared-types change.
  */
 /** Flow steps and connectors say what they are on the canvas, so they do not need a title. */
-export const PLAYBOOK_UNTITLED_STEP_TYPES: readonly string[] = ['branch', 'join', 'foreach', 'until', 'connector'];
+export const PLAYBOOK_UNTITLED_STEP_TYPES: readonly string[] = ['branch', 'join', 'foreach', 'until', 'loop-end', 'connector'];
 
 export function playbookStepNeedsTitle(stepType: string): boolean {
   return !PLAYBOOK_UNTITLED_STEP_TYPES.includes(stepType);
@@ -350,6 +352,8 @@ export interface PlaybookStepActivityEntry {
 export interface PlaybookStepActivity {
   stepRunId: string;
   status: PlaybookStepRunStatus;
+  /** The chat thread backing this agent step, used by the live Chat Harness viewer/composer. */
+  threadId?: string | null;
   agentRun: {
     status: string;
     phase: string | null;
@@ -554,21 +558,24 @@ export interface CursorAgentStepConfig {
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */
   mcpProfile?: string;
   /**
-   * A definition may shorten the 60-minute ceiling of an autonomous task. A task whose Skill is
-   * interactive waits for a person, so it takes 1 hour to 14 days (7 days by default).
+   * When true, the step counts as one that leaves Apex. Every path into it must cross an approval
+   * gate, at publish and at run time. Defaults to false. The step still runs read-only tools.
+   */
+  allowExternalWrites?: boolean;
+  /**
+   * A definition may shorten the 60-minute ceiling of an autonomous task. An interactive step
+   * waits for a person, so it takes 1 hour to 14 days (7 days by default).
    */
   deadlineMs?: number;
   /** Existing validation thread to enqueue onto instead of creating one. */
   threadId?: string;
   /** Immediate approval-gate node id. The initiator chats; only the gate asks for approval. */
   handoffToGate?: string;
-  /** Execution mode for a node that needs to run an upstream Skill without changing its metadata. */
-  agentMode?: 'interactive' | 'autonomous';
-  /** Typed proposal for an interactive task. Defaults to the Skill's output kind. */
+  /** Optional typed proposal for an interactive step. */
   proposalKind?: 'github-issues@1' | 'delivery-documents@1';
   /** The run initiator chats, requests revisions, and approves the result in this step. */
   reviewByInitiator?: boolean;
-  /** Required for interactive tasks without a handoff: the person who chats and approves. */
+  /** Required when an interactive step is not assigned to the run initiator. */
   assigneeUserId?: string;
   assigneeEmail?: string;
 }
@@ -614,13 +621,79 @@ export interface ApprovalGateStepConfig {
   notifyApprovers?: boolean;
 }
 
+export type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';
+
+export type NotifyChannel = 'in_app' | 'teams';
+
 export interface NotifyStepConfig {
   title: string;
   body?: string;
   link?: string;
   /** Defaults to the run initiator, who is the only identity Phase 0 can resolve (BR-003). */
   recipientUserId?: string;
+  /** Defaults to `user` when recipientUserId is set, otherwise `initiator`. */
+  recipientKind?: NotifyRecipientKind;
+  /** Required when recipientKind is `group`. Matched by name within the run's project. */
+  groupName?: string;
+  /** Defaults to both channels. `teams` sends a direct message through the bot. */
+  channels?: NotifyChannel[];
 }
+
+/**
+ * What happened to a Teams direct message. `not_installed` means the recipient has not installed the
+ * bot, so only the in-app notice reached them. The step still completes.
+ */
+export const NOTIFY_TEAMS_RESULTS = ['sent', 'not_installed', 'type_disabled', 'failed'] as const;
+export type NotifyTeamsResult = (typeof NOTIFY_TEAMS_RESULTS)[number];
+
+export interface NotifyStepDelivery {
+  recipientUserId: string;
+  notificationId: string;
+  /** True when the step asked for a Teams direct message. */
+  teamsRequested: boolean;
+  /** Set only when Teams was requested. Missing when the in-app row was reused from an earlier send. */
+  teamsResult?: NotifyTeamsResult;
+}
+
+export const PLAYBOOK_NOTIFICATION_EVENT_KINDS = [
+  'gate_waiting',
+  'run_failed',
+  'run_expired',
+  'run_completed',
+] as const;
+export type PlaybookNotificationEventKind = (typeof PLAYBOOK_NOTIFICATION_EVENT_KINDS)[number];
+
+export const PLAYBOOK_NOTIFICATION_RECIPIENT_KINDS = [
+  'initiator',
+  'owner',
+  'specific_user',
+  'project_group',
+] as const;
+export type PlaybookNotificationRecipientKind =
+  (typeof PLAYBOOK_NOTIFICATION_RECIPIENT_KINDS)[number];
+
+/**
+ * One lifecycle rule for a Playbook. `recipientTarget` is a user id for `specific_user`, a group
+ * name for `project_group`, and null otherwise.
+ */
+export interface PlaybookNotificationRule {
+  id: string;
+  eventKind: PlaybookNotificationEventKind;
+  recipientKind: PlaybookNotificationRecipientKind;
+  recipientTarget: string | null;
+  channels: NotifyChannel[];
+  enabled: boolean;
+}
+
+/** The body a client sends when it saves a Playbook's rules. Ids are assigned by the server. */
+export type PlaybookNotificationRuleInput = Omit<PlaybookNotificationRule, 'id'>;
+
+/**
+ * A user's own setting for one Playbook (Part 4 item #5, layer 2). No row means `watching`.
+ * `muted` hides Run Updates for that Playbook. Action Required notices always reach the user.
+ */
+export const PLAYBOOK_SUBSCRIPTION_MODES = ['watching', 'muted'] as const;
+export type PlaybookSubscriptionMode = (typeof PLAYBOOK_SUBSCRIPTION_MODES)[number];
 
 export type InterviewStepMode = 'human_led' | 'multi_agent_assisted';
 
@@ -746,22 +819,35 @@ export const playbookAssignedToMeHref = (runId?: string): string =>
  * prevent.
  */
 export const PLAYBOOK_GUARD_LIMITS = {
-  /** Publish-time. */
-  maxStepsPerRun: 20,
-  /** Publish-time. Agent steps cost far more than the others, so they get a tighter ceiling. */
-  maxAgentStepsPerRun: 10,
+  /** Publish-time. Raised to 40 in Part 4 alongside maxAgentStepsPerRun: 20 for gated loop blocks. */
+  maxStepsPerRun: 40,
+  /** Publish-time. Raised to 20 in Part 4 to accommodate multi-agent SESE loop blocks. */
+  maxAgentStepsPerRun: 20,
   /** Publish-time. One means no fan-out at all in Phase 0 — a linear graph. */
   maxFanOutWidth: 1,
-  /** Admission-time, per project. */
-  maxActiveRunsPerProject: 5,
   /**
-   * Admission-time, per project, and deliberately a separate counter from the active-run cap.
-   *
-   * Counting suspensions against concurrency would let a handful of abandoned runs lock a project
-   * out of starting anything; not counting them at all would let a graph that suspends escape the
-   * only bound there is. Two counters is the only arrangement that avoids both.
+   * Admission-time, per project. Runs in `running` status: the engine is moving them forward
+   * synchronously, so this bounds database work, not AI work. Matches the engine pool budget.
    */
-  maxSuspendedRunsPerProject: 20,
+  maxTransitioningRunsPerProject: 5,
+  /**
+   * Admission-time, per project. Runs in `running` plus runs parked on an AI step (`agent_run`,
+   * `build`). A run that is parked on an agent still holds a worker slot, so it counts here.
+   */
+  maxActiveExecutionRunsPerProject: 20,
+  /**
+   * Admission-time, per project. Runs parked on people (`approval_gate`, `interview`,
+   * `interactive_agent`). Counted separately from AI work so that idle approvals cannot starve
+   * agent runs. Refuses a new human park once reached.
+   */
+  maxHumanWaitingRunsPerProject: 100,
+  /**
+   * Admission-time, per project. Runs accepted but not yet started. Above this, a start is
+   * refused with `queue-cap-exceeded`.
+   */
+  maxQueuedRunsPerProject: 50,
+  /** A queued run older than this is expired instead of started. */
+  queuedRunTtlMs: 2 * 60 * 60 * 1000,
 } as const;
 
 export type PlaybookGuardLimits = typeof PLAYBOOK_GUARD_LIMITS;
@@ -782,6 +868,7 @@ export type PlaybookGuardViolationKind =
   | 'loop'
   | 'active-run-cap'
   | 'suspended-run-ceiling'
+  | 'queue-cap-exceeded'
   | 'ungated-leaves-apex';
 
 export interface PlaybookGuardViolation {
@@ -1010,4 +1097,31 @@ export interface StartRunResult {
   runId: string;
   status: PlaybookRunStatus;
   definitionVersionId: string;
+}
+
+/** Per-project Playbook concurrency limits (Part 4 item #12). Each override must sit in its range. */
+export const PLAYBOOK_RUN_LIMIT_RANGES = {
+  maxActiveExecutionRuns: { min: 1, max: 100 },
+  maxHumanWaitingRuns: { min: 5, max: 500 },
+  maxQueuedRuns: { min: 1, max: 500 },
+} as const;
+
+export interface PlaybookRunLimits {
+  maxActiveExecutionRuns: number;
+  maxHumanWaitingRuns: number;
+  maxQueuedRuns: number;
+}
+
+export interface PlaybookRunLimitsView {
+  project: string;
+  /** The limits the engine uses now. */
+  limits: PlaybookRunLimits;
+  /** The built-in values, for comparison. */
+  defaults: PlaybookRunLimits;
+  /** True when a Platform Admin has saved an override for this project. */
+  overridden: boolean;
+  /** Runs counted against the limits right now. */
+  usage: { transitioning: number; aiParked: number; humanParked: number; queued: number };
+  updatedBy: string | null;
+  updatedAt: string | null;
 }

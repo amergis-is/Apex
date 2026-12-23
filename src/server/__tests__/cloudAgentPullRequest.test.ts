@@ -132,6 +132,16 @@ describe('openCloudAgentPullRequest', () => {
     ado.setPullRequestTargetBranch.mockResolvedValue(undefined);
   });
 
+  it('appends the Playbook footer after the agent description when one is given', async () => {
+    const footer = '---\n*Automated by **Apex Playbook***';
+
+    await openCloudAgentPullRequest({ ...input, footerMarkdown: footer });
+
+    expect(ado.createPullRequest.mock.calls[0][0].description).toBe(
+      `${skeletonDescription(42)}\n\n${footer}`,
+    );
+  });
+
   it('creates the pull request without marking it as a draft', async () => {
     const prUrl = await openCloudAgentPullRequest(input);
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '../utils/apiFetch';
+import { ApiFetchError, apiFetch } from '../utils/apiFetch';
 import type { WorkItem } from '../types/workitem';
 import type {
   QaAdoSuiteSelection,
@@ -17,6 +17,8 @@ import type {
   QaLabNewPlacementApproval,
   QaLabPublishedCase,
   QaLabRunPublishResult,
+  QaLabAssignableUsers,
+  QaLabWorkItemBug,
   QaLabWorkItemList,
   QaLabWorkItemTestCases,
 } from '../../shared/types/qaLab';
@@ -37,6 +39,20 @@ export function useQaLabWorkItems(project: string | null) {
       ),
     enabled: isAdoProject,
     staleTime: 60_000,
+  });
+}
+
+/** People a Bug in the selected project can be assigned to. */
+export function useQaLabAssignableUsers(project: string | null, enabled = true) {
+  const isAdoProject = !!project && project.toLowerCase() !== 'apex';
+  return useQuery<QaLabAssignableUsers>({
+    queryKey: ['qa-lab', 'assignable-users', project],
+    queryFn: () =>
+      apiFetch(
+        `/api/interviews/work-items/assignable-users?project=${encodeURIComponent(project ?? '')}`,
+      ),
+    enabled: enabled && isAdoProject,
+    staleTime: 5 * 60_000,
   });
 }
 
@@ -353,8 +369,12 @@ export function useCaseRunActions(suiteId: string, localCaseId: string) {
     mutationFn: (attachmentId) => apiFetch(`${url}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' }),
     onSettled,
   });
-  const createBug = useMutation<QaLabCaseRun, Error, void>({
-    mutationFn: () => apiFetch(`${url}/bug`, { method: 'POST' }),
+  const createBug = useMutation<QaLabCaseRun, Error, { assignedTo?: string } | void>({
+    mutationFn: (options) => apiFetch(`${url}/bug`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(options && options.assignedTo ? { assignedTo: options.assignedTo } : {}),
+    }),
     onSettled,
   });
   const publish = useMutation<QaLabCaseRun, Error, void>({
@@ -414,6 +434,65 @@ export function useRestoreCase() {
       }),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['qa-lab'] });
+    },
+  });
+}
+
+export type QaLabCreateBugErrorKind = 'rejected' | 'forbidden' | 'invalid' | 'unknown';
+
+export class QaLabCreateBugError extends Error {
+  constructor(
+    message: string,
+    readonly kind: QaLabCreateBugErrorKind,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'QaLabCreateBugError';
+  }
+}
+
+export function useCreateWorkItemBug(project: string, workItemId: number) {
+  return useMutation<
+    QaLabWorkItemBug,
+    QaLabCreateBugError,
+    { title: string; description: string; assignedTo?: string; files: File[] }
+  >({
+    mutationFn: async ({ title, description, assignedTo, files }) => {
+      const form = new FormData();
+      form.append('title', title);
+      form.append('description', description);
+      if (assignedTo) {
+        form.append('assignedTo', assignedTo);
+      }
+      for (const file of files) {
+        form.append('files', file);
+      }
+      try {
+        return await apiFetch<QaLabWorkItemBug>(
+          `/api/interviews/work-items/${workItemId}/bug?project=${encodeURIComponent(project)}`,
+          { method: 'POST', body: form },
+        );
+      } catch (err) {
+        if (err instanceof ApiFetchError) {
+          if (err.status === 422) {
+            throw new QaLabCreateBugError(err.message, 'rejected', err.status);
+          }
+          if (err.status === 403) {
+            throw new QaLabCreateBugError(err.message, 'forbidden', err.status);
+          }
+          if (err.status === 400 || err.status === 413) {
+            throw new QaLabCreateBugError(err.message, 'invalid', err.status);
+          }
+          if (err.status >= 500) {
+            throw new QaLabCreateBugError(err.message, 'unknown', err.status);
+          }
+          throw new QaLabCreateBugError(err.message, 'invalid', err.status);
+        }
+        throw new QaLabCreateBugError(
+          err instanceof Error ? err.message : 'Network error',
+          'unknown',
+        );
+      }
     },
   });
 }

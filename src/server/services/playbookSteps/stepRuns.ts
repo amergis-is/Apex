@@ -17,7 +17,8 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../../db/schema';
 import { executeIssueSetOnce, isIssueSet, issueSetOwnerWhere } from './issueSetExecution';
-import { assertSuspendedRunCapacity } from '../playbookGuardService';
+import { assertHumanParkCapacity, parkedClassOf } from '../playbookGuardService';
+import { suspendReasonForStepType } from './registry';
 import { notifyPlaybookRunChanged } from '../playbookRunNotifyService';
 import { emitSkillSignalLater, type SkillSignalInput } from '../skillSignalService';
 import {
@@ -217,6 +218,7 @@ export async function suspendStepRun(input: StepSuspension): Promise<void> {
     .select({
       runId: playbookStepRuns.runId,
       project: playbookRuns.project,
+      stepType: playbookStepRuns.stepType,
       stepStatus: playbookStepRuns.status,
     })
     .from(playbookStepRuns)
@@ -229,7 +231,10 @@ export async function suspendStepRun(input: StepSuspension): Promise<void> {
   }
 
   // Admission, before any write: a refused suspension must leave the step exactly as it was.
-  await assertSuspendedRunCapacity(context.project, context.runId);
+  // Only human parks are refused. An AI park belongs to a run that already holds a slot.
+  if (parkedClassOf(suspendReasonForStepType(context.stepType)) === 'human') {
+    await assertHumanParkCapacity(context.project, context.runId);
+  }
 
   await writeSuspension(db, input, context.runId);
   signalRunChanged(context.runId);
@@ -283,7 +288,6 @@ export async function suspendStepRunWithQueuedAgent(
       return { kind: 'suspended', agentRunId: step.agentRunId, expiresAt: new Date(step.expiresAt).toISOString() };
     }
     if (step?.status !== 'running') throw new PlaybookStepRunNotFoundError(input.stepRunId);
-    await assertSuspendedRunCapacity(input.project, input.runId, tx);
     const agent = await enqueueAgent(tx);
     await writeSuspension(tx, { ...input, agentRunId: agent.runId, resumeToken: agent.sessionId }, input.runId);
     return { kind: 'suspended', agentRunId: agent.runId, expiresAt: input.expiresAt };

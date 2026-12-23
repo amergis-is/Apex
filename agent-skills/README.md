@@ -11,11 +11,11 @@ Apex includes the 26 engineering skills from [Addy Osmani's Agent Skills](https:
 5. The cloud agent writes the approved spec, technical plan, and task list before implementation. It commits those files with the code and tests. The PR links the documents and issues, and reports which skills and checks ran.
 6. Apex verifies the approved document contents at the PR head commit and checks their links in the PR description. If verification fails, the run does not report delivery. The independent review checks the recorded diff, spec, QA plan, and available GitHub check results. It can finish before CI completes. Apex does not post a GitHub review, approve, merge, or deploy.
 
-On an existing definition, use **Template update → Apply to draft** for version 5. This replaces the draft graph, so compare it with local customizations first. Publish the draft and start a new run to test the flow. Existing runs stay on their published version.
+On an existing definition, use **Template update → Apply to draft** for version 6. This replaces the draft graph, so compare it with local customizations first. Publish the draft and start a new run to test the flow. Existing runs stay on their published version. The requester chat migration updates the step type on older versions without changing their approvals or outputs.
 
 **Project setup:** Enable Playbooks and Cloud Development (`my-work-cloud-agent`). Select the default GitHub repository, skill branch, and Cloud agent merge branch in Project Settings. The target branch must contain the upstream `agent-skills/skills/` files. Apply the included `20261207120000_playbook-github-issue-receipts.sql` migration with the release. It lets Apex resume a partial issue set without creating duplicate issues. Use **Retry** on the failed step; starting a new run is a new request.
 
-Version 5 uses the upstream skills for discovery and delivery. The legacy Apex [requirement intake skill](apex/requirement-issue-intake/SKILL.md) stays available for published runs that reference it. Future runs look for related specs on the branch that read-only Agent tasks use. Merge the delivery PR into that branch, or bring its commits there, to make its spec available to later runs.
+Version 6 uses Interactive agent steps for intake, specification, and planning. QA planning and independent PR review still run on their own. The legacy Apex [requirement intake skill](apex/requirement-issue-intake/SKILL.md) stays available for published runs that reference it. Future runs look for related specs on the branch that read-only Agent tasks use. Merge the delivery PR into that branch, or bring its commits there, to make its spec available to later runs.
 
 ## Configure Cursor delivery
 

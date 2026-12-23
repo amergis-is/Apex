@@ -36,7 +36,7 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(5);
+    expect(template.templateVersion).toBe(6);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
@@ -52,8 +52,9 @@ describe('Agent Skills: Requirement to PR', () => {
       whenTrue: 'file', whenFalse: 'stop',
     });
     for (const id of ['spec', 'plan']) {
+      expect(graph.nodes.find((node) => node.id === id)?.stepType).toBe('interactive-agent');
       expect(bind(id)).toMatchObject({
-        agentMode: 'interactive', reviewByInitiator: true, proposalKind: DELIVERY_DOCUMENTS_KIND,
+        reviewByInitiator: true, proposalKind: DELIVERY_DOCUMENTS_KIND,
       });
     }
     expect(findUngatedLeavesApexSteps({
@@ -62,6 +63,7 @@ describe('Agent Skills: Requirement to PR', () => {
   });
 
   it('files the reviewed proposal and uses the identifiers returned by GitHub', () => {
+    expect(graph.nodes.find((node) => node.id === 'intake')?.stepType).toBe('interactive-agent');
     expect(bind('intake')).toMatchObject({ handoffToGate: 'approve', proposalKind: GITHUB_ISSUES_KIND });
     expect(bind('issues')).toEqual({ integration: 'github', operation: 'create-issue-set', parameters: { proposal } });
     expect(bind('spec').prompt).toContain(proposal);
@@ -69,7 +71,7 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(bind('spec').prompt).toContain('delta spec: link the original');
     expect(bind('plan').prompt).toContain(context.steps.spec.output);
     const qa = bind('qa');
-    expect(qa).toMatchObject({ agentMode: 'autonomous', mcpProfile: 'repository-read-only' });
+    expect(qa).toMatchObject({ mcpProfile: 'repository-read-only' });
     for (const text of [context.steps.spec.output, context.steps.plan.output, 'real-database tests', 'focused Playwright test']) {
       expect(qa.prompt).toContain(text);
     }
@@ -101,7 +103,7 @@ describe('Agent Skills: Requirement to PR', () => {
     });
     const review = bind('pr-review');
     expect(review.skillPath).toBe('agent-skills/skills/code-review-and-quality/SKILL.md');
-    expect(review).toMatchObject({ agentMode: 'autonomous', mcpProfile: 'repository-read-only' });
+    expect(review).toMatchObject({ mcpProfile: 'repository-read-only' });
     for (const text of [
       context.steps.deliver.pullRequestUrl, context.steps['pr-evidence'].result,
       'connector truncated: true', context.steps.spec.output, context.steps.qa.output,
@@ -119,7 +121,7 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(intake.skillPath).toBe('agent-skills/skills/using-agent-skills/SKILL.md');
     expect(intake.prompt).toContain('never ask me to choose a skill');
     expect(intake.prompt).toContain('if the request is concrete, do not force an interview');
-    const readSkills = graph.nodes.filter(({ stepType }) => stepType === 'cursor-agent');
+    const readSkills = graph.nodes.filter(({ stepType }) => stepType === 'cursor-agent' || stepType === 'interactive-agent');
     const routingSkills = String(intake.prompt).match(/agent-skills\/skills\/[\w-]+\/SKILL\.md/g);
     expect(routingSkills).toEqual(['interview-me', 'idea-refine'].map((skill) => `agent-skills/skills/${skill}/SKILL.md`));
     const paths = [...readSkills.map(({ config }) => String(config?.skillPath)), ...routingSkills!];
@@ -128,8 +130,7 @@ describe('Agent Skills: Requirement to PR', () => {
       expect(options).toContainEqual(expect.objectContaining({ path, runnable: true, skillType: null }));
       await expect(loadPlaybookSkillContent(path)).resolves.toContain(`name: ${path.split('/')[2]}`);
     }
-    // Earlier drafts using these upstream skills without an agentMode override remain autonomous
-    // and publishable without a static assignee.
+    // The same skills on autonomous steps need no static assignee.
     const legacyDraft = {
       nodes: [
         { id: 'spec', stepType: 'cursor-agent', config: { skillPath: 'agent-skills/skills/spec-driven-development/SKILL.md', mcpProfile: 'repository-read-only', prompt: 'Draft spec.' } },

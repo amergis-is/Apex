@@ -19,6 +19,7 @@ import {
 } from './support/scratch-db';
 
 const MIGRATE_TIMEOUT = 600_000;
+const REQUESTER_CHAT_MIGRATION = '20261222120000_restore_requester_playbook_chat_steps.sql';
 
 const APEX_TABLES = [
   'playbook_definitions',
@@ -85,6 +86,51 @@ afterAll(async () => {
 });
 
 describe('VT-01 — migrations create the documented shape', () => {
+  it('updates legacy requester chat nodes and step rows without changing their saved data', async () => {
+    const versionId = await seedPublishedVersion('Legacy requester chat');
+    const intake = {
+      id: 'intake',
+      stepType: 'cursor-agent',
+      config: { skillPath: 'agent-skills/apex/requirement-issue-intake/SKILL.md', handoffToGate: 'approve' },
+    };
+    const nodes = [
+      intake,
+      { id: 'spec', stepType: 'cursor-agent', config: { agentMode: 'interactive', reviewByInitiator: true } },
+      { id: 'qa', stepType: 'cursor-agent', config: { agentMode: 'autonomous' } },
+    ];
+    const graph = { nodes, edges: [{ from: 'intake', to: 'spec' }] };
+    await query('UPDATE playbook_definition_versions SET graph = $1 WHERE id = $2', [JSON.stringify(graph), versionId]);
+    const runId = await seedRun(versionId);
+    const draft = { threadId: 'old-thread', assigneeUserId: USER_OID, proposalText: 'Existing draft' };
+    await query(
+      `INSERT INTO playbook_step_runs (run_id, step_id, step_type, output_inline)
+       VALUES ($1, 'intake', 'cursor-agent', $2), ($1, 'qa', 'cursor-agent', NULL)`,
+      [runId, JSON.stringify(draft)],
+    );
+
+    const up = fs.readFileSync(path.resolve(__dirname, '../../migrations', REQUESTER_CHAT_MIGRATION), 'utf8')
+      .split('-- Down Migration')[0];
+    await client.query(up);
+    await client.query(up);
+
+    const [version] = await query('SELECT graph FROM playbook_definition_versions WHERE id = $1', [versionId]);
+    expect(version.graph).toEqual({
+      ...graph,
+      nodes: [
+        { ...intake, stepType: 'interactive-agent', config: { ...intake.config, proposalKind: 'github-issues@1' } },
+        { ...nodes[1], stepType: 'interactive-agent' },
+        nodes[2],
+      ],
+    });
+    expect(await query(
+      'SELECT step_id, step_type, output_inline FROM playbook_step_runs WHERE run_id = $1 ORDER BY step_id',
+      [runId],
+    )).toEqual([
+      { step_id: 'intake', step_type: 'interactive-agent', output_inline: draft },
+      { step_id: 'qa', step_type: 'cursor-agent', output_inline: null },
+    ]);
+  });
+
   it('creates all four Apex-owned tables in the public schema', async () => {
     const rows = await query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
@@ -136,6 +182,7 @@ describe('VT-01 — migrations create the documented shape', () => {
       'id',
       'initiator_user_id',
       'project',
+      'queued_at',
       'run_input',
       'started_at',
       'status',
@@ -694,6 +741,16 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      REQUESTER_CHAT_MIGRATION,
+      '20261214100000_restore-interactive-agent-step.sql',
+      '20261210100000_playbook-showcase-metadata.sql',
+      '20261209110000_project-playbook-limits.sql',
+      '20261209100000_playbook-teams-threads.sql',
+      '20261208120000_user-playbook-subscriptions.sql',
+      '20261208110000_playbook-notification-rules.sql',
+      '20261208100000_playbook-version-overviews.sql',
+      '20261207130000_playbook-run-queue.sql',
+      '20261202120000_drop-project-playbook-connector-writes.sql',
       '20261127150000_project-playbook-connector-writes.sql',
       '20261127130000_project-playbook-tools.sql',
       '20261123110000_playbook-shared-templates.sql',

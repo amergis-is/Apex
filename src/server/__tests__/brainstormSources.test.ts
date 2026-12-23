@@ -221,19 +221,19 @@ describe('FEAT-002 clone URL validation — PBI-006 (d) / VT-02', () => {
 });
 
 describe('FEAT-002 platform credentials — TBI-004 DoD-1', () => {
-  it('AC credential: sends the platform token only for GitHub and the ADO host, never inside the URL', () => {
+  it('AC credential: sends the platform token only for GitHub and the ADO host, never inside the URL', async () => {
     const env = { GITHUB_TOKEN: 'gh-secret', ADO_ORG: 'https://dev.azure.com/asm', ADO_PAT: 'ado-secret' };
-    const github = credentialsForCloneUrl(new URL('https://github.com/asm/apex.git'), env);
+    const github = await credentialsForCloneUrl(new URL('https://github.com/asm/apex.git'), env);
     expect(github.secret).toBe('gh-secret');
     const header = github.env.GIT_CONFIG_VALUE_0 ?? '';
     const decoded = Buffer.from(header.replace('Authorization: Basic ', ''), 'base64').toString('utf8');
     expect(decoded).toContain('gh-secret');
     expect(header).not.toContain('https://github.com');
     expect(header).not.toContain('gh-secret');
-    const gitlab = credentialsForCloneUrl(new URL('https://gitlab.com/asm/apex.git'), env);
+    const gitlab = await credentialsForCloneUrl(new URL('https://gitlab.com/asm/apex.git'), env);
     expect(gitlab.secret).toBeNull();
     expect(JSON.stringify(gitlab.env)).not.toContain('gh-secret');
-    const ado = credentialsForCloneUrl(new URL('https://dev.azure.com/asm/project/_git/repo'), env);
+    const ado = await credentialsForCloneUrl(new URL('https://dev.azure.com/asm/project/_git/repo'), env);
     expect(ado.secret).toBe('ado-secret');
   });
 });

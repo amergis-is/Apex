@@ -22,7 +22,11 @@ jest.mock('../../src/server/services/cursorCloudAgentClient', () => ({
   getCloudAgentRun: jest.fn(),
 }));
 jest.mock('../../src/server/services/skillCatalogGitHub', () => ({ getPullRequestStatus: async () => 'open' }));
-jest.mock('../../src/server/services/teamsBotService', () => ({ sendTeamsNotification: jest.fn() }));
+jest.mock('../../src/server/services/teamsBotService', () => ({
+  sendTeamsNotification: jest.fn(),
+  sendTeamsProposal: jest.fn(),
+  sendTeamsText: jest.fn(),
+}));
 jest.mock('../../src/server/services/telemetry', () => ({ trackEvent: jest.fn(), trackAgentError: jest.fn() }));
 
 const project = 'Requirement workflow';
@@ -98,7 +102,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(5);
+  expect(installed.definition.templateVersion).toBe(6);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
@@ -158,6 +162,7 @@ async function readyForDecision(related: boolean) {
   // No run input, work item, or issue number: the requirement comes from the user's chat turn.
   const { runId } = await post('/runs', { definitionId }, 201);
   const intake = await step(runId, 'intake');
+  expect(intake.step_type).toBe('interactive-agent');
   expect(intake.output_inline).toMatchObject({ assigneeUserId: user, handoffToGate: 'approve' });
   const proposal = { ...issue, children: related ? [child] : [] };
   const markedProposal = `Proposed release export:\n\`\`\`json\n${JSON.stringify(proposal)}\n\`\`\`\nREADY FOR APPROVAL`;
@@ -185,6 +190,7 @@ async function readyForDecision(related: boolean) {
 async function readyForDocumentDecision(runId: string, stepId: 'spec' | 'plan') {
   await finishTurn(runId, stepId, marked(stepId === 'spec' ? spec : plan));
   const task = await step(runId, stepId);
+  expect(task.step_type).toBe('interactive-agent');
   expect(task.status).toBe('suspended');
   expect(task.output_inline).toMatchObject({
     assigneeUserId: user, proposalOk: true, proposalReportMd: expect.stringContaining(stepId === 'spec' ? specFile.path : planFiles[0].path),

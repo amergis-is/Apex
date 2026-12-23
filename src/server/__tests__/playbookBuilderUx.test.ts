@@ -82,7 +82,7 @@ describe('describePlaybookSkill', () => {
     });
   });
 
-  it('reports the skill type a Skill declares so the builder can tell a chat from an autonomous task', () => {
+  it('ignores legacy skill-type declarations in frontmatter', () => {
     const interactive = describePlaybookSkill(
       '.cursor/skills/review/SKILL.md',
       '---\nname: review\ndescription: Reviews.\nmetadata:\n  apex:\n    skill-type: interactive\n---\nBody',
@@ -91,8 +91,8 @@ describe('describePlaybookSkill', () => {
       '.cursor/skills/scan/SKILL.md',
       '---\nname: scan\ndescription: Scans.\nmetadata:\n  apex:\n    skill-type: autonomous\n---\nBody',
     );
-    expect(interactive.skillType).toBe('interactive');
-    expect(autonomous.skillType).toBe('autonomous');
+    expect(interactive.skillType).toBeNull();
+    expect(autonomous.skillType).toBeNull();
   });
 
   it('lists foundation skills and keeps the MaxView investigation Skill out of the base list', async () => {
