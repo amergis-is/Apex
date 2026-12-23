@@ -7608,7 +7608,7 @@ export class AzureDevOpsService {
     reportedBy?: string | null;
     assignedTo?: string | null;
   }): Promise<{ id: number; url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const patch: any[] = [
       { op: 'add', path: '/fields/System.Title', value: spec.title },
