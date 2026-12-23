@@ -390,7 +390,7 @@ describe('VT-05 — a version a run pinned cannot be hard-deleted', () => {
 
     await expect(
       query('DELETE FROM playbook_definition_versions WHERE id = $1', [versionId])
-    ).rejects.toThrow(/violates foreign key constraint/);
+    ).rejects.toMatchObject({ constraint: 'playbook_runs_definition_version_id_fkey' });
   });
 
   it('allows deleting a version no run ever started on', async () => {
