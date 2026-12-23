@@ -19,6 +19,7 @@ import { ApexLoader } from './components/ApexLoader';
 import { ProjectSelector } from './components/ProjectSelector';
 import { AgentHome } from './components/AgentHome';
 import { FoundationSkillUpdateBanner } from './components/FoundationSkillUpdateBanner';
+import { UserFeedbackPrompt } from './components/UserFeedbackPrompt';
 import { ChatAgentPanel, type StartPanelChatOptions } from './components/ChatAgentPanel';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ToastContainer } from './components/ToastContainer';
@@ -1183,6 +1184,18 @@ function App() {
                 {...{ 'data-testid': 'agent-home-foundation-skill-banner' }}
               />
             </div>
+          )}
+
+          {/*
+            User Feedback prompt (flag `user-feedback`). Outside agent-home-keepalive for the
+            same reason as the banner above. The component owns its flag check and its
+            data-testid values.
+          */}
+          {canAccessHome && currentView === 'home' && selectedProject && (
+            <UserFeedbackPrompt
+              project={selectedProject}
+              isActive={!documentProjectOpening}
+            />
           )}
 
           {canAccessHome ? (
