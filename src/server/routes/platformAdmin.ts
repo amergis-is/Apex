@@ -18,6 +18,9 @@ import {
   getDevEnvAllowlistView,
   removeDevEnvAllowlistEntry,
 } from '../services/devEnvAllowlistService';
+import * as desktopTeamBundleService from '../services/desktopTeamBundleService';
+import { isSuperAdminRequest } from '../utils/superAdmin';
+import type { DesktopTeamBundleInput } from '../../shared/types/desktopTeams';
 import * as buildAccessService from '../services/buildAccessService';
 import type { BuildAllowlistRepositoriesResponse, BuildAllowlistResponse } from '../../shared/types/buildAccess';
 import { listRoles } from '../services/rbacService';
@@ -195,6 +198,19 @@ function mapWalkthroughAiError(err: unknown, res: Response): boolean {
       return true;
   }
 }
+
+// ── Desktop Teams (user read) ─────────────────────────────────────────────────
+// Signed-in desktop users read enabled bundles at sign-in. This route must
+// stay ABOVE router.use(requireSuperAdmin): the mount in index.ts already
+// requires an authenticated session, and any signed-in user may read bundles.
+router.get('/desktop-teams/mine', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const bundles = await desktopTeamBundleService.listEnabledDesktopTeamBundles();
+    res.json({ bundles, isSuperAdmin: isSuperAdminRequest(req) });
+  } catch {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 router.use(requireSuperAdmin);
 router.use('/observability', observabilityQueryRouter);
@@ -625,6 +641,58 @@ router.delete('/build-allowlist/:id', async (req: Request, res: Response): Promi
     res.status(204).send();
   } catch (err) {
     sendBuildAccessError(res, err);
+  }
+});
+
+// ── Desktop Teams (Super Admin) ───────────────────────────────────────────────
+
+function sendDesktopTeamBundleError(res: Response, err: unknown): void {
+  if (err instanceof desktopTeamBundleService.DesktopTeamBundleError) {
+    const status = err.kind === 'NOT_FOUND' ? 404 : 400;
+    res.status(status).json({ error: err.message });
+    return;
+  }
+  res.status(500).json({ error: 'Internal server error' });
+}
+
+router.get('/desktop-teams', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const bundles = await desktopTeamBundleService.listDesktopTeamBundles();
+    res.json({ bundles });
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.post('/desktop-teams', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const bundle = await desktopTeamBundleService.createDesktopTeamBundle(
+      req.body as DesktopTeamBundleInput,
+    );
+    res.status(201).json(bundle);
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.patch('/desktop-teams/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const bundle = await desktopTeamBundleService.updateDesktopTeamBundle(
+      req.params.id,
+      req.body as DesktopTeamBundleInput,
+    );
+    res.json(bundle);
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.delete('/desktop-teams/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    await desktopTeamBundleService.deleteDesktopTeamBundle(req.params.id);
+    res.status(204).send();
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
   }
 });
 

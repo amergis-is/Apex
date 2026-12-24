@@ -21,7 +21,7 @@ export function decideNavigation(rawUrl: string, config: ChannelConfig): Navigat
     return 'deny';
   }
 
-  if (parsed.origin === bakedOrigin) {
+  if (parsed.origin === bakedOrigin || config.extraAllowedOrigins.includes(parsed.origin)) {
     return 'allow';
   }
 

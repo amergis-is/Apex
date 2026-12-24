@@ -3,6 +3,7 @@ import type { DesktopChannelName } from '../shared/bridge';
 export interface ChannelConfig {
   readonly channel: DesktopChannelName;
   readonly origin: string;
+  readonly extraAllowedOrigins: readonly string[];
   readonly windowTitle: string;
   readonly partition: string;
   readonly authHosts: readonly string[];
@@ -19,6 +20,8 @@ export const CHANNEL_CONFIGS: Readonly<Record<DesktopChannelName, ChannelConfig>
   dev: Object.freeze({
     channel: 'dev',
     origin: 'http://localhost:3000',
+    // Local Express API handles /auth/callback in dev before redirecting back to Vite (:3000).
+    extraAllowedOrigins: Object.freeze(['http://localhost:3001']),
     windowTitle: 'Apex (dev)',
     partition: 'persist:apex-dev',
     authHosts: ENTRA_AUTH_HOSTS,
@@ -26,6 +29,7 @@ export const CHANNEL_CONFIGS: Readonly<Record<DesktopChannelName, ChannelConfig>
   staging: Object.freeze({
     channel: 'staging',
     origin: 'https://app-apex-prd-staging.azurewebsites.net',
+    extraAllowedOrigins: Object.freeze([]),
     windowTitle: 'Apex (staging)',
     partition: 'persist:apex-staging',
     authHosts: ENTRA_AUTH_HOSTS,
@@ -33,6 +37,7 @@ export const CHANNEL_CONFIGS: Readonly<Record<DesktopChannelName, ChannelConfig>
   prod: Object.freeze({
     channel: 'prod',
     origin: 'https://apex.amergis.com',
+    extraAllowedOrigins: Object.freeze([]),
     windowTitle: 'Apex',
     partition: 'persist:apex-prod',
     authHosts: ENTRA_AUTH_HOSTS,

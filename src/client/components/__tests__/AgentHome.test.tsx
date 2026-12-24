@@ -49,7 +49,7 @@ describe('AgentHome tabs', () => {
     expect(onHomeViewChange).toHaveBeenCalledWith('chat');
   });
 
-  it('shows only the two-tile dashboard from Project status', () => {
+  it('hides the Project status tab and dashboard', () => {
     const onHomeViewChange = jest.fn();
     render(
       <AgentHome
@@ -58,14 +58,9 @@ describe('AgentHome tabs', () => {
       />,
       { wrapper },
     );
-    fireEvent.click(screen.getByTestId('home-view-status'));
-    expect(screen.getByTestId('home-dashboard-root')).toBeInTheDocument();
-    expect(screen.getByTestId('home-dashboard-pipeline-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-dashboard-cycle-time-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('home-dashboard-my-work-card')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('home-dashboard-bugs-card')).not.toBeInTheDocument();
-    expect(onHomeViewChange).toHaveBeenLastCalledWith('status');
-    expect(localStorage.getItem('apex-home-view:Apex')).toBe('status');
+    expect(screen.queryByTestId('home-view-status')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('home-dashboard-root')).not.toBeInTheDocument();
+    expect(onHomeViewChange).toHaveBeenLastCalledWith('chat');
   });
 
   it('leaves the foundation skills banner to the page shell, clear of the chat overlay', () => {
@@ -78,8 +73,6 @@ describe('AgentHome tabs', () => {
     render(<AgentHome selectedProject="Apex" />, { wrapper });
     expect(screen.queryByTestId('home-guided-jobs')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prod Support' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('home-view-status'));
-    expect(screen.queryByRole('button', { name: 'Prod Support' })).not.toBeInTheDocument();
   });
 
   it('does not render the removed edge Chat toggle', () => {
@@ -87,7 +80,7 @@ describe('AgentHome tabs', () => {
     expect(screen.queryByTestId('home-chat-toggle-btn')).not.toBeInTheDocument();
   });
 
-  it('restores a saved Home thread while keeping the remembered tab', () => {
+  it('restores a saved Home thread and stays on Chat', () => {
     sessionStorage.setItem('agentHomeThreadId:Apex', 'thread-saved');
     localStorage.setItem('apex-home-view:Apex', 'status');
     const onRestoreThread = jest.fn();
@@ -99,7 +92,7 @@ describe('AgentHome tabs', () => {
       { wrapper },
     );
     expect(onRestoreThread).toHaveBeenCalledWith('thread-saved');
-    expect(screen.getByTestId('home-view-status')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('home-view-chat')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('selects Chat for an explicit Home thread deep link', () => {

@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 build/
+desktop/release/
 # Generated from @pdftron/webviewer during dev/build.
 public/apryse-webviewer/
 

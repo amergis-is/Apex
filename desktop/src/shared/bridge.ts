@@ -10,7 +10,12 @@ import type {
   DesktopStreamPushPayload,
   DesktopWorkspaceState,
 } from './homeChat';
-import type { OnboardingState, OrgProject, OrgRepo } from './onboarding';
+import type {
+  CloneProgressEvent,
+  OnboardingState,
+  OrgTeam,
+  WorkspaceUpdateStatus,
+} from './onboarding';
 
 export type DesktopChannelName = 'dev' | 'staging' | 'prod';
 
@@ -25,11 +30,18 @@ export const IPC_CHANNELS = {
   retryLoad: 'desktop:retryLoad',
   getOnboardingState: 'onboarding:getState',
   signInDemo: 'onboarding:signInDemo',
-  listProjects: 'onboarding:listProjects',
-  selectProject: 'onboarding:selectProject',
-  listRepos: 'onboarding:listRepos',
-  selectRepos: 'onboarding:selectRepos',
+  listTeams: 'onboarding:listTeams',
+  selectTeam: 'onboarding:selectTeam',
+  cloneSelectedRepos: 'onboarding:cloneRepos',
+  cancelClone: 'onboarding:cancelClone',
+  pickCloneParentDir: 'onboarding:pickParentDir',
+  onboardingCloneProgress: 'onboarding:cloneProgress',
   resetOnboarding: 'onboarding:reset',
+  startBackgroundClone: 'onboarding:startClone',
+  startWorkspaceSetup: 'onboarding:startWorkspaceSetup',
+  skipForAdmin: 'onboarding:skipForAdmin',
+  getWorkspaceUpdateStatus: 'onboarding:getUpdateStatus',
+  updateWorkspaceNow: 'onboarding:updateNow',
   homeChatStartThread: 'homeChat:startThread',
   homeChatGetThread: 'homeChat:getThread',
   homeChatListThreads: 'homeChat:listThreads',
@@ -57,11 +69,17 @@ export type IpcChannelMap = {
   };
   [IPC_CHANNELS.getOnboardingState]: { request: void; response: OnboardingState };
   [IPC_CHANNELS.signInDemo]: { request: void; response: OnboardingState };
-  [IPC_CHANNELS.listProjects]: { request: void; response: OrgProject[] };
-  [IPC_CHANNELS.selectProject]: { request: string; response: OnboardingState };
-  [IPC_CHANNELS.listRepos]: { request: void; response: OrgRepo[] };
-  [IPC_CHANNELS.selectRepos]: { request: string[]; response: OnboardingState };
+  [IPC_CHANNELS.listTeams]: { request: void; response: OrgTeam[] };
+  [IPC_CHANNELS.selectTeam]: { request: string; response: OnboardingState };
+  [IPC_CHANNELS.cloneSelectedRepos]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.cancelClone]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.pickCloneParentDir]: { request: void; response: string | null };
   [IPC_CHANNELS.resetOnboarding]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.startBackgroundClone]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.startWorkspaceSetup]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.skipForAdmin]: { request: void; response: OnboardingState };
+  [IPC_CHANNELS.getWorkspaceUpdateStatus]: { request: void; response: WorkspaceUpdateStatus };
+  [IPC_CHANNELS.updateWorkspaceNow]: { request: void; response: WorkspaceUpdateStatus };
   [IPC_CHANNELS.homeChatStartThread]: {
     request: DesktopStartChatRequest;
     response: { threadId: string; thread: DesktopChatThread };
@@ -121,11 +139,19 @@ export interface ApexDesktopBridge {
   retryLoad: () => Promise<void>;
   getOnboardingState: () => Promise<OnboardingState>;
   signInDemo: () => Promise<OnboardingState>;
-  listProjects: () => Promise<OrgProject[]>;
-  selectProject: (projectId: string) => Promise<OnboardingState>;
-  listRepos: () => Promise<OrgRepo[]>;
-  selectRepos: (repoIds: string[]) => Promise<OnboardingState>;
+  listTeams: () => Promise<OrgTeam[]>;
+  selectTeam: (teamId: string) => Promise<OnboardingState>;
+  cloneSelectedRepos: () => Promise<OnboardingState>;
+  cancelClone: () => Promise<OnboardingState>;
+  pickCloneParentDir: () => Promise<string | null>;
+  subscribeCloneProgress: (onEvent: (event: CloneProgressEvent) => void) => () => void;
   resetOnboarding: () => Promise<OnboardingState>;
+  startBackgroundClone: () => Promise<OnboardingState>;
+  startWorkspaceSetup: () => Promise<OnboardingState>;
+  skipForAdmin: () => Promise<OnboardingState>;
+  getWorkspaceUpdateStatus: () => Promise<WorkspaceUpdateStatus>;
+  /** Starts an update in the background and returns the status right away. */
+  updateWorkspaceNow: () => Promise<WorkspaceUpdateStatus>;
   startHomeChatThread: (
     request: DesktopStartChatRequest,
   ) => Promise<{ threadId: string; thread: DesktopChatThread }>;
@@ -153,18 +179,25 @@ export interface ApexDesktopBridge {
   signInHomeChatCursor: () => Promise<DesktopCursorAuthStatus>;
 }
 
-export type { DesktopStreamPushPayload };
+export type { CloneProgressEvent, DesktopStreamPushPayload };
 
 export const BRIDGE_METHOD_NAMES = [
   'getInfo',
   'retryLoad',
   'getOnboardingState',
   'signInDemo',
-  'listProjects',
-  'selectProject',
-  'listRepos',
-  'selectRepos',
+  'listTeams',
+  'selectTeam',
+  'cloneSelectedRepos',
+  'cancelClone',
+  'pickCloneParentDir',
+  'subscribeCloneProgress',
   'resetOnboarding',
+  'startBackgroundClone',
+  'startWorkspaceSetup',
+  'skipForAdmin',
+  'getWorkspaceUpdateStatus',
+  'updateWorkspaceNow',
   'startHomeChatThread',
   'getHomeChatThread',
   'listHomeChatThreads',

@@ -15,6 +15,7 @@ import type {
   DesktopStartChatRequest,
   DesktopWorkspaceState,
 } from '../../../shared/homeChat';
+import { ChatFileGate } from '../chatFileGate';
 import type {
   WorkerInboundMessage,
   WorkerOutboundMessage,
@@ -24,6 +25,8 @@ import { LocalHomeChatStore, type StoredHomeChatThread } from './localHomeChatSt
 export interface AgentWorkerTransport {
   send(msg: WorkerInboundMessage): void;
   onMessage(listener: (msg: WorkerOutboundMessage) => void): () => void;
+  /** Reports that the worker process stopped, so its turns cannot report an end. */
+  onExit?(listener: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -52,6 +55,7 @@ function readCursorApiKeyFromDotEnv(repoRootDir: string): string | undefined {
 export class ForkedNodeAgentWorker implements AgentWorkerTransport {
   private child: ChildProcess | null = null;
   private readonly listeners = new Set<(msg: WorkerOutboundMessage) => void>();
+  private readonly exitListeners = new Set<() => void>();
 
   constructor(
     private readonly workerScriptPath: string,
@@ -96,6 +100,7 @@ export class ForkedNodeAgentWorker implements AgentWorkerTransport {
     child.on('exit', () => {
       if (this.child === child) {
         this.child = null;
+        for (const listener of this.exitListeners) listener();
       }
     });
 
@@ -111,6 +116,13 @@ export class ForkedNodeAgentWorker implements AgentWorkerTransport {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  onExit(listener: () => void): () => void {
+    this.exitListeners.add(listener);
+    return () => {
+      this.exitListeners.delete(listener);
     };
   }
 
@@ -166,20 +178,26 @@ export class LocalHomeChatService {
     string,
     (msg: WorkerOutboundMessage) => void
   >();
+  /** Threads with a turn that waits for the file gate. Blocks a second send. */
+  private readonly startingThreads = new Set<string>();
   private readonly unsubscribeWorker: () => void;
+  private readonly unsubscribeWorkerExit: (() => void) | undefined;
 
   constructor(
     private readonly store: LocalHomeChatStore,
     private readonly worker: AgentWorkerTransport,
     private readonly broadcastFrame: StreamFrameBroadcaster,
+    private readonly fileGate: ChatFileGate = new ChatFileGate(),
   ) {
     this.unsubscribeWorker = this.worker.onMessage((msg) => {
       void this.handleWorkerMessage(msg);
     });
+    this.unsubscribeWorkerExit = this.worker.onExit?.(() => this.fileGate.endAllTurns());
   }
 
   async close(): Promise<void> {
     this.unsubscribeWorker();
+    this.unsubscribeWorkerExit?.();
     await this.worker.close();
   }
 
@@ -310,9 +328,46 @@ export class LocalHomeChatService {
     });
   }
 
+  /**
+   * Commands that start agent work first wait for a running project file
+   * update, so the agent does not read files while they change.
+   */
   async handleCommand(
     threadId: string,
     body: DesktopHarnessCommandBody,
+  ): Promise<DesktopHarnessReceipt> {
+    const runId = randomUUID();
+    const startsTurn =
+      body.kind === 'send' || body.kind === 'summarize' || body.kind === 'retry';
+    if (!startsTurn) return this.runCommand(threadId, body, runId);
+
+    if (this.startingThreads.has(threadId)) {
+      return {
+        commandId: body.commandId,
+        kind: body.kind,
+        status: 'rejected',
+        reason: 'run_already_active',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    this.startingThreads.add(threadId);
+    let accepted = false;
+    try {
+      await this.fileGate.beginTurn(runId);
+      const receipt = await this.runCommand(threadId, body, runId);
+      accepted = receipt.status === 'accepted';
+      return receipt;
+    } finally {
+      this.startingThreads.delete(threadId);
+      // An accepted turn ends when the worker reports it. See handleWorkerMessage.
+      if (!accepted) this.fileGate.endTurn(runId);
+    }
+  }
+
+  private async runCommand(
+    threadId: string,
+    body: DesktopHarnessCommandBody,
+    runId: string,
   ): Promise<DesktopHarnessReceipt> {
     const now = new Date().toISOString();
     const thread = await this.store.getThread(threadId);
@@ -337,7 +392,6 @@ export class LocalHomeChatService {
             updatedAt: now,
           };
         }
-        const runId = randomUUID();
         const model = body.model?.trim() || thread.kickoff.model || 'composer-2.5';
         const userMessage = {
           id: randomUUID(),
@@ -496,7 +550,6 @@ export class LocalHomeChatService {
             updatedAt: now,
           };
         }
-        const runId = randomUUID();
         const updated = await this.store.updateThread(threadId, {
           status: 'running',
           activeRunId: runId,
@@ -537,7 +590,6 @@ export class LocalHomeChatService {
             updatedAt: now,
           };
         }
-        const runId = randomUUID();
         const updated = await this.store.updateThread(threadId, {
           status: 'running',
           activeRunId: runId,
@@ -593,6 +645,14 @@ export class LocalHomeChatService {
   }
 
   private async handleWorkerMessage(msg: WorkerOutboundMessage): Promise<void> {
+    if (
+      msg.type === 'turn-completed' ||
+      msg.type === 'turn-cancelled' ||
+      msg.type === 'turn-failed' ||
+      msg.type === 'summary-completed'
+    ) {
+      this.fileGate.endTurn(msg.runId);
+    }
     if ('requestId' in msg && this.pendingWorkerRequests.has(msg.requestId)) {
       const resolver = this.pendingWorkerRequests.get(msg.requestId)!;
       this.pendingWorkerRequests.delete(msg.requestId);

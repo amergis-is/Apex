@@ -1,9 +1,21 @@
-import type { DesktopUser, OrgProject, OrgRepo } from '../../../shared/onboarding';
+import type { DesktopUser, OrgProject, OrgRepo, OrgTeam } from '../../../shared/onboarding';
 import type { OrgDirectory } from './types';
 
-const DEMO_PROJECTS: OrgProject[] = [
-  { id: 'demo-apex', name: 'Apex', description: 'Internal product-building platform' },
-  { id: 'demo-maxview', name: 'MaxView', description: 'Staffing operations platform' },
+const DEMO_TEAMS: OrgTeam[] = [
+  {
+    id: 'demo-apex-platform',
+    name: 'Platform Team',
+    projectId: 'demo-apex',
+    projectName: 'Apex',
+    description: 'Internal product-building platform',
+  },
+  {
+    id: 'demo-maxview-support',
+    name: 'MaxView Support',
+    projectId: 'demo-maxview',
+    projectName: 'MaxView',
+    description: 'Staffing operations platform',
+  },
 ];
 
 const DEMO_REPOS: OrgRepo[] = [
@@ -14,8 +26,8 @@ const DEMO_REPOS: OrgRepo[] = [
 ];
 
 export class DemoOrgDirectory implements OrgDirectory {
-  async listMyProjects(_user: DesktopUser): Promise<OrgProject[]> {
-    return DEMO_PROJECTS.map((project) => ({ ...project }));
+  async listMyTeams(_user: DesktopUser): Promise<OrgTeam[]> {
+    return DEMO_TEAMS.map((team) => ({ ...team }));
   }
 
   async listRepos(project: OrgProject): Promise<OrgRepo[]> {

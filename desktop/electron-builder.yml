@@ -1,0 +1,35 @@
+appId: com.amergis.apex.desktop
+productName: Apex Desktop
+copyright: Copyright © 2026 Amergis
+
+directories:
+  output: release
+
+files:
+  - dist/**/*
+  - static/**/*
+  - package.json
+
+asar: true
+asarUnpack:
+  # Dugite runs git.exe directly from disk, so it must stay outside app.asar.
+  - node_modules/dugite/git/**/*
+
+protocols:
+  - name: Apex Desktop
+    schemes:
+      - apex
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  # Unsigned pilot builds until code signing is wired into CI.
+  signAndEditExecutable: false
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  deleteAppDataOnUninstall: false

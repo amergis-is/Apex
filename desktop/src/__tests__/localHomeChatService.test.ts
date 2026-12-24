@@ -9,6 +9,7 @@ import {
   LocalHomeChatService,
   type AgentWorkerTransport,
 } from '../main/services/homeChat/localHomeChatService';
+import { ChatFileGate } from '../main/services/chatFileGate';
 import { LocalHomeChatStore } from '../main/services/homeChat/localHomeChatStore';
 
 class FakeAgentWorker implements AgentWorkerTransport {
@@ -53,6 +54,7 @@ describe('LocalHomeChatService', () => {
   let worker: FakeAgentWorker;
   let frames: Array<{ threadId: string; frame: Record<string, unknown> }>;
   let service: LocalHomeChatService;
+  let gate: ChatFileGate;
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'apex-desktop-homechat-'));
@@ -62,9 +64,15 @@ describe('LocalHomeChatService', () => {
     );
     worker = new FakeAgentWorker();
     frames = [];
-    service = new LocalHomeChatService(store, worker, (threadId, frame) => {
-      frames.push({ threadId, frame });
-    });
+    gate = new ChatFileGate();
+    service = new LocalHomeChatService(
+      store,
+      worker,
+      (threadId, frame) => {
+        frames.push({ threadId, frame });
+      },
+      gate,
+    );
   });
 
   afterEach(async () => {
@@ -129,6 +137,52 @@ describe('LocalHomeChatService', () => {
     const list = await service.listThreads({ project: 'Apex' });
     expect(list).toHaveLength(1);
     expect(list[0].title).toBe('Hello local agent');
+  });
+
+  it('keeps project file updates and chat turns apart', async () => {
+    const { threadId } = await service.startThread({
+      kickoff: { project: 'Apex', repo: 'Apex' },
+    });
+    const send = (commandId: string) =>
+      service.handleCommand(threadId, { commandId, kind: 'send', text: 'Hello' });
+    const signal = new AbortController().signal;
+
+    let finishFiles: () => void = () => {};
+    const fileStep = gate.runFileStep(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFiles = resolve;
+        }),
+      signal,
+    );
+    const firstSend = send('33333333-3333-4333-8333-333333333333');
+    // A second send for the same thread cannot start a second turn during the wait.
+    const secondSend = await send('44444444-4444-4444-8444-444444444444');
+    expect(secondSend).toMatchObject({ status: 'rejected', reason: 'run_already_active' });
+    expect(worker.sent).toHaveLength(0);
+
+    finishFiles();
+    await fileStep;
+    expect((await firstSend).status).toBe('accepted');
+    const turn = worker.sent[0];
+    if (turn.type !== 'run-turn') throw new Error('expected run-turn');
+
+    const moveFiles = jest.fn(async () => {});
+    const nextFileStep = gate.runFileStep(moveFiles, signal);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(moveFiles).not.toHaveBeenCalled();
+
+    worker.emit({
+      type: 'turn-cancelled',
+      requestId: turn.requestId,
+      threadId,
+      runId: turn.runId,
+      cursorAgentId: null,
+    });
+    await nextFileStep;
+    expect(moveFiles).toHaveBeenCalledTimes(1);
+    // Lets the service save the thread before the folder is removed.
+    await new Promise((r) => setTimeout(r, 25));
   });
 
   it('supports flagging, searching, and deleting threads locally', async () => {

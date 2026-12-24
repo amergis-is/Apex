@@ -5,6 +5,7 @@ import {
   usePickDesktopWorkspace,
   useSignInDesktopCursor,
 } from '../hooks/useDesktopHomeChat';
+import { DesktopOnboardingStatus } from './DesktopOnboarding';
 import styles from './DesktopLocalAgentBar.module.css';
 
 export const DesktopLocalAgentBar: React.FC = () => {
@@ -35,6 +36,7 @@ export const DesktopLocalAgentBar: React.FC = () => {
         </button>
       </div>
       <div className={styles.right}>
+        <DesktopOnboardingStatus />
         {auth?.authenticated ? (
           <span className={styles.authOk} {...{ 'data-testid': 'desktop-cursor-auth-ready' }}>
             Cursor ready ({auth.source === 'api-key' ? 'API key' : 'Signed in'})

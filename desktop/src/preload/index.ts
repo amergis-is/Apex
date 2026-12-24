@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { ApexDesktopBridge, DesktopInfo } from '../shared/bridge';
+import type { ApexDesktopBridge, CloneProgressEvent, DesktopInfo } from '../shared/bridge';
 import type { DesktopStreamPushPayload } from '../shared/homeChat';
 
 // Sandboxed preloads cannot require local modules at runtime, so the channel
@@ -9,11 +9,18 @@ const IPC_CHANNELS = {
   retryLoad: 'desktop:retryLoad',
   getOnboardingState: 'onboarding:getState',
   signInDemo: 'onboarding:signInDemo',
-  listProjects: 'onboarding:listProjects',
-  selectProject: 'onboarding:selectProject',
-  listRepos: 'onboarding:listRepos',
-  selectRepos: 'onboarding:selectRepos',
+  listTeams: 'onboarding:listTeams',
+  selectTeam: 'onboarding:selectTeam',
+  cloneSelectedRepos: 'onboarding:cloneRepos',
+  cancelClone: 'onboarding:cancelClone',
+  pickCloneParentDir: 'onboarding:pickParentDir',
+  onboardingCloneProgress: 'onboarding:cloneProgress',
   resetOnboarding: 'onboarding:reset',
+  startBackgroundClone: 'onboarding:startClone',
+  startWorkspaceSetup: 'onboarding:startWorkspaceSetup',
+  skipForAdmin: 'onboarding:skipForAdmin',
+  getWorkspaceUpdateStatus: 'onboarding:getUpdateStatus',
+  updateWorkspaceNow: 'onboarding:updateNow',
   homeChatStartThread: 'homeChat:startThread',
   homeChatGetThread: 'homeChat:getThread',
   homeChatListThreads: 'homeChat:listThreads',
@@ -35,11 +42,28 @@ const apexDesktop: ApexDesktopBridge = {
   retryLoad: (): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.retryLoad),
   getOnboardingState: () => ipcRenderer.invoke(IPC_CHANNELS.getOnboardingState),
   signInDemo: () => ipcRenderer.invoke(IPC_CHANNELS.signInDemo),
-  listProjects: () => ipcRenderer.invoke(IPC_CHANNELS.listProjects),
-  selectProject: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.selectProject, projectId),
-  listRepos: () => ipcRenderer.invoke(IPC_CHANNELS.listRepos),
-  selectRepos: (repoIds) => ipcRenderer.invoke(IPC_CHANNELS.selectRepos, repoIds),
+  listTeams: () => ipcRenderer.invoke(IPC_CHANNELS.listTeams),
+  selectTeam: (teamId) => ipcRenderer.invoke(IPC_CHANNELS.selectTeam, teamId),
+  cloneSelectedRepos: () => ipcRenderer.invoke(IPC_CHANNELS.cloneSelectedRepos),
+  cancelClone: () => ipcRenderer.invoke(IPC_CHANNELS.cancelClone),
+  pickCloneParentDir: () => ipcRenderer.invoke(IPC_CHANNELS.pickCloneParentDir),
+  subscribeCloneProgress: (onEvent) => {
+    const listener = (_event: IpcRendererEvent, payload: CloneProgressEvent) => {
+      if (payload && typeof payload === 'object' && typeof payload.type === 'string') {
+        onEvent(payload);
+      }
+    };
+    ipcRenderer.on(IPC_CHANNELS.onboardingCloneProgress, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.onboardingCloneProgress, listener);
+    };
+  },
   resetOnboarding: () => ipcRenderer.invoke(IPC_CHANNELS.resetOnboarding),
+  startBackgroundClone: () => ipcRenderer.invoke(IPC_CHANNELS.startBackgroundClone),
+  startWorkspaceSetup: () => ipcRenderer.invoke(IPC_CHANNELS.startWorkspaceSetup),
+  skipForAdmin: () => ipcRenderer.invoke(IPC_CHANNELS.skipForAdmin),
+  getWorkspaceUpdateStatus: () => ipcRenderer.invoke(IPC_CHANNELS.getWorkspaceUpdateStatus),
+  updateWorkspaceNow: () => ipcRenderer.invoke(IPC_CHANNELS.updateWorkspaceNow),
   startHomeChatThread: (request) =>
     ipcRenderer.invoke(IPC_CHANNELS.homeChatStartThread, request),
   getHomeChatThread: (threadId) =>

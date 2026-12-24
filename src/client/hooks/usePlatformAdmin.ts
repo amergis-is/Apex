@@ -38,6 +38,11 @@ import type {
   BuildAllowlistRepositoriesResponse,
   BuildAllowlistResponse,
 } from '../../shared/types/buildAccess';
+import type {
+  DesktopTeamBundle,
+  DesktopTeamBundleInput,
+  DesktopTeamBundlesResponse,
+} from '../../shared/types/desktopTeams';
 
 export const platformAdminQueryKeys = {
   projects: ['platform-admin', 'projects'] as const,
@@ -55,6 +60,7 @@ export const platformAdminQueryKeys = {
   buildAllowlist: ['platform-admin', 'build-allowlist'] as const,
   buildAllowlistRepositories: (project: string | null) =>
     ['platform-admin', 'build-allowlist', 'repositories', project] as const,
+  desktopTeamBundles: ['platform-admin', 'desktop-teams'] as const,
 };
 
 export const projectAccessRequestQueryKeys = {
@@ -423,6 +429,68 @@ export function useBuildAllowlistRepositories(project: string | null) {
       return data.repositories;
     },
     enabled: Boolean(project),
+  });
+}
+
+export function useDesktopTeamBundles() {
+  return useQuery<DesktopTeamBundle[]>({
+    queryKey: platformAdminQueryKeys.desktopTeamBundles,
+    queryFn: async () => {
+      const data = await platformAdminFetch<DesktopTeamBundlesResponse>(
+        '/api/platform-admin/desktop-teams',
+      );
+      return data.bundles;
+    },
+  });
+}
+
+export function useCreateDesktopTeamBundle() {
+  const queryClient = useQueryClient();
+  return useMutation<DesktopTeamBundle, Error, DesktopTeamBundleInput>({
+    mutationFn: (input) =>
+      platformAdminFetch<DesktopTeamBundle>('/api/platform-admin/desktop-teams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamBundles });
+    },
+  });
+}
+
+export function useUpdateDesktopTeamBundle() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    DesktopTeamBundle,
+    Error,
+    { id: string; input: DesktopTeamBundleInput }
+  >({
+    mutationFn: ({ id, input }) =>
+      platformAdminFetch<DesktopTeamBundle>(
+        `/api/platform-admin/desktop-teams/${encodeURIComponent(id)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamBundles });
+    },
+  });
+}
+
+export function useDeleteDesktopTeamBundle() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { id: string }>({
+    mutationFn: ({ id }) =>
+      platformAdminFetch<void>(`/api/platform-admin/desktop-teams/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamBundles });
+    },
   });
 }
 

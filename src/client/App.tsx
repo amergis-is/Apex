@@ -21,6 +21,7 @@ import { AgentHome } from './components/AgentHome';
 import { FoundationSkillUpdateBanner } from './components/FoundationSkillUpdateBanner';
 import { ChatAgentPanel, type StartPanelChatOptions } from './components/ChatAgentPanel';
 import { DesktopLocalAgentBar } from './components/DesktopLocalAgentBar';
+import { DesktopOnboardingGate } from './components/DesktopOnboarding';
 import { getDesktopHomeChatBridge } from './utils/desktopHomeChatBridge';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ToastContainer } from './components/ToastContainer';
@@ -886,6 +887,7 @@ function App() {
     const desktopActiveThread =
       activeThread && activeThread.id === activeThreadId ? activeThread : null;
     return (
+      <DesktopOnboardingGate isSuperAdmin={isSuperAdmin}>
       <ErrorBoundary FallbackComponent={ViewErrorFallback}>
         <NotificationWrapper can={can}>
           <div className="app">
@@ -903,6 +905,49 @@ function App() {
               onNavigateAdmin={() => {}}
             />
             <div className={`app-main ${sidebarCollapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}`}>
+              <AppHeader
+                currentView="home"
+                planningTab={planningTab}
+                theme={theme}
+                user={authenticatedUser}
+                hasUnreadChangelog={hasUnreadChangelog}
+                can={can}
+                isInAnyGroup={isInAnyGroup}
+                menuEnabledViews={effectiveEnabledViews}
+                isSuperAdmin={isSuperAdmin}
+                hasUiLabShares={hasUiLabShares}
+                selectedProject={desktopProject}
+                hideProjectChrome
+                canAccessHome={canAccessHome}
+                repoConfigs={[]}
+                selectedSkillSettingsId={selectedSkillSettingsId}
+                onNavigateHome={handleNavigateHome}
+                onNavigateCalendar={() => {}}
+                onNavigatePlanning={() => {}}
+                onNavigateCloudCost={() => {}}
+                onNavigateBacklog={() => {}}
+                onNavigateAdr={() => {}}
+                onNavigateMyWork={() => {}}
+                onNavigateStandup={() => {}}
+                onNavigateFeatureRequests={() => {}}
+                onNavigateUiLab={() => {}}
+                onNavigateQaLab={() => {}}
+                onNavigateAdmin={() => {}}
+                onNavigateAiCost={() => {}}
+                onNavigateDesignModule={() => {}}
+                onNavigateDiagrams={() => {}}
+                onNavigateWorkBoard={() => {}}
+                onNavigatePlaybooks={() => {}}
+                onNavigateSkillLibrary={() => {}}
+                onNavigateBuilds={() => {}}
+                onNavigateBrainstorm={() => {}}
+                onNavigateReportIssue={() => {}}
+                onNavigateMcpServers={() => {}}
+                onOpenChangelog={() => setShowChangelog(true)}
+                onThemeChange={setThemeMode}
+                onLogout={handleLogout}
+                onOpenAgentChat={undefined}
+              />
               <DesktopLocalAgentBar />
               <div className="agent-home-keepalive">
                 <AgentHome
@@ -946,6 +991,7 @@ function App() {
           <ToastContainer />
         </NotificationWrapper>
       </ErrorBoundary>
+      </DesktopOnboardingGate>
     );
   }
 

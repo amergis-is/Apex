@@ -1812,6 +1812,24 @@ export const projectReleasePlatformsRelations = relations(projectReleasePlatform
   workItemAssignments: many(releaseWorkItemPlatforms),
 }));
 
+// ── Desktop Team Bundles ──────────────────────────────────────────────────────
+
+export const desktopTeamBundles = pgTable(
+  'desktop_team_bundles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    displayName: text('display_name').notNull(),
+    adoOrg: text('ado_org').notNull(),
+    adoProject: text('ado_project').notNull(),
+    apexProject: text('apex_project'),
+    repositories: jsonb('repositories').$type<string[]>().notNull().default([]),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_desktop_team_bundles_enabled').on(t.enabled)],
+);
+
 export const releaseEpicPlatformsRelations = relations(releaseEpicPlatforms, ({ one }) => ({
   platform: one(projectReleasePlatforms, {
     fields: [releaseEpicPlatforms.platformId],

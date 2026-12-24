@@ -31,8 +31,10 @@ describe('navigationPolicy.decideNavigation (VT-05)', () => {
     expect(decideNavigation('not a valid url', prod)).toBe('deny');
   });
 
-  it('allows http localhost baked origin on dev channel only', () => {
+  it('allows http localhost baked origin and dev API callback origin on dev channel only', () => {
     expect(decideNavigation('http://localhost:3000/home', CHANNEL_CONFIGS.dev)).toBe('allow');
+    expect(decideNavigation('http://localhost:3001/auth/callback', CHANNEL_CONFIGS.dev)).toBe('allow');
     expect(decideNavigation('http://localhost:3000/home', prod)).toBe('deny');
+    expect(decideNavigation('http://localhost:3001/auth/callback', prod)).toBe('deny');
   });
 });

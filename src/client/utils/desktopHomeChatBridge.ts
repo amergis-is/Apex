@@ -64,6 +64,106 @@ export function isDesktopApp(): boolean {
   return Boolean((window as Window & { apexDesktop?: unknown }).apexDesktop);
 }
 
+export type DesktopOnboardingStep =
+  | 'sign-in'
+  | 'select-team'
+  | 'clone'
+  | 'complete';
+
+export interface DesktopOnboardingUser {
+  id: string;
+  displayName: string;
+  email: string;
+  orgName: string;
+  authMode: 'demo' | 'sso';
+}
+
+export interface DesktopOrgTeam {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName: string;
+  description?: string;
+}
+
+export interface DesktopOrgRepo {
+  id: string;
+  name: string;
+  projectId: string;
+  defaultBranch?: string;
+  remoteUrl?: string;
+}
+
+export interface DesktopRepoCloneRecord {
+  repoId: string;
+  localPath: string;
+  status: 'cloned' | 'existing' | 'demo';
+}
+
+export interface DesktopOnboardingState {
+  step: DesktopOnboardingStep;
+  user: DesktopOnboardingUser | null;
+  team: DesktopOrgTeam | null;
+  repos: DesktopOrgRepo[];
+  clones: DesktopRepoCloneRecord[];
+  cloneParentDir: string;
+  /** Platform admin signed in and chose to skip setup. */
+  skippedForAdmin: boolean;
+  /** True when the signed-in web user is a platform (Super) admin. */
+  isPlatformAdmin?: boolean;
+}
+
+export interface DesktopCloneProgressEvent {
+  type: 'started' | 'progress' | 'cloned' | 'failed' | 'cancelled' | 'complete';
+  repoId?: string;
+  repoName?: string;
+  percent?: number;
+  localPath?: string;
+  status?: 'cloned' | 'existing' | 'demo';
+  error?: string;
+}
+
+export interface DesktopWorkspaceUpdateStatus {
+  available: boolean;
+  updating: boolean;
+  waitingForChat: boolean;
+  lastUpdatedAt: string | null;
+  repos: Array<{
+    repoId: string;
+    state: 'current' | 'updated' | 'paused' | 'failed';
+    message?: string;
+  }>;
+}
+
+export interface ApexDesktopOnboardingBridge {
+  getOnboardingState?: () => Promise<DesktopOnboardingState>;
+  signInDemo?: () => Promise<DesktopOnboardingState>;
+  listTeams?: () => Promise<DesktopOrgTeam[]>;
+  selectTeam?: (teamId: string) => Promise<DesktopOnboardingState>;
+  cloneSelectedRepos?: () => Promise<DesktopOnboardingState>;
+  cancelClone?: () => Promise<DesktopOnboardingState>;
+  pickCloneParentDir?: () => Promise<string | null>;
+  subscribeCloneProgress?: (
+    onEvent: (event: DesktopCloneProgressEvent) => void,
+  ) => () => void;
+  resetOnboarding?: () => Promise<DesktopOnboardingState>;
+  startBackgroundClone?: () => Promise<DesktopOnboardingState>;
+  startWorkspaceSetup?: () => Promise<DesktopOnboardingState>;
+  skipForAdmin?: () => Promise<DesktopOnboardingState>;
+  getWorkspaceUpdateStatus?: () => Promise<DesktopWorkspaceUpdateStatus>;
+  updateWorkspaceNow?: () => Promise<DesktopWorkspaceUpdateStatus>;
+}
+
+export function getDesktopOnboardingBridge(): ApexDesktopOnboardingBridge | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (
+    window as Window & { apexDesktop?: ApexDesktopOnboardingBridge }
+  ).apexDesktop;
+  if (!candidate || typeof candidate !== 'object') return null;
+  if (typeof candidate.getOnboardingState !== 'function') return null;
+  return candidate;
+}
+
 const SNAPSHOT_PATH_RE = /^\/api\/harness\/threads\/([^/?#]+)\/snapshot$/;
 const COMMANDS_PATH_RE = /^\/api\/harness\/threads\/([^/?#]+)\/commands$/;
 const STREAM_PATH_RE = /^\/api\/interactive\/threads\/([^/?#]+)\/stream(?:\?.*)?$/;

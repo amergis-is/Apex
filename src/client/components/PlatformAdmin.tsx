@@ -56,6 +56,7 @@ import type { RoleWithPermissions } from '../../shared/types/rbac';
 import { GroundingRolloutStatus } from './GroundingRolloutStatus';
 import { DevEnvAllowlistPanel } from './DevEnvAllowlistPanel';
 import { BuildAllowlistPanel } from './BuildAllowlistPanel';
+import { DesktopTeamsAdmin } from './DesktopTeamsAdmin';
 import styles from './PlatformAdmin.module.css';
 
 const ObservabilityWorkspace = lazy(() =>
@@ -81,7 +82,7 @@ const userAccessSchema = z.object({
 
 type UserAccessFormValues = z.infer<typeof userAccessSchema>;
 
-type PlatformAdminTab = 'access' | 'menu' | 'user-access' | 'dev-access' | 'builds' | 'flags' | 'skills' | 'skill-health' | 'walkthroughs' | 'observability';
+type PlatformAdminTab = 'access' | 'menu' | 'user-access' | 'dev-access' | 'builds' | 'flags' | 'skills' | 'skill-health' | 'walkthroughs' | 'observability' | 'desktop-teams';
 
 function resolveGroundingRolloutStage(
   flags: FeatureFlagWithRules[],
@@ -430,6 +431,18 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
             <button
               type="button"
               role="tab"
+              id="platform-admin-tab-desktop-teams"
+              aria-selected={activeTab === 'desktop-teams'}
+              aria-controls="platform-admin-panel-desktop-teams"
+              className={`${styles.tabButton} ${activeTab === 'desktop-teams' ? styles.tabButtonActive : ''}`}
+              onClick={() => setActiveTab('desktop-teams')}
+              {...{ 'data-testid': 'platform-admin-tab-desktop-teams' }}
+            >
+              Desktop Teams
+            </button>
+            <button
+              type="button"
+              role="tab"
               id="platform-admin-tab-flags"
               aria-selected={activeTab === 'flags'}
               aria-controls="platform-admin-panel-flags"
@@ -594,6 +607,18 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
             >
               {/* data-testid-exempt — BuildAllowlistPanel owns its control ids */}
               <BuildAllowlistPanel />
+            </div>
+          )}
+          {activeTab === 'desktop-teams' && (
+            <div
+              id="platform-admin-panel-desktop-teams"
+              role="tabpanel"
+              aria-labelledby="platform-admin-tab-desktop-teams"
+              className={styles.tabPanel}
+              {...{ 'data-testid': 'platform-admin-panel-desktop-teams' }}
+            >
+              {/* data-testid-exempt — DesktopTeamsAdmin owns its control ids */}
+              <DesktopTeamsAdmin />
             </div>
           )}
           {activeTab === 'flags' && (
