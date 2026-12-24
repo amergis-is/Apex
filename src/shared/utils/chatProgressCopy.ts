@@ -199,6 +199,7 @@ const CHAT_ERROR_BY_CODE: Record<string, string> = {
     'A reply is already in progress in this chat. Wait for it to finish or stop it first.',
   TURN_ID_CONFLICT: 'That message was already sent. Refresh the page and try again.',
   INVALID_TURN_ID: 'That message was already sent. Refresh the page and try again.',
+  RUN_NOT_RETRYABLE: "This reply can't be retried. Send your message again.",
 };
 
 const DEADLINE_ERRORS: Record<string, string> = {

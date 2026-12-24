@@ -570,7 +570,7 @@
   border: 1px solid color-mix(in srgb, var(--error-color) 35%, var(--border-color));
   border-radius: 8px;
   background: color-mix(in srgb, var(--error-color) 8%, var(--bg-secondary));
-  color: var(--error-color);
+  color: color-mix(in srgb, var(--error-color) 65%, var(--text-primary));
   font-size: 0.82rem;
   line-height: 1.4;
 }
@@ -589,7 +589,7 @@
   border: 1px solid color-mix(in srgb, var(--error-color) 40%, var(--border-color));
   border-radius: 6px;
   background: color-mix(in srgb, var(--error-color) 12%, var(--bg-primary));
-  color: var(--error-color);
+  color: color-mix(in srgb, var(--error-color) 65%, var(--text-primary));
   font-size: 0.78rem;
   font-weight: 500;
   cursor: pointer;

@@ -19,12 +19,13 @@ export const PlaybookEditPage: React.FC<PlaybookEditPageProps> = ({
   project,
   definitionId,
 }) => {
-  const { can } = useAppShell();
+  const { can, permissionsLoaded } = useAppShell();
   const canAuthor = can('playbooks:author');
   const canManageTriggers = can('playbooks:triggers:manage');
   const detail = usePlaybookDefinition(project, definitionId);
-  if (!canAuthor) return <Navigate to={`/playbooks/${definitionId}`} replace />;
-  if (detail.isPending) return <p className={styles.loading}>Loading Playbook editor…</p>;
+  // This hook instance starts with no permissions, so redirect only after they load.
+  if (permissionsLoaded && !canAuthor) return <Navigate to={`/playbooks/${definitionId}`} replace />;
+  if (!permissionsLoaded || detail.isPending) return <p className={styles.loading}>Loading Playbook editor…</p>;
   if (detail.isError || !detail.data) {
     return <p className={styles.error} role="alert">This Playbook could not be loaded.</p>;
   }

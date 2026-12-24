@@ -6,7 +6,13 @@
  * offline-capable. Never let real network calls to external systems through
  * in a Playwright test.
  */
-import type { Page } from '@playwright/test';
+import type { Page, WebSocketRoute } from '@playwright/test';
+import type {
+  HarnessCommandBody,
+  HarnessReceipt,
+  HarnessThreadSnapshot,
+  HarnessThreadState,
+} from '../../../src/shared/types/chatHarness';
 import type { EvaluateFlagsResponse } from '../../../src/shared/types/featureFlags';
 
 // ── ADO work item stubs ────────────────────────────────────────────────────────
@@ -439,4 +445,118 @@ export async function stubAllAiTraffic(page: Page): Promise<void> {
   await stubValidationScorecard(page);
   await stubFixWithAi(page);
   await stubBedrock(page);
+}
+
+/** Hide the TanStack Query devtools badge, which covers bottom-right controls in dev builds. */
+export async function hideQueryDevtools(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = '.tsqd-parent-container { display: none !important; }';
+      document.head.append(style);
+    });
+  });
+}
+
+// ── Chat harness stubs ───────────────────────────────────────────────────────
+
+export interface HarnessThreadStub {
+  /** Change what the snapshot returns and push the new state to open sockets. */
+  update: (next: {
+    state?: Partial<HarnessThreadState>;
+    messages?: HarnessThreadSnapshot['messages'];
+  }) => void;
+  /** Push one stream event to open sockets. */
+  sendEvent: (id: string, data: Record<string, unknown>) => void;
+}
+
+/**
+ * Stub the snapshot, command, and WebSocket boundaries that every chat area
+ * uses. Pass '*' as the thread id when the test creates a real thread.
+ */
+export async function stubHarnessThread(
+  page: Page,
+  threadId: string,
+  opts: {
+    harnessArea: HarnessThreadState['harnessArea'];
+    state?: Partial<HarnessThreadState>;
+    messages?: HarnessThreadSnapshot['messages'];
+    /** Runs for each new socket, after the first state frame. */
+    onConnect?: (socket: WebSocketRoute) => void;
+    /** Resolves when the command receipt may be returned. */
+    beforeReceipt?: (command: HarnessCommandBody) => Promise<void>;
+  },
+): Promise<HarnessThreadStub> {
+  let messages = opts.messages ?? [];
+  let state: HarnessThreadState = {
+    threadStatus: 'idle',
+    activeRunId: null,
+    phase: 'idle',
+    harnessArea: opts.harnessArea,
+    pendingCommands: [],
+    latestSummary: null,
+    canWrite: true,
+    ...opts.state,
+  };
+  const sockets = new Set<WebSocketRoute>();
+  const broadcast = (frame: unknown) => {
+    for (const socket of sockets) socket.send(JSON.stringify(frame));
+  };
+  const receiptFor = async (command: HarnessCommandBody): Promise<HarnessReceipt> => {
+    await opts.beforeReceipt?.(command);
+    return {
+      commandId: command.commandId,
+      kind: command.kind,
+      status: 'accepted',
+      runId: state.activeRunId ?? 'e2e-run',
+      updatedAt: new Date().toISOString(),
+    };
+  };
+
+  await page.route(`**/api/harness/threads/${threadId}/snapshot`, async (route) => {
+    const snapshot: HarnessThreadSnapshot = {
+      messages,
+      state,
+      latestSummary: null,
+      canWrite: state.canWrite,
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(snapshot),
+    });
+  });
+
+  await page.route(`**/api/harness/threads/${threadId}/commands`, async (route) => {
+    const receipt = await receiptFor(route.request().postDataJSON() as HarnessCommandBody);
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(receipt),
+    });
+  });
+
+  await page.routeWebSocket(`**/api/interactive/threads/${threadId}/stream*`, (socket) => {
+    sockets.add(socket);
+    socket.onClose(() => {
+      sockets.delete(socket);
+    });
+    socket.onMessage(async (raw) => {
+      const frame = JSON.parse(String(raw)) as { type?: string } & HarnessCommandBody;
+      if (frame.type !== 'command') return;
+      const receipt = await receiptFor(frame);
+      if (sockets.has(socket)) socket.send(JSON.stringify({ type: 'receipt', receipt }));
+    });
+    socket.send(JSON.stringify({ type: 'state', state }));
+    opts.onConnect?.(socket);
+  });
+
+  return {
+    update: (next) => {
+      if (next.messages) messages = next.messages;
+      state = { ...state, ...next.state };
+      broadcast({ type: 'state', state });
+    },
+    sendEvent: (id, data) => broadcast({ type: 'event', id, data }),
+  };
 }

@@ -50,6 +50,11 @@ test.describe('Builds access and gating @feat-002', () => {
     await forceBuildFlagOn(page);
   });
 
+  test.afterEach(async ({ page }) => {
+    // Drop route handlers with requests still in flight (e.g. permissions stubs).
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
   test('VT-20 PBI-003 AC-0: a member sees Builds in the menu and the New build button', async ({ page, loginAsPersona }) => {
     await selectProject(page, E2E_PROJECT);
     await loginAsPersona('developer');

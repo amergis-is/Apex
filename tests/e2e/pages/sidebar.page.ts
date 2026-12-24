@@ -81,9 +81,17 @@ export class SidebarPage {
     return this.page.getByTestId(`nav-item-${view}`).isVisible().catch(() => false);
   }
 
-  /** True if the Home button is visible. */
+  /**
+   * The Home button. It renders only after permissions and feature flags load, so
+   * assert on it with `toBeVisible()`, which waits.
+   */
+  homeButton() {
+    return this.nav().getByRole('button', { name: 'Home' });
+  }
+
+  /** True if the Home button is visible right now (does not wait). */
   async isHomeVisible(): Promise<boolean> {
-    return this.nav().getByRole('button', { name: 'Home' }).isVisible().catch(() => false);
+    return this.homeButton().isVisible().catch(() => false);
   }
 
   /** True if the Admin button is visible. */

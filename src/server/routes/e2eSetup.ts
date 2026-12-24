@@ -293,6 +293,15 @@ router.post('/seed/playbook-lifecycle', async (req, res) => {
       return { definition, draft };
     });
 
+    // Playbook role grants are ignored; only platform admins get access (see rbacService).
+    // The viewer keeps only the role grant, so a spec can prove that it is not enough.
+    const author = await db.query.appUsers.findFirst({
+      where: eq(appUsers.oid, authorId),
+      columns: { email: true },
+    });
+    if (!author?.email) throw new Error(`Author ${authorId} has no email to grant platform admin`);
+    grantE2eSuperAdminEmail(author.email);
+
     res.json(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

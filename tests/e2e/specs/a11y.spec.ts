@@ -34,6 +34,12 @@ import type {
 
 /** Run an axe scan and assert no critical/serious violations. */
 async function assertNoSeriousViolations(page: import('@playwright/test').Page, pageName: string) {
+  // A fade-in lowers contrast until it ends, so scan the final colors. A style rule
+  // also covers elements that mount while axe is running.
+  await page.addStyleTag({
+    content: '*, *::before, *::after { animation: none !important; transition: none !important; }',
+  });
+
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
@@ -44,7 +50,12 @@ async function assertNoSeriousViolations(page: import('@playwright/test').Page, 
 
   if (serious.length > 0) {
     const details = serious
-      .map((v) => `  [${v.impact}] ${v.id}: ${v.description}\n    ${v.nodes[0]?.html ?? ''}`)
+      .map((v) => {
+        const nodes = v.nodes.map(
+          (node) => `    ${node.html}\n      ${node.any[0]?.message ?? node.failureSummary ?? ''}`,
+        );
+        return [`  [${v.impact}] ${v.id}: ${v.description}`, ...nodes].join('\n');
+      })
       .join('\n');
     throw new Error(`Accessibility violations on ${pageName} (${serious.length}):\n${details}`);
   }
@@ -128,7 +139,10 @@ test.describe('Accessibility audits @a11y', () => {
     await page.goto(`/backlog/prd/${prd.id}`, { waitUntil: 'domcontentloaded' });
     await expect(mainNav(page)).toBeVisible();
     // Wait for the PRD content itself so axe scans a fully-rendered page.
-    await expect(page.getByRole('heading', { name: /a11y audit prd/i })).toBeVisible();
+    // The first visit compiles the lazy PRD view, which can take longer than 5s.
+    await expect(page.getByRole('heading', { name: /a11y audit prd/i })).toBeVisible({
+      timeout: 20_000,
+    });
     await assertNoSeriousViolations(page, '/backlog/prd/:id (PRD Review)');
   });
 
@@ -477,8 +491,8 @@ test.describe('Chat harness accessibility (VT-53)', { tag: '@a11y' }, () => {
       timeout: 15_000,
     });
 
-    // Failure row carries role="alert".
-    const failureRow = page.getByTestId('chat-agent-message-failure');
+    // Agent Home shows a failed run as one error row in the transcript, with role="alert".
+    const failureRow = page.getByTestId('chat-run-terminal');
     await expect(failureRow).toBeVisible({ timeout: 10_000 });
     await expect(failureRow).toHaveAttribute('role', 'alert');
 

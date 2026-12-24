@@ -124,7 +124,9 @@ test.describe('Home Chat and Project status tabs', () => {
     await page.keyboard.press('Enter');
     const shell = page.getByTestId('agent-slideout-shell');
     await expect(shell).toBeVisible();
-    await expect(shell).toHaveCSS('width', '720px');
+    // .app-main reserves scrollbar space, so full width is its inner width.
+    const mainWidth = await page.locator('.app-main').evaluate((element) => element.clientWidth);
+    await expect(shell).toHaveCSS('width', `${mainWidth}px`);
     await expect(page.getByTestId('chat-agent-close-btn')).toHaveCount(0);
     await expect(page.getByTestId('chat-agent-width-toggle-btn')).toHaveCount(0);
     await page.getByTestId('home-view-status').click();

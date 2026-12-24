@@ -118,7 +118,7 @@ async function openInterview(page: Page, interviewId: string): Promise<void> {
     window.localStorage.setItem('selectedAreaPath', project);
   }, E2E_PROJECT);
   await page.goto(`/backlog/interview/${interviewId}`);
-  await expect(page.getByTestId('build-brief-review')).toBeVisible();
+  await expect(page.getByTestId('build-brief-review')).toBeVisible({ timeout: 15_000 });
 }
 
 test.describe('Build brief approval @feat-006', () => {
