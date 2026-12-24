@@ -56,6 +56,7 @@ import { isFeatureEnabled } from './featureFlagService';
 import { HarnessProfileError } from './chatHarness/areaProfiles';
 import { HarnessCommandError } from './chatHarness/chatHarnessCommandHandler';
 import { loadHarnessThreadState } from './chatHarness/chatHarnessStateFrame';
+import { DurableInteractiveTurnError } from './durableInteractiveTurnService';
 
 const MAX_DEDUPED_RECEIPTS = 500;
 
@@ -466,7 +467,11 @@ export async function attachInteractiveThreadStream(
           await emitStateFrame();
         } catch (err) {
           if (detached) return;
-          if (err instanceof HarnessCommandError || err instanceof HarnessProfileError) {
+          if (
+            err instanceof HarnessCommandError ||
+            err instanceof HarnessProfileError ||
+            err instanceof DurableInteractiveTurnError
+          ) {
             sendError(err.code, commandBody.commandId);
           } else {
             sendError('command-failed', commandBody.commandId);

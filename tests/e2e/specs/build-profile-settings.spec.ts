@@ -66,12 +66,19 @@ test.describe('Build Profile settings @build-from-prompt', () => {
     }, E2E_PROJECT);
 
     const settings = new AdminProjectSettingsPage(page);
-    await settings.goto();
+    await page.goto('/admin/project-settings');
     // DEFERRED: Playwright env unavailable — local personas may not have admin:roles.
-    test.skip(
-      !page.url().includes('/admin/project-settings'),
-      'DEFERRED: Playwright env unavailable — no Project Admin persona',
-    );
+    // The route guard redirects to /home before the settings page renders, so
+    // settings.goto() would time out in waitForReady(). Race the ready check
+    // against the redirect and skip cleanly when redirected.
+    const outcome = await Promise.race([
+      settings.waitForReady().then(() => 'ready' as const).catch(() => 'timeout' as const),
+      page
+        .waitForURL((url) => !url.pathname.startsWith('/admin/project-settings'), { timeout: 15_000 })
+        .then(() => 'redirected' as const)
+        .catch(() => 'timeout' as const),
+    ]);
+    test.skip(outcome === 'redirected', 'DEFERRED: Playwright env unavailable — no Project Admin persona');
     await openBuildProfile(page, settings, config.id);
 
     const plannerSkill = await firstRealOption(page, 'ps-build-role-planner-skill');

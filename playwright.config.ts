@@ -149,6 +149,10 @@ export default defineConfig({
       // Express API server running with E2E_MODE to suppress background services.
       command: 'ts-node -P tsconfig.server.json src/server/index.ts',
       port: 3001,
+      // ts-node type-checks the full server on startup; on slower machines
+      // (e.g. Windows dev boxes) first listen takes >2 min, past Playwright's
+      // 60s default webServer timeout.
+      timeout: 300_000,
       reuseExistingServer: !process.env.CI,
       env: {
         E2E_MODE: 'true',
@@ -166,6 +170,7 @@ export default defineConfig({
       // --host 127.0.0.1 forces IPv4 binding to match baseURL.
       command: 'vite --config vite.config.ts --host 127.0.0.1',
       port: 3000,
+      timeout: 300_000,
       reuseExistingServer: !process.env.CI,
       env: {
         VITE_TEAMS: 'false',

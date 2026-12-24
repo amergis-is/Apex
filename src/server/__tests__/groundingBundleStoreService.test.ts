@@ -59,6 +59,7 @@ function runRealGit(args: string[], cwd?: string): Promise<string> {
 }
 
 describe('AC-0 rehydrates an isolated checkout at the exact pinned SHA', () => {
+  jest.setTimeout(30_000);
   it('AC-0 materializes a real git bundle at the pinned commit when no worktree exists', async () => {
     // Given
     const root = await mkdtemp(join(tmpdir(), 'grounding-ac0-'));

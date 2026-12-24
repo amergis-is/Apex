@@ -667,6 +667,101 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
   );
 };
 
+interface AccessRequestCardProps {
+  request: PlatformAdminAccessRequest;
+  pending: boolean;
+  onApprove: (requestId: string) => Promise<void>;
+  onReject: (requestId: string) => Promise<void>;
+}
+
+const AccessRequestCard: React.FC<AccessRequestCardProps> = ({
+  request,
+  pending,
+  onApprove,
+  onReject,
+}) => {
+  const requesterLabel = request.displayName || request.email || request.userId;
+  const isFreeText = Boolean(request.reason) && !request.project;
+
+  return (
+    <article
+      className={styles.requestCard}
+      {...{ 'data-testid': `platform-admin-access-card-${request.id}` }}
+    >
+      <div className={styles.requestBody}>
+        <div className={styles.requestDetails}>
+          <div>
+            <div className={styles.requestHeadingRow}>
+              {isFreeText ? (
+                <h3 className={styles.cardTitle}>{requesterLabel}</h3>
+              ) : (
+                <h3
+                  className={styles.cardTitle}
+                  {...{ 'data-testid': `platform-admin-access-project-${request.id}` }}
+                >
+                  {request.project}
+                </h3>
+              )}
+              <span
+                className={styles.requestTypeChip}
+                {...{ 'data-testid': `platform-admin-access-type-${request.id}` }}
+              >
+                {isFreeText ? 'Free-text request' : 'Project request'}
+              </span>
+            </div>
+            <p className={styles.muted}>Requested by {requesterLabel}</p>
+            {request.email && <p className={styles.requestMeta}>{request.email}</p>}
+          </div>
+          <span className={styles.requestMeta}>
+            {new Date(request.requestedAt).toLocaleString()}
+          </span>
+        </div>
+
+        {isFreeText && (
+          <div className={styles.requestReasonBlock}>
+            <p className={styles.requestReasonLabel}>Request answer</p>
+            <p
+              className={styles.requestReason}
+              {...{ 'data-testid': `platform-admin-access-reason-${request.id}` }}
+            >
+              {request.reason}
+            </p>
+            <p
+              className={styles.requestAssignNote}
+              {...{ 'data-testid': `platform-admin-access-assign-note-${request.id}` }}
+            >
+              Assign projects in the section below after you accept.
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className={styles.requestActions}>
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          disabled={pending}
+          aria-label={`Reject ${requesterLabel}'s request`}
+          onClick={() => void onReject(request.id)}
+          {...{ 'data-testid': `platform-admin-access-reject-${request.id}` }}
+        >
+          Reject
+        </button>
+        <button
+          type="button"
+          className={styles.primaryButton}
+          disabled={pending}
+          aria-label={`Accept ${requesterLabel}'s request`}
+          onClick={() => void onApprove(request.id)}
+          {...{ 'data-testid': `platform-admin-access-approve-${request.id}` }}
+        >
+          Accept
+        </button>
+      </div>
+    </article>
+  );
+};
+
 interface AccessRequestsSectionProps {
   requests: PlatformAdminAccessRequest[];
   isApproving: boolean;
@@ -690,7 +785,7 @@ const AccessRequestsSection: React.FC<AccessRequestsSectionProps> = ({
         <div>
           <h2 id="access-requests-title" className={styles.sectionTitle}>Access Requests</h2>
           <p className={styles.sectionHint}>
-            Review project access requests from users who cannot yet see a project on the selector page.
+            Review free-text and legacy project access requests from users who need project access.
           </p>
         </div>
         <span className={styles.countBadge}>{requests.length} pending</span>
@@ -701,40 +796,14 @@ const AccessRequestsSection: React.FC<AccessRequestsSectionProps> = ({
       ) : (
         <div className={styles.requestList}>
           {requests.map((request) => (
-            <article key={request.id} className={styles.requestCard}>
-              <div className={styles.requestDetails}>
-                <div>
-                  <h3 className={styles.cardTitle}>{request.project}</h3>
-                  <p className={styles.muted}>
-                    Requested by {request.displayName || request.email || request.userId}
-                  </p>
-                  {request.email && <p className={styles.requestMeta}>{request.email}</p>}
-                </div>
-                <span className={styles.requestMeta}>
-                  {new Date(request.requestedAt).toLocaleString()}
-                </span>
-              </div>
-              <div className={styles.requestActions}>
-                <button
-                  type="button"
-                  className={styles.secondaryButton}
-                  disabled={pending}
-                  onClick={() => void onReject(request.id)}
-                  {...{ 'data-testid': `platform-admin-access-reject-${request.id}` }}
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  className={styles.primaryButton}
-                  disabled={pending}
-                  onClick={() => void onApprove(request.id)}
-                  {...{ 'data-testid': `platform-admin-access-approve-${request.id}` }}
-                >
-                  Accept
-                </button>
-              </div>
-            </article>
+            // data-testid-exempt
+            <AccessRequestCard
+              key={request.id}
+              request={request}
+              pending={pending}
+              onApprove={onApprove}
+              onReject={onReject}
+            />
           ))}
         </div>
       )}

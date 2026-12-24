@@ -12,8 +12,13 @@ import {
   PERSONA_OIDS,
 } from '../support/fixtures';
 import { stubAdoProjects } from '../support/api-stubs';
+import { DEFAULT_ENABLED_MENU_VIEWS } from '../../../src/shared/types/menuSettings';
 
 test.describe('Playbook definition lifecycle @smoke', () => {
+  test.beforeEach(async ({ e2eApi }) => {
+    await SeedApi.setMenuSettings(e2eApi, E2E_PROJECT, [...DEFAULT_ENABLED_MENU_VIEWS, 'playbooks']);
+  });
+
   test.afterEach(async ({ e2eApi }) => {
     await SeedApi.reset(e2eApi);
   });
@@ -38,12 +43,22 @@ test.describe('Playbook definition lifecycle @smoke', () => {
     await loginAsPersona('ba');
     await page.goto('/playbooks');
 
-    await expect(page.getByTestId('playbook-definitions-panel')).toBeVisible();
-    await page.getByTestId('playbook-definition-select').selectOption(fixture.definition.id);
+    // The landing page lists the Playbook, and its card opens the dashboard.
+    await page.getByTestId(`playbook-card-${fixture.definition.id}`).click({ timeout: 20_000 });
+    await expect(page.getByTestId('playbook-dashboard')).toBeVisible({ timeout: 20_000 });
+
+    await page.goto(`/playbooks/${fixture.definition.id}/edit`);
+    await expect(page.getByTestId('playbook-edit-page')).toBeVisible({ timeout: 20_000 });
+    await page.getByText('Advanced graph JSON').click();
 
     const editor = page.getByTestId('playbook-draft-editor');
     const savedGraph = JSON.stringify({
-      nodes: [{ id: 'announce', stepType: 'notify', config: { title: 'published snapshot' } }],
+      nodes: [{
+        id: 'announce',
+        stepType: 'notify',
+        title: 'Announce',
+        config: { title: 'published snapshot' },
+      }],
       edges: [],
     }, null, 2);
     await editor.fill(savedGraph);
@@ -61,7 +76,7 @@ test.describe('Playbook definition lifecycle @smoke', () => {
     await expect(page.getByTestId('playbook-version-current')).toContainText('Current');
   });
 
-  test('a viewer sees definitions and history without lifecycle controls', async ({
+  test('a Playbook role grant without platform admin does not open Playbooks', async ({
     page,
     loginAsPersona,
     e2eApi,
@@ -80,14 +95,12 @@ test.describe('Playbook definition lifecycle @smoke', () => {
       window.localStorage.setItem('selectedAreaPath', project);
     }, E2E_PROJECT);
     await loginAsPersona('qa');
-    await page.goto('/playbooks');
 
-    await expect(page.getByTestId('playbook-definition-select')).toBeVisible();
-    await page.getByTestId('playbook-definition-select').selectOption(fixture.definition.id);
-    await expect(page.getByTestId('playbook-version-list')).toBeVisible();
-    await expect(page.getByTestId('playbook-definition-create')).toHaveCount(0);
-    await expect(page.getByTestId('playbook-draft-save')).toHaveCount(0);
-    await expect(page.getByTestId('playbook-draft-publish')).toHaveCount(0);
-    await expect(page.getByTestId('playbook-version-deprecate')).toHaveCount(0);
+    for (const path of ['/playbooks', `/playbooks/${fixture.definition.id}/edit`]) {
+      await page.goto(path);
+      await expect(page.getByTestId('route-not-found')).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId('playbooks-manage-page')).toHaveCount(0);
+      await expect(page.getByTestId('playbook-edit-page')).toHaveCount(0);
+    }
   });
 });

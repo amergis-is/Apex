@@ -39,20 +39,28 @@ async function openInterviewOwnerStep(page: Page, title: string): Promise<void> 
   await expect(page.getByTestId('section-owner-modal')).toBeVisible();
 }
 
-async function selectOwner(page: Page, inputTestId: string, userName: string): Promise<void> {
-  const input = page.getByTestId(inputTestId);
-  await expect(input).toBeVisible();
-  await input.fill(userName);
-  await input.press('ArrowDown');
-  await input.press('Enter');
+async function selectOwner(page: Page, comboboxId: string, userId: string): Promise<void> {
+  await page.getByTestId(`${comboboxId}-input`).click();
+  await page.getByTestId(`${comboboxId}-option-${userId}`).click();
+  await expect(page.getByTestId(`${comboboxId}-clear-btn`)).toBeVisible();
 }
 
-async function selectCoreOwners(page: Page): Promise<void> {
-  await selectOwner(page, 'so-prd-owner-input', 'BA Dev User');
-  await selectOwner(page, 'so-dd-owner-input', 'Dev User');
+async function selectOwners(page: Page): Promise<void> {
+  await selectOwner(page, 'so-prd-owner', PERSONA_OIDS.ba);
+  await selectOwner(page, 'so-dd-owner', PERSONA_OIDS.developer);
+  // The test case stage is on unless an interview skill option turns it off.
+  await selectOwner(page, 'so-qa-owner', PERSONA_OIDS.qa);
 }
 
 test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
+  test.beforeEach(async ({ page }) => {
+    // The seeded settings belong to E2E_PROJECT, not the VITE_TEAMS default.
+    await page.addInitScript((project) => {
+      window.localStorage.setItem('selectedProject', project);
+      window.localStorage.setItem('selectedAreaPath', project);
+    }, E2E_PROJECT);
+  });
+
   test.afterEach(async ({ e2eApi }) => {
     await SeedApi.reset(e2eApi);
   });
@@ -68,6 +76,7 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
       isDefault: true,
       approvalMode: 'any_one',
       prototypeStageEnabled: false,
+      interviewSkillPath: '.cursor/skills/grill-with-docs/SKILL.md',
       testCaseSkillPath: null,
       prdApprovers: [PERSONA_OIDS.qa],
     });
@@ -75,7 +84,7 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
     await loginAsPersona('product-owner');
 
     await openInterviewOwnerStep(page, '[E2E] PRD-only reviewer kickoff');
-    await selectCoreOwners(page);
+    await selectOwners(page);
     await page.getByTestId('section-owner-next-btn').click();
 
     await expect(page.getByTestId('reviewer-picker-prd')).toBeVisible();
@@ -94,13 +103,14 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
       isDefault: true,
       approvalMode: 'any_one',
       prototypeStageEnabled: false,
+      interviewSkillPath: '.cursor/skills/grill-with-docs/SKILL.md',
       testCaseSkillPath: null,
     });
     await prepareInteractiveKickoff(page);
     await loginAsPersona('product-owner');
 
     await openInterviewOwnerStep(page, '[E2E] Owner-only Interview');
-    await selectCoreOwners(page);
+    await selectOwners(page);
 
     await expect(page.getByTestId('section-owner-next-btn')).toHaveCount(0);
     await expect(page.getByText(/Step 2/)).toHaveCount(0);
@@ -146,7 +156,7 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
     await expect(start).toBeEnabled({ timeout: 15_000 });
     await expect(page.getByTestId('adr-reviewer-modal')).toHaveCount(0);
     const createRequestPromise = page.waitForRequest((request) =>
-      request.method() === 'POST' && new URL(request.url()).pathname === '/api/adrs',
+      request.method() === 'POST' && new URL(request.url()).pathname === '/api/adr',
     );
     await start.click();
     const createRequest = await createRequestPromise;
@@ -181,7 +191,8 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
     await loginAsPersona('product-owner');
 
     await page.goto(`/adr/${adr.id}`);
-    await expect(page.getByRole('heading', { name: adr.title })).toBeVisible();
+    // The page resolves the link's project before it loads the ADR.
+    await expect(page.getByRole('heading', { name: adr.title })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('adr-manage-reviewers-btn')).toHaveCount(0);
     await expect(page.getByTestId('adr-request-revision-btn')).toHaveCount(0);
     await expect(page.getByTestId('comment-sidebar')).toBeVisible();
@@ -191,7 +202,7 @@ test.describe('FEAT-002 owner-only review @interview-flow @pipeline', () => {
     await expect(accept).toBeEnabled();
     const acceptResponse = page.waitForResponse((response) =>
       response.request().method() === 'POST'
-      && new URL(response.url()).pathname === `/api/adrs/${adr.id}/owner-approve`,
+      && new URL(response.url()).pathname === `/api/adr/${adr.id}/owner-approve`,
     );
     await accept.click();
     await expect((await acceptResponse).ok()).toBe(true);

@@ -1,6 +1,7 @@
 /**
  * Project integrations journey.
- * Provider HTTP and the answer are stubbed. No live Clerk, Pendo, SendGrid, or model call.
+ * Remote MCP discovery is stubbed in E2E mode. No live MCP server or model call.
+ * The prebuilt-connector ask flow stays covered by mcpServerReads.test.ts.
  */
 import { test, expect, SeedApi, E2E_PROJECT, PERSONA_OIDS } from '../support/fixtures';
 import { stubAdoProjects } from '../support/api-stubs';
@@ -9,9 +10,10 @@ import { ProjectSelectorPage } from '../pages/project-selector.page';
 import { McpServersPage } from '../pages/mcp-servers.page';
 
 const OTHER_PROJECT = 'MatterWorx';
-const CONNECTION_NAME = '[E2E] MaxView Clerk';
+const CONNECTION_NAME = '[E2E] MaxView Tickets MCP';
+const MCP_URL = 'https://mcp.example.com/mcp';
+const SECRET_NAME = 'TOKEN';
 const CREDENTIAL = 'sk_test_e2e_secret_99';
-const QUESTION = 'What do we know about user jane@example.com from ticket 4421?';
 
 test.use({ video: 'on' });
 
@@ -25,7 +27,7 @@ test.describe('project integrations', () => {
     await SeedApi.reset(e2eApi);
   });
 
-  test('hides the module, denies management, tests a connection, isolates projects, and answers from that connection', async ({
+  test('hides the module, denies management, creates a remote MCP server, tests it, isolates projects, and enables chat', async ({
     page,
     loginAsPersona,
     e2eApi,
@@ -75,13 +77,18 @@ test.describe('project integrations', () => {
     await expect(mcpServers.navItem()).toBeVisible();
     await mcpServers.open();
     await expect(page.getByTestId('mcp-servers-create-form')).toHaveCount(0);
+    await expect(page.getByTestId('mcp-servers-add')).toHaveCount(0);
 
     const denied = await page.request.post(`/api/projects/${encodeURIComponent(E2E_PROJECT)}/mcp-servers`, {
       data: {
         name: CONNECTION_NAME,
-        provider: 'clerk',
-        credential: CREDENTIAL,
-        allowedUserIds: [PERSONA_OIDS.developer],
+        provider: 'custom',
+        mcpUrl: MCP_URL,
+        headers: {},
+        secrets: [{ name: SECRET_NAME, value: CREDENTIAL }],
+        toolNames: [],
+        authMode: 'secret',
+        allowedUserIds: [],
       },
     });
     expect(denied.status()).toBe(403);
@@ -93,15 +100,30 @@ test.describe('project integrations', () => {
     }
     await sidebar.waitForReady();
     await mcpServers.open();
-    await mcpServers.createClerk(CONNECTION_NAME, CREDENTIAL, PERSONA_OIDS.manager);
+    await mcpServers.createRemoteServer(CONNECTION_NAME, MCP_URL, SECRET_NAME, CREDENTIAL);
 
     const row = mcpServers.connectionRow(CONNECTION_NAME);
-    await expect(row).toContainText('••••t_99');
-    await expect(page.getByTestId('mcp-servers-credential-input')).toHaveValue('');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Inactive');
     await expect(page.locator('body')).not.toContainText(CREDENTIAL);
 
-    await row.getByRole('button', { name: 'Test' }).click();
-    await expect(row).toContainText('Usable');
+    const listed = await page.request.get(`/api/projects/${encodeURIComponent(E2E_PROJECT)}/mcp-servers`);
+    expect(listed.status()).toBe(200);
+    const listBody = (await listed.json()) as {
+      connections: Array<{ name: string; credentialHint: string }>;
+    };
+    const created = listBody.connections.find((connection) => connection.name === CONNECTION_NAME);
+    expect(created?.credentialHint).toBe('••••t_99');
+    expect(JSON.stringify(listBody)).not.toContain(CREDENTIAL);
+
+    await mcpServers.openConnection(CONNECTION_NAME);
+    await expect(page.getByTestId(`mcp-servers-remove-saved-secret-${SECRET_NAME}`)).toBeVisible();
+    await expect(page.getByTestId('mcp-servers-secret-value')).toHaveValue('');
+
+    await mcpServers.testSelectedServer();
+    await expect(page.getByTestId('mcp-servers-detail-status')).toContainText('Usable');
+    await expect(page.getByTestId('mcp-servers-tool-lookup_ticket')).toBeVisible();
+    await expect(mcpServers.chatSelectedButton()).toBeEnabled();
 
     await page.getByTestId('app-header-brand').click();
     await selector.waitForReady();
@@ -116,8 +138,7 @@ test.describe('project integrations', () => {
     await selector.selectProject(E2E_PROJECT);
     await sidebar.waitForReady();
     await mcpServers.open();
-    await mcpServers.ask(CONNECTION_NAME, QUESTION);
-    await expect(page.getByTestId('mcp-servers-answer')).toContainText('Jane Ticket');
+    await expect(mcpServers.connectionRow(CONNECTION_NAME)).toContainText('Usable');
     await expect(page.locator('body')).not.toContainText(CREDENTIAL);
   });
 });

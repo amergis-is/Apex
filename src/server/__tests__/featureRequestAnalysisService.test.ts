@@ -45,6 +45,10 @@ jest.mock('../services/appSettingsService', () => ({
   getDefaultModel: jest.fn(),
 }));
 
+jest.mock('../services/playbookApexEventService', () => ({
+  publishPlaybookApexEvent: jest.fn().mockResolvedValue(undefined),
+}));
+
 import { db } from '../db/drizzle';
 import {
   autoStartFeatureRequestAnalysis,

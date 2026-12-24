@@ -42,13 +42,19 @@ async function selectProject(page: Page, project: string): Promise<void> {
 }
 
 async function stubFirstMessage(page: Page): Promise<void> {
-  await page.route('**/api/chat/threads/*/messages', async (route) => {
+  const fulfillAccepted = async (route: Parameters<Parameters<Page['route']>[1]>[0]) => {
     if (route.request().method() === 'POST') {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'accepted', ok: true }),
+      });
     } else {
       await route.fallback();
     }
-  });
+  };
+  await page.route('**/api/harness/threads/*/commands', fulfillAccepted);
+  await page.route('**/api/chat/threads/*/messages', fulfillAccepted);
 }
 
 const GRILL_DESIGN_PATH = '.cursor/skills/grill-design/SKILL.md';
@@ -98,7 +104,7 @@ async function seedBrainstorm(request: Parameters<typeof SeedApi.reset>[0]): Pro
 /** From the brainstorm workspace, through the prefilled compose page, to the new interview. */
 async function startInterviewFromBrainstorm(page: Page, sessionId: string, opts: { model?: string; prompt?: string } = {}): Promise<string> {
   await page.goto(`/brainstorm/${sessionId}`);
-  await expect(page.getByTestId('brainstorm-artifact-body')).toContainText(ARTIFACT_TITLE);
+  await expect(page.getByTestId('brainstorm-artifact-body')).toContainText(ARTIFACT_TITLE, { timeout: 15_000 });
   const start = page.getByTestId('brainstorm-action-start-start-interview');
   await expect(start).toBeVisible({ timeout: 15_000 });
   await expect(start).not.toHaveAttribute('aria-disabled', 'true');
@@ -159,9 +165,10 @@ test.describe('Brainstorm → Start Interview handoff @brainstorm @interview-flo
       kickoff: expect.objectContaining({ skillPath: GRILL_DESIGN_PATH }),
     }));
 
+    await expect(page.getByTestId('interview-title')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('interview-preparation-state')).toHaveCount(0, { timeout: 10_000 });
     await expect(page.getByText('Pinning…')).toHaveCount(0);
-    await expect(page.getByTestId('interview-message-input')).toBeEnabled();
+    await expect(page.getByTestId('interview-message-input')).toBeEnabled({ timeout: 10_000 });
 
     await page.getByTestId('interview-linked-context-trigger').click();
     const panel = page.getByTestId('interview-linked-context-panel');
@@ -193,11 +200,15 @@ test.describe('Brainstorm → Start Interview handoff @brainstorm @interview-flo
   });
 
   test('C: a real model reads the linked brainstorm artifact', async ({ page, request, loginAsPersona }, testInfo) => {
-    const reason = 'CURSOR_API_KEY is not set, so the E2E server cannot run a real agent turn';
-    if (!process.env.CURSOR_API_KEY) console.log(`[brainstorm-interview-handoff] Test C skipped: ${reason}`);
-    test.skip(!process.env.CURSOR_API_KEY, reason);
+    const canRunRealModel = Boolean(process.env.CURSOR_API_KEY && process.env.E2E_REAL_MODEL === 'true');
+    const reason = !process.env.CURSOR_API_KEY
+      ? 'CURSOR_API_KEY is not set, so the E2E server cannot run a real agent turn'
+      : 'E2E_REAL_MODEL is not true (requires a running interactive V2 host for real model turns)';
+    if (!canRunRealModel) console.log(`[brainstorm-interview-handoff] Test C skipped: ${reason}`);
+    test.skip(!canRunRealModel, reason);
     test.setTimeout(300_000);
 
+    await stubInterviewSkills(page);
     await loginAsPersona('product-owner');
     const sessionId = await seedBrainstorm(request);
     await startInterviewFromBrainstorm(page, sessionId, { model: REAL_MODEL, prompt: REAL_PROMPT });

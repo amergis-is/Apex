@@ -40,13 +40,25 @@ test.describe('Brainstorm sessions @feat-001', () => {
     await SeedApi.setBrainstormFlag(request, { enabled: false, projects: [] });
   });
 
-  test('VT-33 PBI-001 (a), PBI-002 (a): start from Agent Home, send, and find the session in the list', async ({ page, loginAsPersona }) => {
+  test('VT-33 PBI-001 (a), PBI-002 (a): start from Brainstorm, send, and find the session in the list', async ({ page, loginAsPersona }) => {
     await selectProject(page, E2E_PROJECT);
     await loginAsPersona('developer');
     await page.goto('/home');
 
-    await expect(page.getByTestId('brainstorm-home-entry')).toBeVisible();
-    await page.getByTestId('brainstorm-start-session').click();
+    await expect(page.getByTestId('nav-item-brainstorm')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('nav-item-brainstorm').click();
+    await expect(page.getByTestId('brainstorm-sessions-page')).toBeVisible({ timeout: 15_000 });
+    const createResponse = page.waitForResponse((response) =>
+      response.url().includes('/api/brainstorm/sessions')
+      && !response.url().includes('/messages')
+      && response.request().method() === 'POST');
+    await page.getByTestId('brainstorm-page-start-session').click();
+    const created = await createResponse;
+    if (created.status() === 409) {
+      const body = (await created.json().catch(() => ({}))) as { error?: string };
+      test.skip(body.error === 'transport_unavailable', 'V2 interactive transport is not running in this environment');
+    }
+    expect(created.status()).toBe(201);
 
     await expect(page).toHaveURL(/\/brainstorm\/[0-9a-f-]{36}$/);
     await expect(page.getByTestId('brainstorm-workspace')).toBeVisible();
@@ -115,7 +127,8 @@ test.describe('Brainstorm sessions @feat-001', () => {
     await loginAsPersona('developer');
     await page.goto('/home');
 
-    await expect(page.getByTestId('brainstorm-home-entry')).toHaveCount(0);
+    await expect(page.getByTestId('nav-item-calendar')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('nav-item-brainstorm')).toHaveCount(0);
 
     await page.goto('/brainstorm');
     await expect(page.getByTestId('route-not-found')).toBeVisible();

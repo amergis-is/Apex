@@ -11,7 +11,7 @@
  * Note: Drag-and-drop requires the calendar grid to be interactive.
  * Tests use stubbed ADO responses so no real ADO credentials are needed.
  */
-import { test, expect } from '../support/fixtures';
+import { test, expect, selectE2eProject } from '../support/fixtures';
 import { stubAdoWorkItems, stubAdoProjects, suppressSseStreams, suppressBetaAnnouncement } from '../support/api-stubs';
 import { CalendarPage } from '../pages/calendar.page';
 import { SidebarPage } from '../pages/sidebar.page';
@@ -97,6 +97,15 @@ test.describe('Calendar and work items @smoke', () => {
     ];
 
     await stubAdoProjects(page);
+    await selectE2eProject(page);
+    // With the Work Board on, the calendar reads board items instead of ADO items.
+    await page.route('**/api/menu-config*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ enabledViews: ['home', 'calendar'] }),
+      }),
+    );
     await stubAdoWorkItems(page, items);
     await loginAsPersona('developer');
 
