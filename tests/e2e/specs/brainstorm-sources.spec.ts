@@ -32,7 +32,20 @@ test.describe('Brainstorm sources @feat-002', () => {
     await selectProject(page, E2E_PROJECT);
     await loginAsPersona('developer');
     await page.goto('/home');
-    await page.getByTestId('brainstorm-start-session').click();
+    await expect(page.getByTestId('nav-item-brainstorm')).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId('nav-item-brainstorm').click();
+    await expect(page.getByTestId('brainstorm-sessions-page')).toBeVisible({ timeout: 15_000 });
+    const createResponse = page.waitForResponse((response) =>
+      response.url().includes('/api/brainstorm/sessions')
+      && !response.url().includes('/messages')
+      && response.request().method() === 'POST');
+    await page.getByTestId('brainstorm-page-start-session').click();
+    const created = await createResponse;
+    if (created.status() === 409) {
+      const body = (await created.json().catch(() => ({}))) as { error?: string };
+      test.skip(body.error === 'transport_unavailable', 'V2 interactive transport is not running in this environment');
+    }
+    expect(created.status()).toBe(201);
     await expect(page.getByTestId('brainstorm-workspace')).toBeVisible();
 
     await page.getByTestId('brainstorm-sources-tab').click();

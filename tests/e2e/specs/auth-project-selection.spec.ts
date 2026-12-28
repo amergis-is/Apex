@@ -85,7 +85,7 @@ test.describe('Authentication and project selection @smoke @critical', () => {
     await sidebar.waitForReady();
 
     // Home button is present in the sidebar.
-    await expect(sidebar.isHomeVisible()).resolves.toBe(true);
+    await expect(sidebar.homeButton()).toBeVisible({ timeout: 15_000 });
   });
 
   test('app shell renders with sidebar and header after login @deployed-smoke', async ({ page, loginAsPersona }) => {
@@ -101,7 +101,7 @@ test.describe('Authentication and project selection @smoke @critical', () => {
     // Core nav items are present for a member. Use a generous timeout because module
     // items render only after async menu-visibility + RBAC data loads, which can lag
     // on a freshly-deployed (cold) environment.
-    await expect(sidebar.isHomeVisible()).resolves.toBe(true);
+    await expect(sidebar.homeButton()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('nav-item-calendar')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('nav-item-backlog')).toBeVisible({ timeout: 15_000 });
   });

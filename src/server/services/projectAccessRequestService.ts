@@ -1,10 +1,14 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { appUsers, projectAccessRequests, userProjectAssignments } from '../db/schema';
 import { getAssignmentsForUser } from './userProjectAssignmentService';
 import { listProjectCatalog } from './projectCatalogService';
 import { createNotification } from './notificationService';
 import { isSuperAdminEmail } from '../utils/superAdmin';
+import {
+  isValidAccessRequestReason,
+  normalizeAccessRequestReason,
+} from '../../shared/accessRequestReason';
 import type {
   PlatformAdminAccessRequest,
   PlatformAdminProject,
@@ -12,10 +16,19 @@ import type {
   ProjectAccessRequestStatus,
 } from '../../shared/types/platformAdmin';
 
+const MAX_NOTIFICATION_PREVIEW_LENGTH = 120;
+
+export class AccessRequestValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AccessRequestValidationError';
+  }
+}
+
 type RequestRow = {
   id: string;
   userId: string;
-  project: string;
+  project: string | null;
   status: ProjectAccessRequestStatus;
   requestedAt: string;
   reviewedBy: string | null;
@@ -24,6 +37,7 @@ type RequestRow = {
 };
 
 type AdminRequestRow = RequestRow & {
+  requestReason: string | null;
   displayName: string | null;
   email: string | null;
 };
@@ -59,6 +73,7 @@ function toAdminRequest(row: AdminRequestRow): PlatformAdminAccessRequest {
     ...toRequest(row),
     displayName: row.displayName ?? row.userId,
     email: row.email ?? '',
+    reason: row.requestReason ?? null,
   };
 }
 
@@ -78,29 +93,29 @@ function requestSelect() {
 function adminRequestSelect() {
   return {
     ...requestSelect(),
+    requestReason: projectAccessRequests.requestReason,
     displayName: appUsers.displayName,
     email: appUsers.email,
   };
 }
 
-async function notifySuperAdminsOfAccessRequests(
-  requesterUserId: string,
-  createdRequests: ProjectAccessRequest[],
-): Promise<void> {
-  if (createdRequests.length === 0) return;
+function buildReasonPreview(reason: string): string {
+  const collapsed = reason.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(collapsed);
+  if (chars.length <= MAX_NOTIFICATION_PREVIEW_LENGTH) return collapsed;
+  return `${chars.slice(0, MAX_NOTIFICATION_PREVIEW_LENGTH - 1).join('')}…`;
+}
 
+async function getRequesterLabel(requesterUserId: string): Promise<string> {
   const [requester] = await db
     .select({ displayName: appUsers.displayName, email: appUsers.email })
     .from(appUsers)
     .where(eq(appUsers.oid, requesterUserId));
 
-  const requesterLabel = requester?.displayName || requester?.email || requesterUserId;
-  const projectList = createdRequests.map((request) => request.project).join(', ');
-  const body =
-    createdRequests.length === 1
-      ? `${requesterLabel} requested access to ${projectList}.`
-      : `${requesterLabel} requested access to ${createdRequests.length} projects: ${projectList}.`;
+  return requester?.displayName || requester?.email || requesterUserId;
+}
 
+async function notifySuperAdmins(requesterUserId: string, body: string): Promise<void> {
   const superAdminRows = await db
     .select({ oid: appUsers.oid, email: appUsers.email })
     .from(appUsers);
@@ -119,6 +134,32 @@ async function notifySuperAdminsOfAccessRequests(
       }),
     ),
   );
+}
+
+async function notifySuperAdminsOfAccessRequests(
+  requesterUserId: string,
+  createdRequests: ProjectAccessRequest[],
+): Promise<void> {
+  if (createdRequests.length === 0) return;
+
+  const requesterLabel = await getRequesterLabel(requesterUserId);
+  const projectList = createdRequests.map((request) => request.project).join(', ');
+  const body =
+    createdRequests.length === 1
+      ? `${requesterLabel} requested access to ${projectList}.`
+      : `${requesterLabel} requested access to ${createdRequests.length} projects: ${projectList}.`;
+
+  await notifySuperAdmins(requesterUserId, body);
+}
+
+async function notifySuperAdminsOfFreeTextAccessRequest(
+  requesterUserId: string,
+  reason: string,
+): Promise<void> {
+  const requesterLabel = await getRequesterLabel(requesterUserId);
+  const preview = buildReasonPreview(reason);
+  const body = `${requesterLabel} sent an access request: "${preview}"`;
+  await notifySuperAdmins(requesterUserId, body);
 }
 
 export async function listCurrentUserAccessRequests(userId: string): Promise<ProjectAccessRequest[]> {
@@ -140,7 +181,9 @@ export async function listRequestableProjectsForUser(userId: string): Promise<Pl
   const assigned = new Set(assignedProjects.map((project) => project.toLowerCase()));
   const pending = new Set(
     requests
-      .filter((request) => request.status === 'pending')
+      .filter((request): request is ProjectAccessRequest & { project: string } => (
+        request.status === 'pending' && request.project !== null
+      ))
       .map((request) => request.project.toLowerCase()),
   );
 
@@ -148,6 +191,30 @@ export async function listRequestableProjectsForUser(userId: string): Promise<Pl
     const key = project.name.toLowerCase();
     return !assigned.has(key) && !pending.has(key);
   });
+}
+
+export async function createFreeTextAccessRequest(
+  userId: string,
+  reason: string,
+): Promise<ProjectAccessRequest> {
+  const normalized = normalizeAccessRequestReason(reason);
+  if (!isValidAccessRequestReason(normalized)) {
+    throw new AccessRequestValidationError('reason must be between 1 and 500 characters');
+  }
+
+  const [row] = await db
+    .insert(projectAccessRequests)
+    .values({ userId, project: null, requestReason: normalized })
+    .returning(requestSelect());
+
+  const created = toRequest(row);
+  try {
+    await notifySuperAdminsOfFreeTextAccessRequest(userId, normalized);
+  } catch (err) {
+    console.error('[projectAccessRequest] Failed to notify super admins:', (err as Error).message);
+  }
+
+  return created;
 }
 
 export async function createProjectAccessRequests(
@@ -167,7 +234,11 @@ export async function createProjectAccessRequests(
   ]);
   const catalogByName = new Map(catalog.map((project) => [project.name.toLowerCase(), project.name]));
   const assigned = new Set(assignedProjects.map((project) => project.toLowerCase()));
-  const pending = new Set(existingPendingRequests.map((row) => row.project.toLowerCase()));
+  const pending = new Set(
+    existingPendingRequests
+      .filter((row): row is { project: string } => row.project !== null)
+      .map((row) => row.project.toLowerCase()),
+  );
   const projectsToCreate = requestedProjects.flatMap((project) => {
     const key = project.toLowerCase();
     const catalogName = catalogByName.get(key);
@@ -201,11 +272,12 @@ export async function listPlatformAdminAccessRequests(
     .from(projectAccessRequests)
     .innerJoin(appUsers, eq(projectAccessRequests.userId, appUsers.oid));
 
+  const projectOrder = sql`${projectAccessRequests.project} ASC NULLS LAST`;
   const rows = status === 'all'
-    ? await base.orderBy(desc(projectAccessRequests.requestedAt), asc(projectAccessRequests.project))
+    ? await base.orderBy(desc(projectAccessRequests.requestedAt), projectOrder, asc(projectAccessRequests.id))
     : await base
       .where(eq(projectAccessRequests.status, status))
-      .orderBy(desc(projectAccessRequests.requestedAt), asc(projectAccessRequests.project));
+      .orderBy(desc(projectAccessRequests.requestedAt), projectOrder, asc(projectAccessRequests.id));
 
   return rows.map(toAdminRequest);
 }
@@ -226,21 +298,23 @@ export async function approveProjectAccessRequest(
 
     if (!request || request.status !== 'pending') return null;
 
-    await tx
-      .insert(userProjectAssignments)
-      .values({
-        userId: request.userId,
-        project: request.project,
-        assignedBy: reviewedBy ?? null,
-        assignedAt: reviewedAt,
-      })
-      .onConflictDoUpdate({
-        target: [userProjectAssignments.userId, userProjectAssignments.project],
-        set: {
+    if (request.project !== null) {
+      await tx
+        .insert(userProjectAssignments)
+        .values({
+          userId: request.userId,
+          project: request.project,
           assignedBy: reviewedBy ?? null,
           assignedAt: reviewedAt,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: [userProjectAssignments.userId, userProjectAssignments.project],
+          set: {
+            assignedBy: reviewedBy ?? null,
+            assignedAt: reviewedAt,
+          },
+        });
+    }
 
     await tx
       .update(projectAccessRequests)

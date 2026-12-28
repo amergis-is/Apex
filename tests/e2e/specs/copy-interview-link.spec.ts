@@ -78,7 +78,7 @@ test.describe('Copy interview link', () => {
     await page.goto(`/backlog/interview/${INTERVIEW_ID}`);
 
     const button = page.getByTestId('copy-interview-link-btn');
-    await expect(button).toBeVisible();
+    await expect(button).toBeVisible({ timeout: 15_000 });
     await button.click();
     await expect(page.getByText('Link copied')).toBeVisible({ timeout: 1000 });
     const copied = await page.evaluate(() => navigator.clipboard.readText());

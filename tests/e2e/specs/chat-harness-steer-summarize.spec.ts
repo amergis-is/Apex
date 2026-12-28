@@ -1,7 +1,7 @@
 /**
  * VT-52 — PBI-017 (AC-0..4) & PBI-011 (AC-3):
  * Owner mid-turn steering (accepted + applied, over-cap rejection keeping draft),
- * manual Summarize (running notice + trimmed fallback notice), and read-only
+ * summary notices (running + trimmed fallback; the manual button is opt-in), and read-only
  * second view enforcement (`canWrite: false`).
  */
 import net from 'node:net';
@@ -246,7 +246,7 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
     ]);
   });
 
-  test('VT-52 AC-2/AC-3: Summarize shows Summarizing conversation… then trimmed fallback warning', async ({
+  test('VT-52 AC-2/AC-3: a summary shows Summarizing conversation… then trimmed fallback warning', async ({
     page,
     loginAsPersona,
   }) => {
@@ -299,48 +299,12 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
     );
 
     const activeWsRef: { current: WebSocketRoute | null } = { current: null };
-    const summarizeCommandIdRef: { current: string | null } = { current: null };
 
     await page.routeWebSocket(
       `**/api/interactive/threads/${threadId}/stream*`,
       (ws: WebSocketRoute) => {
         activeWsRef.current = ws;
         ws.send(JSON.stringify({ type: 'state', state: idleState }));
-
-        ws.onMessage((payload) => {
-          const frame = parseCommandFrame(payload);
-          if (!frame || frame.kind !== 'summarize') return;
-          summarizeCommandIdRef.current = frame.commandId;
-
-          ws.send(
-            JSON.stringify({
-              type: 'receipt',
-              receipt: {
-                commandId: frame.commandId,
-                kind: 'summarize',
-                status: 'accepted',
-                updatedAt: '2026-11-19T10:25:10.000Z',
-              } satisfies HarnessReceipt,
-            }),
-          );
-          ws.send(
-            JSON.stringify({
-              type: 'state',
-              state: makeThreadState({
-                threadStatus: 'idle',
-                activeRunId: null,
-                phase: 'summarizing',
-              }),
-            }),
-          );
-          ws.send(
-            JSON.stringify({
-              type: 'event',
-              id: 'evt-sum-running',
-              data: { type: 'summary', status: 'running' },
-            }),
-          );
-        });
       },
     );
 
@@ -352,22 +316,40 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
     const summarizeBtn = page.getByTestId('chat-agent-composer-summarize');
     const summaryNotice = page.getByTestId('chat-agent-summary-notice');
 
-    await expect(summarizeBtn).toBeVisible({ timeout: 15_000 });
-    await expect(summarizeBtn).toBeEnabled();
-    await summarizeBtn.click();
+    await expect(
+      page.getByText('Here are the main durability and latency trade-offs.'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('chat-agent-message-input')).toBeVisible();
+    // Summarize is opt-in, and Home does not opt in.
+    await expect(summarizeBtn).toHaveCount(0);
+
+    // The server starts a summary.
+    const ws = activeWsRef.current;
+    if (!ws) {
+      throw new Error('Expected active WebSocket');
+    }
+    ws.send(
+      JSON.stringify({
+        type: 'state',
+        state: makeThreadState({
+          threadStatus: 'idle',
+          activeRunId: null,
+          phase: 'summarizing',
+        }),
+      }),
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'event',
+        id: 'evt-sum-running',
+        data: { type: 'summary', status: 'running' },
+      }),
+    );
 
     await expect(summaryNotice).toBeVisible({ timeout: 5_000 });
     await expect(summaryNotice).toContainText('Summarizing conversation…');
-    await expect(summarizeBtn).toBeDisabled();
 
-    // Complete summarization with trimmed fallback marker.
-    const ws = activeWsRef.current;
-    const summarizeCommandId = summarizeCommandIdRef.current;
-    expect(ws).not.toBeNull();
-    expect(summarizeCommandId).not.toBeNull();
-    if (!ws || !summarizeCommandId) {
-      throw new Error('Expected active summarize WebSocket and commandId');
-    }
+    // The summary ends with the trimmed fallback marker.
     ws.send(
       JSON.stringify({
         type: 'state',
@@ -391,26 +373,13 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
         data: { type: 'summary', status: 'fallback' },
       }),
     );
-    ws.send(
-      JSON.stringify({
-        type: 'receipt',
-        receipt: {
-          commandId: summarizeCommandId,
-          kind: 'summarize',
-          status: 'applied',
-          updatedAt: '2026-11-19T10:25:14.000Z',
-        } satisfies HarnessReceipt,
-      }),
-    );
-
     await expect(summaryNotice).toContainText(
       'Only a trimmed transcript was kept for this conversation.',
       { timeout: 5_000 },
     );
-    await expect(summarizeBtn).toBeEnabled();
   });
 
-  test('VT-52 AC-4 / PBI-011 AC-3: read-only second view (canWrite: false) sees live work box while Send/Steer/Summarize/Stop are disabled', async ({
+  test('VT-52 AC-4 / PBI-011 AC-3: read-only second view (canWrite: false) sees live work box while Send/Steer/Stop are disabled', async ({
     browser,
   }) => {
     const ipv4Ready = await isLoopbackPortReachable('127.0.0.1', 3000);
@@ -531,12 +500,12 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
       ).toBeDisabled();
       await expect(
         viewerPage.getByTestId('chat-agent-composer-summarize'),
-      ).toBeDisabled();
+      ).toHaveCount(0);
       await expect(
         viewerPage.getByTestId('chat-agent-stop-btn'),
       ).toBeDisabled();
 
-      // Transition turn to idle and verify Send and Summarize remain disabled.
+      // Transition turn to idle and verify Send remains disabled.
       const ws = viewerWsRef.current;
       expect(ws).not.toBeNull();
       if (!ws) {
@@ -556,7 +525,7 @@ test.describe('Chat harness steer, summarize, and read-only enforcement (VT-52 /
       ).toBeDisabled({ timeout: 10_000 });
       await expect(
         viewerPage.getByTestId('chat-agent-composer-summarize'),
-      ).toBeDisabled();
+      ).toHaveCount(0);
       expect(viewerCommands).toHaveLength(0);
     } finally {
       await viewerContext.close();

@@ -376,6 +376,142 @@ describe('PlatformAdmin user-project access', () => {
       expect(rejectRequest).toHaveBeenCalledWith({ requestId: 'request-2' });
     });
   });
+
+  it('TBI-005 / VT-14: renders mixed free-text and legacy cards with note only on free-text cards', () => {
+    setupPlatformAdmin(undefined, [
+      {
+        id: 'ft-1',
+        userId: 'user-1',
+        displayName: 'Sarah Chen',
+        email: 'sarah@example.com',
+        project: null,
+        reason: 'Need access to MaxView to review sprint metrics.',
+        status: 'pending',
+        requestedAt: '2026-06-12T12:10:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      },
+      {
+        id: 'leg-1',
+        userId: 'user-2',
+        displayName: 'Ada Lovelace',
+        email: 'ada@example.com',
+        project: 'MatterWorx',
+        reason: null,
+        status: 'pending',
+        requestedAt: '2026-06-12T12:00:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    ]);
+
+    expect(screen.getByText(/free-text and legacy/i)).toBeInTheDocument();
+
+    const ftCard = screen.getByTestId('platform-admin-access-card-ft-1');
+    expect(within(ftCard).getByTestId('platform-admin-access-type-ft-1')).toHaveTextContent('Free-text request');
+    expect(within(ftCard).getByTestId('platform-admin-access-reason-ft-1')).toHaveTextContent(
+      'Need access to MaxView to review sprint metrics.',
+    );
+    expect(within(ftCard).getByTestId('platform-admin-access-assign-note-ft-1')).toHaveTextContent(
+      /assign projects.*below/i,
+    );
+    expect(within(ftCard).getByTestId('platform-admin-access-approve-ft-1')).toBeInTheDocument();
+    expect(within(ftCard).getByTestId('platform-admin-access-reject-ft-1')).toBeInTheDocument();
+
+    const legCard = screen.getByTestId('platform-admin-access-card-leg-1');
+    expect(within(legCard).getByTestId('platform-admin-access-type-leg-1')).toHaveTextContent('Project request');
+    expect(within(legCard).getByTestId('platform-admin-access-project-leg-1')).toHaveTextContent('MatterWorx');
+    expect(within(legCard).queryByTestId('platform-admin-access-assign-note-leg-1')).not.toBeInTheDocument();
+    expect(within(legCard).queryByTestId('platform-admin-access-reason-leg-1')).not.toBeInTheDocument();
+    expect(within(legCard).getByTestId('platform-admin-access-approve-leg-1')).toBeInTheDocument();
+    expect(within(legCard).getByTestId('platform-admin-access-reject-leg-1')).toBeInTheDocument();
+  });
+
+  it('TBI-005 / VT-15: renders HTML in free-text reason as plain text', () => {
+    setupPlatformAdmin(undefined, [
+      {
+        id: 'ft-html',
+        userId: 'user-1',
+        displayName: 'Sarah Chen',
+        email: 'sarah@example.com',
+        project: null,
+        reason: '<b>x</b>',
+        status: 'pending',
+        requestedAt: '2026-06-12T12:10:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    ]);
+
+    const reasonEl = screen.getByTestId('platform-admin-access-reason-ft-html');
+    expect(reasonEl).toHaveTextContent('<b>x</b>');
+    expect(reasonEl.querySelector('b')).toBeNull();
+  });
+
+  it('TBI-005 / VT-16: renders 500-character free-text reason with line breaks preserved', () => {
+    const lineA = 'A'.repeat(249);
+    const lineB = 'B'.repeat(250);
+    const longReason = `${lineA}\n${lineB}`;
+    expect(longReason.length).toBe(500);
+
+    setupPlatformAdmin(undefined, [
+      {
+        id: 'ft-long',
+        userId: 'user-1',
+        displayName: 'Sarah Chen',
+        email: 'sarah@example.com',
+        project: null,
+        reason: longReason,
+        status: 'pending',
+        requestedAt: '2026-06-12T12:10:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    ]);
+
+    const reasonEl = screen.getByTestId('platform-admin-access-reason-ft-long');
+    expect(reasonEl.textContent).toBe(longReason);
+  });
+
+  it('PBI-006 / VT-17: keeps card pending and shows error when approve fails', async () => {
+    const user = userEvent.setup();
+    setupPlatformAdmin(undefined, [
+      {
+        id: 'ft-err',
+        userId: 'user-1',
+        displayName: 'Sarah Chen',
+        email: 'sarah@example.com',
+        project: null,
+        reason: 'Need access for quarterly audit.',
+        status: 'pending',
+        requestedAt: '2026-06-12T12:10:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    ]);
+
+    mockUseApproveProjectAccessRequest.mockReturnValue({
+      mutateAsync: jest.fn().mockRejectedValue(new Error('Failed to approve request')),
+      isPending: false,
+      error: new Error('Failed to approve request'),
+    });
+
+    const approveBtn = screen.getByTestId('platform-admin-access-approve-ft-err');
+    await user.click(approveBtn);
+
+    expect(screen.getByTestId('platform-admin-access-card-ft-err')).toBeInTheDocument();
+    expect(approveBtn).toBeEnabled();
+  });
+
+  it('PBI-005 / VT-18: shows empty state message when no pending access requests exist', () => {
+    setupPlatformAdmin(undefined, []);
+    expect(screen.getByText('No pending access requests.')).toBeInTheDocument();
+  });
 });
 
 describe('PlatformAdmin feature flags', () => {

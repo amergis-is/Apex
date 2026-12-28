@@ -8,6 +8,7 @@ const mutateAsync = jest.fn();
 const send = jest.fn();
 const cancel = jest.fn();
 let sessionIsPreparing = false;
+let sessionSnapshotLoaded = true;
 let skillConfigPending = false;
 
 jest.mock('../../hooks/useChatThreads', () => ({
@@ -40,6 +41,7 @@ jest.mock('../../hooks/useAgentChatSession', () => ({
     isRunning: true,
     isSending: false,
     isPreparing: sessionIsPreparing,
+    snapshotLoaded: sessionSnapshotLoaded,
     showTypingIndicator: false,
     send,
     cancel,
@@ -77,6 +79,7 @@ describe('CabReleaseAssistantPanel', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionIsPreparing = false;
+    sessionSnapshotLoaded = true;
     skillConfigPending = false;
     mutateAsync.mockResolvedValue({ threadId: 'thread-cab-1' });
     send.mockResolvedValue(undefined);
@@ -197,6 +200,39 @@ describe('CabReleaseAssistantPanel', () => {
         expect.stringContaining('Apex Release Epic id: 12345'),
         expect.any(Object),
       );
+    });
+  });
+
+  it('holds the kickoff until the chat has loaded', async () => {
+    sessionSnapshotLoaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const panel = () => (
+      <QueryClientProvider client={queryClient}>
+        <CabReleaseAssistantPanel
+          onClose={jest.fn()}
+          project="MaxView"
+          targetVersion="2026.13.0"
+          apexReleaseEpicId={12345}
+          relatedWorkItemIds={[53247]}
+          previousReleaseBranch="Release/2026.12.0"
+          snowMode="dry-run"
+          cutReleaseBranch={false}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(panel());
+
+    await waitFor(() => {
+      expect(screen.queryByText('Starting cab-release…')).not.toBeInTheDocument();
+    });
+    expect(mutateAsync).toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+
+    sessionSnapshotLoaded = true;
+    view.rerender(panel());
+
+    await waitFor(() => {
+      expect(send).toHaveBeenCalledTimes(1);
     });
   });
 

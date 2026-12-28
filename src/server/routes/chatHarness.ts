@@ -18,6 +18,7 @@ import {
   type ThreadAccessResult,
 } from '../services/threadAccessService';
 import { getAdoTokenForUser as defaultGetAdoTokenForUser } from '../services/adoUserToken';
+import { DurableInteractiveTurnError } from '../services/durableInteractiveTurnService';
 import { getAreaProfile, type AreaProfile } from '../services/chatHarness/areaProfiles';
 import {
   canCommandThread as defaultCanCommandThread,
@@ -93,6 +94,9 @@ export function createChatHarnessRouter(
           return res.status(404).json({ error: err.message });
         }
         return res.status(400).json({ error: err.message, code: err.code });
+      }
+      if (err instanceof DurableInteractiveTurnError) {
+        return res.status(err.status).json({ error: err.code });
       }
       // Never log req.body or command text (TBI-009 / TBI-010 privacy invariant).
       console.error(

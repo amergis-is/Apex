@@ -526,8 +526,10 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
   const lastVisibleRole = visibleMessages[visibleMessages.length - 1]?.role;
   const agentReplySettled = lastVisibleRole === 'agent' && !streamingText && !thinkingText;
   const isRunning = (session.isRunning || thread?.status === 'running') && !agentReplySettled;
+  // An accepted send stays pending until the run ends, so stop waiting once the reply is on screen.
+  const isAwaitingReply = session.isAwaitingAgentResponse && !agentReplySettled;
   const isInteractionBusy = agentReplySettled
-    ? (session.isSending || session.isAwaitingAgentResponse || session.isPreparing)
+    ? (session.isSending || session.isPreparing)
     : (session.isInteractionBusy || isRunning);
   const kickoffFailed = Boolean(
     seededKickoffPrompt
@@ -543,7 +545,7 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
   );
   const isAgentProcessing = kickoffFailed
     ? false
-    : isRunning || session.isSending || session.isAwaitingAgentResponse;
+    : isRunning || session.isSending || isAwaitingReply;
   const composerBusy = kickoffFailed ? false : isInteractionBusy;
   const composerRunning = kickoffFailed ? false : isRunning;
   const isAuthor = adr?.authorId === userId;
@@ -661,6 +663,17 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
     if (!text.trim() && attachments.length === 0) return;
     const payload = text.trim();
     const pendingAttachments = attachments;
+    // The server rejects a normal send while the run is still active, so steer it instead.
+    if (!kickoffFailed && agentReplySettled && session.isRunning && session.isSteerSupported) {
+      if (pendingAttachments.length > 0) {
+        setError('The agent is still finishing. Send your files again in a moment.');
+        return;
+      }
+      setInput('');
+      setError(null);
+      if (!(await session.steer(payload))) setInput((current) => current || payload);
+      return;
+    }
     setInput('');
     clearAttachments();
     setError(null);
@@ -673,7 +686,7 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
       attachments: pendingAttachments,
       ...(kickoffFailed ? { duringPreparation: true } : {}),
     });
-  }, [adr, attachments, chatLocked, clearAttachments, isInteractionBusy, kickoffFailed, model, resumeGate.composerBlocked, session]);
+  }, [adr, agentReplySettled, attachments, chatLocked, clearAttachments, isInteractionBusy, kickoffFailed, model, resumeGate.composerBlocked, session]);
 
   const retryKickoff = useCallback(() => {
     if (!seededKickoffPrompt || !adr?.chatThreadId || chatLocked) return;
@@ -1077,7 +1090,7 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
             ...session,
             isRunning: composerRunning,
             isSending: kickoffFailed ? false : session.isSending,
-            isAwaitingAgentResponse: kickoffFailed ? false : session.isAwaitingAgentResponse,
+            isAwaitingAgentResponse: kickoffFailed ? false : isAwaitingReply,
             snapshotLoaded:
               showPreparationState || hasPreparationError || Boolean(thread) || Boolean(seededKickoffPrompt)
                 ? true

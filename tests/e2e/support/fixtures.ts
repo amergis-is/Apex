@@ -11,7 +11,7 @@
  *   });
  */
 import { test as base, request as requestLib } from '@playwright/test';
-import type { APIRequestContext } from '@playwright/test';
+import type { APIRequestContext, Page } from '@playwright/test';
 import { devLogin } from './auth';
 import { SeedApi } from '../data/seed';
 import { ensurePersonaServerSession, isDeployedAuthMode } from './sso-login';
@@ -34,6 +34,17 @@ export const PERSONA_OIDS: Record<Persona, string> = {
  * Tests use MaxView; ADO calls to list its work items are stubbed via page.route().
  */
 export const E2E_PROJECT = 'MaxView';
+
+/**
+ * Open the app on a real project. The local config sets VITE_TEAMS to 'false',
+ * so without this the app selects a project named "false". Call before page.goto.
+ */
+export async function selectE2eProject(page: Page, project = E2E_PROJECT): Promise<void> {
+  await page.addInitScript((name) => {
+    window.localStorage.setItem('selectedProject', name);
+    window.localStorage.setItem('selectedAreaPath', name);
+  }, project);
+}
 
 type E2EFixtures = {
   /** Log the current page session in as a specific dev persona. */

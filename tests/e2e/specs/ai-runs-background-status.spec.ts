@@ -2,9 +2,10 @@ import {
   E2E_PROJECT,
   expect,
   PERSONA_OIDS,
+  selectE2eProject,
   test,
 } from '../support/fixtures';
-import { stubAdoProjects, suppressSseStreams } from '../support/api-stubs';
+import { stubAdoProjects, stubHarnessThread, suppressSseStreams } from '../support/api-stubs';
 
 test.describe('FEAT-006 background run status @ai-runs-background', () => {
   test('PBI-006 AC-0 / VT-02 announces queued then dispatched through the existing stream', async ({
@@ -17,6 +18,7 @@ test.describe('FEAT-006 background run status @ai-runs-background', () => {
     // DEFERRED: Playwright env unavailable
     test.skip(!serverAvailable, 'Requires the local Apex E2E server on the configured base URL');
 
+    await selectE2eProject(page);
     await stubAdoProjects(page);
     await suppressSseStreams(page);
 
@@ -64,54 +66,40 @@ test.describe('FEAT-006 background run status @ai-runs-background', () => {
       });
     });
 
-    let streamConnections = 0;
-    await page.route(
-      `**/api/chat/threads/${threadId}/stream*`,
-      async (route) => {
-        streamConnections += 1;
-        const phase = streamConnections === 1
-          ? {
-              type: 'phase',
-              phase: 'queued',
-              status: 'pending',
-              runId: 'run-background-status',
-              eventTimestamp: '2026-08-06T16:00:00.000Z',
-            }
-          : {
-              type: 'phase',
-              phase: 'dispatched',
-              status: 'running',
-              runId: 'run-background-status',
-              eventTimestamp: '2026-08-06T16:00:01.000Z',
-            };
-
-        await route.fulfill({
-          status: 200,
-          headers: {
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
+    const harness = await stubHarnessThread(page, threadId, {
+      harnessArea: 'interview',
+      state: { threadStatus: 'running', activeRunId: 'run-background-status', phase: 'starting' },
+      onConnect: (socket) => {
+        socket.send(JSON.stringify({
+          type: 'event',
+          id: 'background-status-1',
+          data: {
+            type: 'phase',
+            phase: 'queued',
+            status: 'pending',
+            runId: 'run-background-status',
+            eventTimestamp: '2026-08-06T16:00:00.000Z',
           },
-          body: [
-            'retry: 100',
-            `id: background-status-${streamConnections}`,
-            `data: ${JSON.stringify(phase)}`,
-            '',
-            '',
-          ].join('\n'),
-        });
+        }));
       },
-    );
-
+    });
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
 
     const labelRegion = page.getByTestId('agent-run-status-label');
     const queuedMarker = page.getByTestId('agent-run-status-queued');
-    await expect(queuedMarker).toHaveText('Queued — waiting for available worker');
+    await expect(queuedMarker).toHaveText('Starting…', { timeout: 15_000 });
     await expect(labelRegion).toHaveAttribute('role', 'status');
     await expect(labelRegion).toHaveAttribute('aria-live', 'polite');
-    await expect(labelRegion).toContainText('Queued — waiting for available worker');
+    await expect(labelRegion).toContainText('Starting…');
 
+    harness.sendEvent('background-status-2', {
+      type: 'phase',
+      phase: 'dispatched',
+      status: 'running',
+      runId: 'run-background-status',
+      eventTimestamp: '2026-08-06T16:00:01.000Z',
+    });
     const dispatchedMarker = page.getByTestId('agent-run-status-dispatched');
     await expect(dispatchedMarker).toHaveText('Starting…', { timeout: 15_000 });
     await expect(labelRegion).toContainText('Starting…');

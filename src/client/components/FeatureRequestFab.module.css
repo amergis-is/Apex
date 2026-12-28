@@ -1,6 +1,7 @@
 .container {
   position: fixed;
-  z-index: 1000;
+  /* Above page content, below side panels (900) so it cannot cover their composer. */
+  z-index: 890;
 }
 
 .fab {

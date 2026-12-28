@@ -14,11 +14,21 @@ export class McpServersPage {
     await this.page.getByTestId('mcp-servers-screen').waitFor({ state: 'visible' });
   }
 
-  async createClerk(name: string, credential: string, allowedUserId: string): Promise<void> {
+  /** Add a remote MCP server with one encrypted secret, then save it. */
+  async createRemoteServer(
+    name: string,
+    url: string,
+    secretName: string,
+    secretValue: string,
+  ): Promise<void> {
+    await this.page.getByTestId('mcp-servers-add').click();
+    await this.page.getByTestId('mcp-servers-create-form').waitFor({ state: 'visible' });
     await this.page.getByTestId('mcp-servers-name-input').fill(name);
-    await this.page.getByTestId('mcp-servers-provider-select').selectOption('clerk');
-    await this.page.getByTestId('mcp-servers-credential-input').fill(credential);
-    await this.page.getByTestId('mcp-servers-allowed-users-input').fill(allowedUserId);
+    await this.page.getByTestId('mcp-servers-url-input').fill(url);
+    await this.page.getByTestId('mcp-servers-auth-secret').check();
+    await this.page.getByTestId('mcp-servers-secret-name').fill(secretName);
+    await this.page.getByTestId('mcp-servers-secret-value').fill(secretValue);
+    await this.page.getByTestId('mcp-servers-add-secret').click();
     await this.page.getByTestId('mcp-servers-save').click();
   }
 
@@ -26,9 +36,19 @@ export class McpServersPage {
     return this.page.getByTestId('mcp-servers-connection-row').filter({ hasText: name });
   }
 
-  async ask(connectionName: string, question: string): Promise<void> {
-    await this.page.getByTestId('mcp-servers-connection-select').selectOption({ label: connectionName });
-    await this.page.getByTestId('mcp-servers-question').fill(question);
-    await this.page.getByTestId('mcp-servers-ask').click();
+  /** Open a saved server in the detail editor. */
+  async openConnection(name: string): Promise<void> {
+    await this.connectionRow(name).getByRole('button', { name }).click();
+    await this.page.getByTestId('mcp-servers-create-form').waitFor({ state: 'visible' });
+  }
+
+  /** Run "Test & Refresh Tools" for the server open in the detail editor. */
+  async testSelectedServer(): Promise<void> {
+    await this.page.getByTestId('mcp-servers-test-selected').click();
+  }
+
+  /** The detail-editor Chat button for the server open in the editor. */
+  chatSelectedButton() {
+    return this.page.getByTestId('mcp-servers-chat-selected');
   }
 }
