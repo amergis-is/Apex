@@ -83,8 +83,12 @@ jest.mock('../../hooks/useFocusChatMessage', () => ({
   useFocusChatMessage: () => undefined,
 }));
 
+jest.mock('../../hooks/useFeatureFlags', () => ({
+  useFeatureFlag: () => false,
+}));
+
 jest.mock('../../hooks/useAppShell', () => ({
-  useAppShell: () => ({ userId: 'user-1' }),
+  useAppShell: () => ({ userId: 'user-1', isSuperAdmin: false }),
 }));
 
 const mockRatingAccess = { canSubmit: false };

@@ -34,6 +34,9 @@ import type { ChoiceBlock } from '../utils/parseAgentMessage';
 import { formatChoiceAnswers } from '../utils/formatChoiceAnswers';
 import { useFocusChatMessage } from '../hooks/useFocusChatMessage';
 import { useAppShell } from '../hooks/useAppShell';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
+import { HOME_TODOS_FLAG } from '../../shared/types/featureFlags';
+import { HomeTodosCard } from './HomeTodosCard';
 import { useWorkflowEvaluationAccess } from '../hooks/useWorkflowEvaluationAccess';
 import { usePutWorkflowMessageFeedback, useWorkflowMessageFeedback } from '../hooks/useWorkflowMessageFeedback';
 import type { ChatMessageRating as ReplyRating } from '../../shared/types/workflowMessageFeedback';
@@ -400,7 +403,9 @@ export const ChatAgentPanel: React.FC<ChatAgentPanelProps> = ({
   const inConversation = Boolean(sessionThreadId) || Boolean(pendingOutgoing);
 
   // @feature-flag:skill-learning
-  const { userId } = useAppShell();
+  const { userId, isSuperAdmin } = useAppShell();
+  const homeTodosFlagOn = useFeatureFlag(HOME_TODOS_FLAG, selectedProject);
+  const homeTodosEnabled = Boolean(selectedProject) && (isSuperAdmin || homeTodosFlagOn);
   const ratingProject = thread?.kickoff.project ?? selectedProject;
   const feedbackAccess = useWorkflowEvaluationAccess(ratingProject);
   const canRateReplies = feedbackAccess.canSubmit
@@ -1231,6 +1236,12 @@ export const ChatAgentPanel: React.FC<ChatAgentPanelProps> = ({
                     </p>
                   )}
                 </section>
+                {homeTodosEnabled ? (
+                  <div {...{ 'data-testid': 'home-todos-card-mount' }}>
+                    {/* data-testid-exempt — required test ids are on HomeTodosCard internals */}
+                    <HomeTodosCard project={selectedProject!} />
+                  </div>
+                ) : null}
               </div>
             </div>
           ) : (

@@ -4229,6 +4229,23 @@ export const userQuickLinksRelations = relations(userQuickLinks, ({ one }) => ({
   user: one(appUsers, { fields: [userQuickLinks.userId], references: [appUsers.oid] }),
 }));
 
+export const homeTodos = pgTable('home_todos', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: text('user_id').notNull().references(() => appUsers.oid, { onDelete: 'cascade' }),
+  project: text('project').notNull(),
+  title: text('title').notNull(),
+  completed: boolean('completed').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  userProjectIdx: index('idx_home_todos_user_project').on(t.userId, t.project),
+  titleNotBlankCheck: check('home_todos_title_not_blank', sql`length(btrim(${t.title})) > 0`),
+}));
+
+export const homeTodosRelations = relations(homeTodos, ({ one }) => ({
+  user: one(appUsers, { fields: [homeTodos.userId], references: [appUsers.oid] }),
+}));
+
 export const workflowEvaluationDefinitions = pgTable('workflow_evaluation_definitions', {
   id: uuid('id').primaryKey().defaultRandom(),
   processKey: text('process_key').notNull(),

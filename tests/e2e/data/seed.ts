@@ -437,6 +437,14 @@ export const SeedApi = {
     await post(request, '/seed/mcp-servers-access', opts);
   },
 
+  /** Turn the Home to-dos flag on for the listed projects only, or off everywhere. */
+  async setHomeTodosFlag(
+    request: APIRequestContext,
+    opts: { enabled: boolean; projects: string[] },
+  ): Promise<void> {
+    await post(request, '/seed/home-todos-flag', opts);
+  },
+
   /** Turn the Brainstorm flag on for the listed projects only, or off everywhere. */
   async setBrainstormFlag(
     request: APIRequestContext,
