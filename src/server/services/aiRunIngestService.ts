@@ -1038,10 +1038,17 @@ async function getInteractiveActorBootstrap(
         'AI_RUN_ILLEGAL_TRANSITION',
       );
     }
-    disallowedTools = mergeDisallowedTools(
-      profile.disallowedTools,
-      disallowedTools,
-    );
+    // A Playbook step's frozen policy already decided its tools above. Merging the area's list
+    // would remove the shell from a step whose policy grants Azure CLI.
+    const policyDecidesTools =
+      profile.area === 'playbook-step' &&
+      attempt.specSnapshot.playbookAgentPolicy?.enforcement === 'enforce';
+    if (!policyDecidesTools) {
+      disallowedTools = mergeDisallowedTools(
+        profile.disallowedTools,
+        disallowedTools,
+      );
+    }
   }
 
   return {
@@ -1649,7 +1656,10 @@ async function terminalizeDaprActorV2(input: {
   });
 
   for (const envelope of terminalEvents) {
-    await notifyRunEvent(envelope, { persist: false }).catch(() => {});
+    // A long reply does not fit in a NOTIFY. Its row exists already, so the second call sends the id.
+    await notifyRunEvent(envelope, { persist: false })
+      .catch(() => notifyRunEvent(envelope, { persist: true }))
+      .catch(() => {});
   }
 
   if (status === 'failed' || status === 'cancelled') {

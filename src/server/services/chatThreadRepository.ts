@@ -616,6 +616,17 @@ export async function setCursorAgentId(
     .where(eq(chatThreads.id, threadId));
 }
 
+/** Writes only the harness columns, so a cached thread cannot overwrite newer run state. */
+export async function setThreadHarness(
+  threadId: string,
+  harness: { area: string; version: number },
+): Promise<void> {
+  await db
+    .update(chatThreads)
+    .set({ harnessArea: harness.area, harnessVersion: harness.version })
+    .where(eq(chatThreads.id, threadId));
+}
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 function deriveTitle(thread: ChatThread): string {

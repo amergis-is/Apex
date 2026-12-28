@@ -39,6 +39,7 @@ import {
   type ResolveAreaProfileOptions,
   type ResolvedAreaProfile,
 } from './areaProfileResolver';
+import { getAreaHooks } from './areaHooks';
 import { inferHarnessAreaFromThread } from './chatHarnessCommandHandler';
 import {
   chatHarnessCommandRepository,
@@ -74,6 +75,7 @@ export interface ChatHarnessMaintenanceDeps {
   admitTurn?: (
     input: AdmitDurableInteractiveTurnInput,
   ) => Promise<InteractiveTurnAcceptedResponse>;
+  getAreaHooks?: typeof getAreaHooks;
   trackEvent?: (
     name: string,
     props?: Record<string, string>,
@@ -214,6 +216,7 @@ export async function runChatHarnessMaintenanceTick(
     deps.admitTurn ??
     ((input: AdmitDurableInteractiveTurnInput) =>
       durableInteractiveTurnService.admit(input));
+  const resolveAreaHooks = deps.getAreaHooks ?? getAreaHooks;
   const track = deps.trackEvent ?? defaultTrackEvent;
   const logInfo = deps.logInfo ?? ((msg: string) => console.log(msg));
   const logError = deps.logError ?? ((msg: string) => console.error(msg));
@@ -255,6 +258,33 @@ export async function runChatHarnessMaintenanceTick(
             : thread.userId;
         try {
           const area = inferHarnessAreaFromThread(thread);
+          const admitSend = resolveAreaHooks(area)?.admitSend;
+          if (admitSend) {
+            const outcome = await admitSend({
+              area,
+              threadId: row.threadId,
+              userId,
+              commandId: row.commandId,
+              text,
+              attachments: [],
+            });
+            const settled = await repository.updateReceipt(
+              row.threadId,
+              row.commandId,
+              {
+                ...(outcome.rejectReason !== undefined
+                  ? { status: 'rejected', reason: outcome.rejectReason }
+                  : {
+                      status: 'queued',
+                      reason: 'Turn had finished, sent as a new message',
+                      runId: outcome.runId,
+                    }),
+                expectedStatus: 'accepted',
+              },
+            );
+            if (settled) receiptsReconciled += 1;
+            continue;
+          }
           const resolved = await resolveProfile(area, thread.kickoff.project, {
             settingsId: thread.kickoff.skillSettingsId ?? undefined,
             skillPath: thread.kickoff.skillPath ?? null,

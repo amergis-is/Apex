@@ -93,7 +93,7 @@ import {
   resolveAreaProfile,
   validateHarnessContext,
 } from '../services/chatHarness/areaProfileResolver';
-import { inferHarnessAreaFromKickoff } from '../services/chatHarness/inferHarnessArea';
+import { inferHarnessArea, inferHarnessAreaFromKickoff } from '../services/chatHarness/inferHarnessArea';
 
 const router = Router();
 
@@ -317,6 +317,22 @@ async function requireThreadWrite(req: Request, res: Response, next: NextFunctio
   const treq = req as ThreadRequest;
   treq.thread = result.thread;
   treq.threadAccess = result.access;
+  next();
+}
+
+/**
+ * These routes admit a run directly. A Playbook step must record each run it starts, so its turns
+ * go through the Playbook route or the harness commands instead.
+ */
+function refusePlaybookStepTurn(req: Request, res: Response, next: NextFunction): void {
+  const thread = (req as ThreadRequest).thread;
+  if (thread && inferHarnessArea(thread) === 'playbook-step') {
+    res.status(409).json({
+      error: 'This chat belongs to a Playbook step. Send the message from the Playbook run.',
+      code: 'PLAYBOOK_STEP_THREAD',
+    });
+    return;
+  }
   next();
 }
 
@@ -804,7 +820,7 @@ router.get('/threads/:id/stream', requireThreadRead, async (req: Request, res: R
  * Send a user message. The agent response streams via SSE.
  * Body: SendMessageRequest
  */
-router.post('/threads/:id/messages', requireThreadWrite, async (req: Request, res: Response) => {
+router.post('/threads/:id/messages', requireThreadWrite, refusePlaybookStepTurn, async (req: Request, res: Response) => {
   const body = req.body as Partial<SendMessageRequest>;
   let attachments: ChatAttachment[];
   let turnSkill: ChatTurnSkill | undefined;
@@ -1001,6 +1017,7 @@ router.post('/threads/:id/messages', requireThreadWrite, async (req: Request, re
 router.post(
   '/threads/:id/runs/:runId/retry',
   requireThreadWrite,
+  refusePlaybookStepTurn,
   async (req: Request, res: Response) => {
     const threadId = req.params.id;
     const runId = req.params.runId;

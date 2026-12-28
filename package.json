@@ -115,6 +115,7 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.13.0",
     "react-window": "^2.2.7",
+    "read-excel-file": "^9.3.32",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
     "session-file-store": "^1.5.0",

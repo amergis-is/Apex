@@ -169,6 +169,16 @@ describe('which events count as terminal', () => {
     expect(isTerminalRunEvent(phaseCompletedEvent())).toBe(false);
   });
 
+  it('takes the final reply of the interactive runtime as the end of the run, but no earlier message', () => {
+    const message = (phase: string, status: AgentRunEventStatus) => ({
+      ...event(status), type: 'message', phase,
+    }) as AgentRunEventEnvelope;
+
+    expect(isTerminalRunEvent(message('completion', 'completed'))).toBe(true);
+    expect(isTerminalRunEvent(message('implementation', 'running'))).toBe(false);
+    expect(isTerminalRunEvent(message('implementation', 'completed'))).toBe(false);
+  });
+
   it('ignores a non-terminal event without touching the database', async () => {
     await expect(handleTerminalAgentRunEvent(event('running'))).resolves.toEqual({
       handled: 'not-correlated',

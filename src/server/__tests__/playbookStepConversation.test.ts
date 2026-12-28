@@ -15,6 +15,14 @@ jest.mock('../services/chatAgentService', () => ({
 jest.mock('../services/playbookRunProjectionService', () => ({
   getRun: (...args: unknown[]) => getRun(...args),
 }));
+const interactiveChatSettings = jest.fn();
+jest.mock('../services/playbookSteps/agentTaskChat', () => ({
+  interactiveChatSettings: (...args: unknown[]) => interactiveChatSettings(...args),
+}));
+const getDisplayNamesByIds = jest.fn();
+jest.mock('../services/diagramRepository', () => ({
+  getDisplayNamesByIds: (...args: unknown[]) => getDisplayNamesByIds(...args),
+}));
 
 import type { ChatMessage } from '../../shared/types/chat';
 import { getPlaybookStepActivity, threadConversation } from '../services/playbookStepActivityService';
@@ -59,6 +67,29 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
     getThread.mockReset();
     getRun.mockReset();
     queryResults.length = 0;
+    interactiveChatSettings.mockReset().mockResolvedValue({
+      model: 'm1', modelLocked: false, attachmentsSupported: true, viewerCanSend: true,
+    });
+    getDisplayNamesByIds.mockReset().mockResolvedValue(new Map([['user-1', 'Ada Lovelace']]));
+  });
+
+  it('returns the composer settings for the viewer with the assignee name', async () => {
+    const inputInline = { model: 'm1' };
+    getRun.mockResolvedValue({
+      steps: [{ id: 'row-1', stepType: 'interactive-agent', status: 'suspended', agentRunId: null, inputInline, outputInline: draft }],
+    });
+    getThread.mockResolvedValue({ messages: [] });
+    const read = () => getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1', viewerUserId: 'viewer-2' });
+
+    expect((await read())?.chat).toEqual({
+      model: 'm1', modelLocked: false, attachmentsSupported: true, viewerCanSend: true, assigneeName: 'Ada Lovelace',
+    });
+    expect(interactiveChatSettings).toHaveBeenCalledWith({
+      project: 'Apex', stepInput: inputInline, assigneeUserId: 'user-1', viewerUserId: 'viewer-2',
+    });
+
+    getDisplayNamesByIds.mockResolvedValue(new Map());
+    expect((await read())?.chat?.assigneeName).toBeNull();
   });
 
   it('returns the chat and the thread log between turns', async () => {
@@ -80,7 +111,7 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
       ],
     });
 
-    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1' });
+    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1', viewerUserId: 'user-1' });
 
     expect(getThread).toHaveBeenCalledWith('thread-1');
     expect(activity?.conversation?.map((entry) => entry.role)).toEqual(['user', 'agent']);
@@ -100,7 +131,7 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
       [{ eventId: 'e2', detail: null, event: { type: 'tool_call', toolName: 'write' }, at: '2026-11-24T19:40:00.000Z' }],
     );
 
-    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1' });
+    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1', viewerUserId: 'user-1' });
 
     expect(activity?.entries.filter((entry) => entry.kind === 'tool').map((entry) => entry.title)).toEqual(['read', 'write']);
   });
@@ -109,8 +140,9 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
     getRun.mockResolvedValue({
       steps: [{ id: 'row-1', stepType: 'cursor-agent', status: 'running', agentRunId: null, outputInline: null }],
     });
-    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1' });
+    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1', viewerUserId: 'user-1' });
     expect(activity?.conversation).toBeUndefined();
+    expect(activity?.chat).toBeUndefined();
     expect(getThread).not.toHaveBeenCalled();
   });
 });

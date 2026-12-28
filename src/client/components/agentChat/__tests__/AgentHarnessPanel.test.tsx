@@ -320,7 +320,49 @@ describe('AgentHarnessPanel — VT-31 proposal slot never auto-approves writes (
   });
 });
 
-describe('AgentHarnessPanel — VT-43 all 12 harness areas preserve existing data-testid contracts', () => {
+describe('AgentHarnessPanel — optional layout, sent files and locked model', () => {
+  const withFile: HarnessTranscriptItem[] = [{
+    id: 'msg-file',
+    role: 'user',
+    text: 'Use this file.',
+    ts: '2026-11-19T12:00:00.000Z',
+    attachments: [{ id: 'file-1', name: 'scope.md', type: 'text/markdown', size: 12 }],
+  }];
+
+  it('changes nothing unless the area asks for it', () => {
+    render(<AgentHarnessPanel area="qa-lab" session={makeSession({ visibleMessages: withFile })} testIdPrefix="demo" />);
+    expect(screen.getByTestId('demo-harness-panel').className).not.toContain('panelCentered');
+    expect(screen.queryByTestId('demo-message-attachments-msg-file')).not.toBeInTheDocument();
+  });
+
+  it('centres the column and lists the files sent with a message', () => {
+    render(
+      <AgentHarnessPanel
+        area="playbook-step"
+        layout="centered"
+        showMessageAttachments
+        session={makeSession({ visibleMessages: withFile })}
+        testIdPrefix="demo"
+      />,
+    );
+    expect(screen.getByTestId('demo-harness-panel').className).toContain('panelCentered');
+    expect(screen.getByTestId('demo-message-attachments-msg-file')).toHaveTextContent('scope.md');
+  });
+
+  it('forwards the reason a model is locked', () => {
+    render(
+      <AgentHarnessPanel
+        area="playbook-step"
+        session={makeSession()}
+        testIdPrefix="demo"
+        composer={{ model: 'model-a', models: [], onModelChange: jest.fn(), modelLockedReason: 'Set by the author' }}
+      />,
+    );
+    expect(screen.getByTestId('demo-model-locked')).toHaveTextContent('Set by the author');
+  });
+});
+
+describe('AgentHarnessPanel — VT-43 all harness areas preserve existing data-testid contracts', () => {
   interface AreaTestIdRow {
     area: HarnessAreaId;
     testIdPrefix: string;
@@ -573,9 +615,34 @@ describe('AgentHarnessPanel — VT-43 all 12 harness areas preserve existing dat
         'my-work-item-chat-stop-btn',
       ],
     },
+    {
+      area: 'playbook-step',
+      testIdPrefix: 'playbook-interactive',
+      testIds: {
+        root: 'playbook-interactive-harness',
+        transcript: 'playbook-interactive-conversation',
+        composerInput: 'playbook-interactive-message',
+        composerSend: 'playbook-interactive-send',
+        composerStop: 'playbook-interactive-stop',
+        composerSteer: 'playbook-interactive-steer',
+      },
+      expectedIdleTestIds: [
+        'playbook-interactive-harness',
+        'playbook-interactive-conversation',
+        'playbook-interactive-composer',
+        'playbook-interactive-message',
+        'playbook-interactive-send',
+      ],
+      expectedRunningTestIds: [
+        'playbook-interactive-streaming',
+        'playbook-interactive-agent-progress',
+        'playbook-interactive-stop',
+        'playbook-interactive-steer',
+      ],
+    },
   ];
 
-  it('covers all 12 HARNESS_AREA_IDS exhaustively', () => {
+  it('covers every HARNESS_AREA_IDS entry', () => {
     expect(AREA_ROWS.map((r) => r.area)).toEqual([...HARNESS_AREA_IDS]);
   });
 

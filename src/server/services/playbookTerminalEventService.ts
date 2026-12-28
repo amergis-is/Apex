@@ -70,6 +70,9 @@ export type TerminalEventOutcome =
  * completes the run with no output and nothing afterwards corrects it.
  */
 export function isTerminalRunEvent(event: AgentRunEventEnvelope): boolean {
+  // The interactive runtime ends a good run with the reply itself and sends no `done` event. A
+  // message sent during a run always reports `running`.
+  if (event.type === 'message') return event.phase === 'completion' && event.status === 'completed';
   return TERMINAL_EVENT_TYPES.has(event.type) && TERMINAL_EVENT_STATUSES.has(event.status);
 }
 

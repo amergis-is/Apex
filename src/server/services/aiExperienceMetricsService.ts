@@ -59,6 +59,7 @@ const AREA_LABELS: Record<string, string> = {
   'cab-release': 'CAB Release',
   'build-intake': 'Build Intake',
   'standup-participant': 'Standup',
+  'playbook-step': 'Playbook Step',
 };
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

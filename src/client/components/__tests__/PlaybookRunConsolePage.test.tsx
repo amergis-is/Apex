@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { PlaybookRunConsolePage } from '../PlaybookRunConsolePage';
-import type { PlaybookRunDetail, PlaybookStepRun } from '../../../shared/types/playbook';
+import { STEPS_COLLAPSED_STORAGE_KEY } from '../PlaybookRunConsoleSteps';
+import type { PlaybookGraph, PlaybookRunDetail, PlaybookStepRun } from '../../../shared/types/playbook';
 
 const idle = { mutate: jest.fn(), isPending: false, isError: false, error: null };
 let mockRun: { data?: PlaybookRunDetail; isPending: boolean; isError: boolean };
@@ -23,29 +24,36 @@ jest.mock('../../hooks/usePlaybookRunInvalidation', () => ({
 }));
 
 jest.mock('../ArtifactUsageStrip', () => ({
-  ArtifactUsageStrip: () => null,
+  ArtifactUsageStrip: ({ visible }: { visible: boolean }) =>
+    visible ? <div data-testid="usage-stub" /> : null,
 }));
 
+let mockGraph: PlaybookGraph;
+
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
-  usePlaybookVersionGraph: () => ({
-    data: {
-      graph: {
-        nodes: [
-          { id: 'draft-node', stepType: 'cursor-agent', config: {} },
-          { id: 'approve-node', stepType: 'approval-gate', config: {} },
-        ],
-        edges: [{ from: 'draft-node', to: 'approve-node' }],
-      },
-    },
-    isPending: false,
-    isError: false,
-  }),
+  usePlaybookVersionGraph: () => ({ data: { graph: mockGraph }, isPending: false, isError: false }),
   usePlaybookVersionLayout: () => ({ data: undefined }),
   usePlaybookStepPalette: () => ({ data: { items: [] } }),
 }));
 
+jest.mock('../../utils/playbookCanvasLayout', () => ({
+  layoutPlaybookGraph: jest.fn(),
+  positionsOverlap: () => false,
+}));
+
 jest.mock('../PlaybookCanvas', () => ({
-  PlaybookCanvas: () => <div data-testid="canvas-stub" />,
+  PlaybookCanvas: ({ graph, onSelectNode }: {
+    graph: PlaybookGraph;
+    onSelectNode: (id: string | null) => void;
+  }) => (
+    <div data-testid="canvas-stub">
+      {graph.nodes.map((node) => (
+        <button key={node.id} type="button" onClick={() => onSelectNode(node.id)}>
+          {`node ${node.id}`}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 
 jest.mock('../PlaybookRunActions', () => ({
@@ -116,17 +124,35 @@ function parkedRun(): PlaybookRunDetail {
   };
 }
 
-function renderConsole() {
+const SearchProbe = () => <output data-testid="search">{useLocation().search}</output>;
+
+function renderConsole(entry = '/playbooks/runs/run-1') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <PlaybookRunConsolePage project="Apex" runId="run-1" />
+      <SearchProbe />
     </MemoryRouter>,
   );
 }
 
+const workspaceTab = () => screen.getByRole('tab', { name: 'Workspace' });
+const mapTab = () => screen.getByTestId('playbook-run-console-map-toggle');
+
 describe('PlaybookRunConsolePage', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     mockRun = { data: parkedRun(), isPending: false, isError: false };
+    mockGraph = {
+      nodes: [
+        { id: 'draft-node', stepType: 'cursor-agent' },
+        { id: 'approve-node', stepType: 'approval-gate' },
+      ],
+      edges: [{ from: 'draft-node', to: 'approve-node' }],
+    };
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('lists the run steps and opens on the step waiting for a decision', () => {
@@ -135,6 +161,7 @@ describe('PlaybookRunConsolePage', () => {
     const items = screen.getAllByTestId('playbook-run-console-step');
     expect(items).toHaveLength(2);
     expect(items[1]).toHaveAttribute('aria-current', 'step');
+    expect(items[1]).toHaveTextContent('Needs approval');
     expect(screen.getByTestId('playbook-live-step-decision')).toBeInTheDocument();
   });
 
@@ -148,8 +175,9 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.queryByTestId('playbook-live-step-decision')).not.toBeInTheDocument();
   });
 
-  it('points back to the waiting step from another step', () => {
+  it('points back to the waiting step only from another step', () => {
     renderConsole();
+    expect(screen.queryByTestId('playbook-run-console-waiting')).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByTestId('playbook-run-console-step')[0]);
 
     const banner = screen.getByTestId('playbook-run-console-waiting');
@@ -160,16 +188,20 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.queryByTestId('playbook-run-console-waiting')).not.toBeInTheDocument();
   });
 
-  it('shows the flow map only when asked', () => {
+  it('jumps back to a step that is running', () => {
+    const run = parkedRun();
+    run.status = 'running';
+    run.suspension = null;
+    run.steps[1] = { ...run.steps[1], status: 'running' };
+    mockRun = { data: run, isPending: false, isError: false };
     renderConsole();
+    expect(screen.queryByTestId('playbook-run-console-jump')).not.toBeInTheDocument();
 
-    expect(screen.queryByTestId('canvas-stub')).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByTestId('playbook-run-console-step')[0]);
+    fireEvent.click(screen.getByTestId('playbook-run-console-jump'));
 
-    const toggle = screen.getByTestId('playbook-run-console-map-toggle');
-    fireEvent.click(toggle);
-
-    expect(screen.getByTestId('canvas-stub')).toBeInTheDocument();
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByTestId('playbook-run-console-step')[1]).toHaveAttribute('aria-current', 'step');
+    expect(screen.queryByTestId('playbook-run-console-jump')).not.toBeInTheDocument();
   });
 
   it('reports a run that failed to load', () => {
@@ -177,5 +209,190 @@ describe('PlaybookRunConsolePage', () => {
     renderConsole();
 
     expect(screen.getByText('Could not load this run.')).toBeInTheDocument();
+  });
+
+  it('keeps the workspace when a later refresh fails', () => {
+    mockRun = { data: parkedRun(), isPending: false, isError: true };
+    renderConsole();
+
+    expect(screen.getByTestId('playbook-live-step-decision')).toBeInTheDocument();
+  });
+
+  describe('view switch', () => {
+    it('starts on Workspace and does not mount the map', () => {
+      renderConsole();
+
+      expect(workspaceTab()).toHaveAttribute('aria-selected', 'true');
+      expect(mapTab()).toHaveAttribute('aria-selected', 'false');
+      expect(screen.getByTestId('playbook-run-console-map')).toHaveAttribute('hidden');
+      expect(screen.queryByTestId('canvas-stub')).not.toBeInTheDocument();
+    });
+
+    it('opens on the map from the URL', () => {
+      renderConsole('/playbooks/runs/run-1?view=map');
+
+      expect(mapTab()).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('canvas-stub')).toBeInTheDocument();
+      expect(screen.getByTestId('playbook-run-console-workspace-view')).toHaveAttribute('inert');
+    });
+
+    it('writes the view to the URL and keeps the other query params', () => {
+      renderConsole('/playbooks/runs/run-1?project=Apex');
+
+      fireEvent.click(mapTab());
+      expect(screen.getByTestId('search')).toHaveTextContent('?project=Apex&view=map');
+
+      fireEvent.click(workspaceTab());
+      expect(screen.getByTestId('search').textContent).toBe('?project=Apex');
+    });
+
+    it('moves between the views with the arrow keys', () => {
+      renderConsole();
+
+      workspaceTab().focus();
+      fireEvent.keyDown(workspaceTab(), { key: 'ArrowRight' });
+      expect(mapTab()).toHaveAttribute('aria-selected', 'true');
+      expect(mapTab()).toHaveFocus();
+
+      fireEvent.keyDown(mapTab(), { key: 'ArrowLeft' });
+      expect(workspaceTab()).toHaveAttribute('aria-selected', 'true');
+      expect(workspaceTab()).toHaveFocus();
+    });
+
+    it('keeps typed text and the same workspace after a visit to the map', () => {
+      renderConsole();
+      const note = screen.getByTestId('playbook-live-step-note');
+      fireEvent.change(note, { target: { value: 'Half a thought' } });
+
+      fireEvent.click(mapTab());
+      expect(screen.getByTestId('playbook-run-console-workspace-view')).toHaveAttribute('inert');
+      expect(screen.getByTestId('playbook-live-step-note')).toBe(note);
+
+      fireEvent.click(workspaceTab());
+      expect(screen.getByTestId('playbook-run-console-workspace-view')).not.toHaveAttribute('inert');
+      expect(screen.getByTestId('playbook-live-step-note')).toBe(note);
+      expect(note).toHaveValue('Half a thought');
+    });
+
+    it('opens a step that ran from the map', () => {
+      renderConsole('/playbooks/runs/run-1?view=map');
+
+      fireEvent.click(screen.getByRole('button', { name: 'node draft-node' }));
+
+      expect(workspaceTab()).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getAllByTestId('playbook-run-console-step')[0]).toHaveAttribute('aria-current', 'step');
+      expect(screen.getByRole('region', { name: 'Step workspace' })).toHaveFocus();
+    });
+
+    it('says so when a step on the map has not run', () => {
+      mockGraph.nodes.push({ id: 'publish-node', stepType: 'notify', title: 'Tell the team' });
+      renderConsole('/playbooks/runs/run-1?view=map');
+
+      fireEvent.click(screen.getByRole('button', { name: 'node publish-node' }));
+
+      expect(mapTab()).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('playbook-run-console-map-not-run'))
+        .toHaveTextContent('Tell the team has not run yet');
+    });
+
+    it('leads from the map to the step that needs attention', () => {
+      renderConsole();
+      fireEvent.click(screen.getAllByTestId('playbook-run-console-step')[0]);
+      fireEvent.click(mapTab());
+
+      expect(screen.getByTestId('playbook-run-console-map-summary'))
+        .toHaveTextContent('Approve notes · Needs approval');
+      fireEvent.click(screen.getByTestId('playbook-run-console-map-focus'));
+
+      expect(workspaceTab()).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('playbook-live-step-decision')).toBeInTheDocument();
+    });
+  });
+
+  describe('step list', () => {
+    const toggle = () => screen.getByTestId('playbook-run-console-steps-toggle');
+
+    it('collapses to named icons and remembers the choice', () => {
+      const { unmount } = renderConsole();
+      expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+
+      fireEvent.click(toggle());
+      expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+      const waiting = screen.getByRole('button', { name: /^Step 2: Approve notes · Needs approval/ });
+      expect(waiting).toHaveAttribute('data-waiting', 'true');
+      expect(waiting).toHaveAttribute('title', expect.stringContaining('Approve notes'));
+      expect(window.localStorage.getItem(STEPS_COLLAPSED_STORAGE_KEY)).toBe('true');
+
+      unmount();
+      renderConsole();
+      expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(toggle());
+      expect(window.localStorage.getItem(STEPS_COLLAPSED_STORAGE_KEY)).toBe('false');
+    });
+
+    it('still collapses when storage is blocked', () => {
+      jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+      jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+      renderConsole();
+
+      fireEvent.click(toggle());
+      expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('shows the steps ahead up to the first branch, and they cannot be clicked', () => {
+      mockGraph = {
+        nodes: [
+          ...mockGraph.nodes,
+          { id: 'pick', stepType: 'branch' },
+          { id: 'ship', stepType: 'notify', title: 'Ship it' },
+          { id: 'drop', stepType: 'notify', title: 'Drop it' },
+        ],
+        edges: [
+          ...mockGraph.edges,
+          { from: 'approve-node', to: 'pick' },
+          { from: 'pick', to: 'ship', condition: 'ship' },
+          { from: 'pick', to: 'drop', condition: 'drop' },
+        ],
+      };
+      renderConsole();
+
+      const upcoming = screen.getAllByTestId('playbook-run-console-upcoming');
+      expect(upcoming).toHaveLength(1);
+      expect(upcoming[0]).toHaveTextContent('3');
+      expect(within(upcoming[0]).queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByTestId('playbook-run-console-undecided')).toBeInTheDocument();
+      expect(screen.queryByText('Ship it')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('header', () => {
+    it('uses the playbook name as the title and names the person who started the run', () => {
+      mockRun.data!.initiatorName = 'Ryan Miller';
+      renderConsole();
+
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Release notes');
+      expect(screen.getByTestId('playbook-run-console-started')).toHaveTextContent(/ago by Ryan Miller$/);
+    });
+
+    it.each([null, undefined])('leaves the person out when the name is %s', (initiatorName) => {
+      mockRun.data!.initiatorName = initiatorName;
+      renderConsole();
+
+      expect(screen.getByTestId('playbook-run-console-started')).toHaveTextContent(/ago$/);
+      expect(screen.queryByText(/user-1/)).not.toBeInTheDocument();
+    });
+
+    it('keeps the technical detail behind Run details', () => {
+      renderConsole();
+      const details = screen.getByTestId('playbook-run-console-details');
+      expect(details).toHaveAttribute('hidden');
+      expect(screen.queryByTestId('usage-stub')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Run details' }));
+      expect(details).not.toHaveAttribute('hidden');
+      expect(details).toHaveTextContent('Version 2');
+      expect(screen.getByTestId('usage-stub')).toBeInTheDocument();
+    });
   });
 });

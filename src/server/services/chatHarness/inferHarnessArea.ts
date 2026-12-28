@@ -100,6 +100,9 @@ export function inferHarnessArea(
   ) {
     return 'interview';
   }
+  // Only the Playbook step adapters set an MCP profile. A step without one looks like a home chat
+  // here, so its next Playbook turn stamps the thread instead.
+  if (kickoff.playbookMcpProfile) return 'playbook-step';
   return 'agent-home';
 }
 

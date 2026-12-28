@@ -1,0 +1,116 @@
+.header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.icon {
+  --node-tint: var(--text-muted);
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--node-tint);
+  background: color-mix(in srgb, var(--node-tint) 14%, transparent);
+}
+
+.icon[data-group='AI'],
+.icon[data-group='Connectors'] { --node-tint: var(--accent-color); }
+.icon[data-group='People'] { --node-tint: var(--warning-color); }
+.icon[data-group='Logic'] { --node-tint: var(--status-review); }
+.icon[data-group='Messaging'] { --node-tint: var(--success-color); }
+.icon[data-group='Data'] { --node-tint: var(--accent-teal); }
+
+.heading {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.type {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.status {
+  --status-tint: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--status-tint) 14%, transparent);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.status[data-status='running'] { --status-tint: var(--accent-color); }
+.status[data-status='suspended'] { --status-tint: var(--warning-color); }
+.status[data-status='completed'] { --status-tint: var(--success-color); }
+.status[data-status='failed'],
+.status[data-status='failed_retryable'],
+.status[data-status='expired'] { --status-tint: var(--error-color); }
+
+.elapsed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.details {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.details:hover,
+.details[aria-expanded='true'] {
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+}
+
+.details:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details {
+    transition: none;
+  }
+}

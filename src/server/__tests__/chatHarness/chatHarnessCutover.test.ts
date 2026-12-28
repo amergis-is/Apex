@@ -127,6 +127,13 @@ const LEGACY_KICKOFF_BY_AREA: Record<HarnessAreaId, ChatThreadKickoff> = {
     branch: 'main',
     myWorkItem: { kind: 'ado', workItemId: 42 },
   },
+  'playbook-step': {
+    project: 'Apex',
+    repo: 'AI-Pilot',
+    branch: 'main',
+    skillPath: 'foundation-skills/foundation/review-with-me/SKILL.md',
+    playbookMcpProfile: 'repository-read-only',
+  },
   'calendar-work-item': {
     project: 'Apex',
     repo: 'AI-Pilot',
@@ -586,6 +593,21 @@ describe('W5-A / S11 — Per-area cutover, inferHarnessArea, and Standup Facilit
         ).toBe(area);
       },
     );
+
+    it('keeps Playbook interviews, build intake, and home chats out of the playbook-step area', () => {
+      const base = { project: 'Apex', repo: 'AI-Pilot', branch: 'main', playbookMcpProfile: 'repository-read-only' };
+      const interview = {
+        ...base,
+        playbookInterview: { runId: 'r', stepId: 's', snapshot: { key: 'other', mode: 'human_led' } },
+      } as ChatThreadKickoff;
+      expect(inferHarnessAreaFromKickoff(interview)).toBe('interview');
+      expect(
+        inferHarnessAreaFromKickoff({ ...base, skillPath: '.cursor/skills/build-intake/SKILL.md' }),
+      ).toBe('build-intake');
+      expect(
+        inferHarnessAreaFromKickoff({ project: 'Apex', repo: 'AI-Pilot', branch: 'main' }),
+      ).toBe('agent-home');
+    });
 
     it.each(HARNESS_AREA_IDS)(
       'DoD-2: permitted user succeeds and non-permitted user is rejected for "%s" with unchanged permission check',

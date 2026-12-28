@@ -1016,6 +1016,117 @@ export const RECORDED_HARNESS_STREAMS: Readonly<
     },
   },
 
+  'playbook-step': {
+    area: 'playbook-step',
+    context: null,
+    skillPath: null,
+    model: 'claude-sonnet-4-6',
+    areaKeyContext: 'Playbook step chat',
+    normalTurn: {
+      userPrompt: 'Draft the release notes for 1.12.',
+      events: buildNormalEvents({
+        thinking: 'Reading the changelog for the release.',
+        toolName: 'Grep',
+        toolTarget: 'public/CHANGELOG.json',
+        chunks: [
+          'Draft notes for release 1.12 are ready. ',
+          'READY FOR APPROVAL',
+        ],
+        usage: {
+          inputTokens: 1380,
+          outputTokens: 150,
+          cacheReadTokens: 460,
+          cacheWriteTokens: 0,
+        },
+      }),
+      expectedReplySubstring: 'release 1.12',
+      usage: {
+        inputTokens: 1380,
+        outputTokens: 150,
+        cacheReadTokens: 460,
+        cacheWriteTokens: 0,
+      },
+    },
+    customToolPayloads: [],
+    steerTurn: {
+      initialPrompt: 'List the changes in this release.',
+      steerText: 'Only list the user-facing changes.',
+      preSteerEvents: [
+        { type: 'thinking', text: 'Sorting the changes by type.' },
+      ],
+      postSteerEvents: buildSimpleReplyEvents([
+        'The user-facing change is the new export button.',
+      ]),
+      expectedSteeredSubstring: 'user-facing',
+    },
+    summarize: {
+      fullSummaryText: 'Drafted release notes for 1.12 in a Playbook step.',
+      fullEvents: buildSummarizeEvents(
+        'Drafted release notes for 1.12 in a Playbook step.',
+        false,
+      ),
+      fallbackSummaryText: 'FALLBACK_PLAYBOOK_STEP_SUMMARY',
+      fallbackEvents: buildSummarizeEvents(
+        'FALLBACK_PLAYBOOK_STEP_SUMMARY',
+        true,
+      ),
+    },
+    cancelTurn: {
+      userPrompt: 'Rewrite the whole draft.',
+      initialEvents: [
+        { type: 'thinking', text: 'Reading the current draft.' },
+      ],
+    },
+    resumeTurn: {
+      priorCursorAgentId: 'cursor-agent-playbook-step-v1',
+      userPrompt: 'Make the draft shorter.',
+      events: buildSimpleReplyEvents([
+        'The shorter draft keeps only the export button and the bug fix.',
+      ]),
+      expectedReplySubstring: 'shorter draft',
+    },
+    recreateTurn: {
+      priorLegacyCursorAgentId: 'legacy-1-0-37-playbook-step',
+      priorMessages: [
+        {
+          role: 'user',
+          text: 'Which release do the notes cover?',
+          timestamp: '2026-11-18T19:00:00.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'The notes cover release 1.12.',
+          timestamp: '2026-11-18T19:00:10.000Z',
+        },
+        {
+          role: 'user',
+          text: 'What is the main change?',
+          timestamp: '2026-11-18T19:00:20.000Z',
+        },
+        {
+          role: 'agent',
+          text: 'The main change is the new export button.',
+          timestamp: '2026-11-18T19:00:30.000Z',
+        },
+      ],
+      priorFullSummary: {
+        summaryText: 'Discussed the notes for release 1.12.',
+        coversThroughOrdinal: 1,
+        isFallback: false,
+      },
+      priorFallbackSummary: {
+        summaryText: 'FALLBACK_PLAYBOOK_STEP_DO_NOT_USE',
+        coversThroughOrdinal: 1,
+        isFallback: true,
+      },
+      followUpPrompt: 'Add the main change to the title.',
+      anchorFact: 'export button',
+      events: buildSimpleReplyEvents([
+        'The title now names the export button.',
+      ]),
+    },
+  },
+
   'calendar-work-item': {
     area: 'calendar-work-item',
     context: { kind: 'work-item', id: 'wi-5510' },

@@ -317,7 +317,7 @@ export const StepLog: React.FC<{
   suspension?: PlaybookSuspensionDetail | null;
 }> = ({ project, runId, step, suspension }) => {
   const live = LIVE_STATUSES.includes(step.status);
-  const isAgent = step.stepType === 'cursor-agent';
+  const isAgent = step.stepType === 'cursor-agent' || step.stepType === 'interactive-agent';
   const isCloud = step.stepType === 'cloud-agent' && Boolean(step.agentRunId);
   const activity = usePlaybookStepActivity(project, runId, isAgent ? step.id : null, live);
   const cloud = useCloudAgentActivityStream(
@@ -463,7 +463,7 @@ export const NotifyDeliveries: React.FC<{ output: Record<string, unknown> | null
 };
 
 /** A Skill's report, else what the agent replied. */
-function stepOutputText(output: Record<string, unknown> | null | undefined): string | null {
+export function stepOutputText(output: Record<string, unknown> | null | undefined): string | null {
   for (const key of ['reportMd', 'output']) {
     const value = output?.[key];
     if (typeof value === 'string' && value.trim()) return value;

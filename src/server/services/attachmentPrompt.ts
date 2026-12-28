@@ -1,4 +1,9 @@
 import type { ChatAttachmentMeta } from '../../shared/types/chat';
+import {
+  chatAttachmentKind,
+  chatAttachmentTextPath,
+  isChatDocumentKind,
+} from '../../shared/utils/chatAttachmentFiles';
 
 export interface DurablePromptAttachment {
   name: string;
@@ -38,7 +43,8 @@ export function buildPromptWithAttachments(
 
 /**
  * Durable-turn prompt. Same idea as {@link buildPromptWithAttachments}, with
- * the shorter `[IMAGE]` marker used by the durable runner.
+ * the shorter `[IMAGE]` marker used by the durable runner. Word, Excel and PDF
+ * files also name the text copy that the host writes beside the original.
  */
 export function promptWithAttachments(
   text: string,
@@ -56,7 +62,11 @@ export function promptWithAttachments(
       const imageHint = attachment.contentType.startsWith('image/')
         ? ' [IMAGE]'
         : '';
-      return `- ${attachment.name} (${attachment.contentType}, ${attachment.sizeBytes} bytes): \`${attachment.materializedPath}\`${imageHint}`;
+      const kind = chatAttachmentKind(attachment.name, attachment.contentType);
+      const textHint = isChatDocumentKind(kind)
+        ? ` [read the text copy: \`${chatAttachmentTextPath(attachment.materializedPath, kind)}\`]`
+        : '';
+      return `- ${attachment.name} (${attachment.contentType}, ${attachment.sizeBytes} bytes): \`${attachment.materializedPath}\`${imageHint}${textHint}`;
     }),
   ].join('\n');
 }

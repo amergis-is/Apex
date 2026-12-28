@@ -8,6 +8,7 @@ import { useAgentChatSession } from '../hooks/useAgentChatSession';
 import { useChatThread, useSkillRepos, useStartChat } from '../hooks/useChatThreads';
 import type { ChatAttachment, ChatMessage } from '../../shared/types/chat';
 import { effortLabel } from '../../shared/utils/effort';
+import { CHAT_ATTACHMENT_ACCEPT } from '../../shared/utils/chatAttachmentFiles';
 import { friendlyChatProgressLabel } from '../../shared/utils/chatProgressCopy';
 import { useAvailableModels, useGlobalDefaultModel, useProjectSkillConfig } from '../hooks/useProjectSkillConfig';
 import { useAvailableModelSelection } from '../hooks/useAvailableModelSelection';
@@ -268,7 +269,7 @@ const NewAdrCompose: React.FC = () => {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+            accept={CHAT_ATTACHMENT_ACCEPT}
             className={styles.fileInput}
             onChange={handleAttachmentChange}
             disabled={pending}
@@ -1248,7 +1249,7 @@ const ExistingAdrView: React.FC<{ id: string }> = ({ id }) => {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+                accept={CHAT_ATTACHMENT_ACCEPT}
                 className={styles.fileInput}
                 onChange={handleAttachmentChange}
                 disabled={composerBusy}

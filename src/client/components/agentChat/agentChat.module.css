@@ -82,6 +82,12 @@
   opacity: 1;
 }
 
+/* Opt-in for full-width replies: the actions sit on the time line, not over the first line of text. */
+.replyActionsBelow .bubbleActions {
+  top: 100%;
+  right: 0;
+}
+
 /* ─── Markdown body ──────────────────────────────────────────────────────── */
 
 .markdownBody {
@@ -591,6 +597,16 @@
 .modelTrigger:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.modelTriggerLocked:disabled {
+  opacity: 0.85;
+}
+
+.modelLockedReason {
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
 }
 
 .modelTriggerIcon {

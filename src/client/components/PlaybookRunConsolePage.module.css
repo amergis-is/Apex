@@ -1,17 +1,22 @@
-/* Run console: a header, an optional flow map strip, then steps on the left and the workspace on the
-   right. The workspace takes the height the page gives it; the step log scrolls inside it. */
+/* Run page shell. App.tsx renders this page straight into `.app-main`, a flex column that is 100vh
+   tall. So the page takes the height left under the app header with flex, not with a vh guess, and
+   only the inner regions scroll. The header keeps its size and `.views` takes the rest. */
 
 .page {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 12px;
-  min-height: calc(100vh - 120px);
-  padding: 16px 20px;
+  /* Below this the workspace is not usable, so the app shell scrolls instead. */
+  min-height: 480px;
+  padding: 12px 20px 16px;
 }
 
 .loading,
 .error,
 .empty {
+  margin: 0;
+  padding: 16px 20px;
   color: var(--text-muted);
   font-size: 0.9rem;
 }
@@ -20,231 +25,94 @@
   color: var(--error-color);
 }
 
-.header {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
+/* Both views sit in the same grid cell, so each one gets the full area. */
+.views {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-top: 4px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  color: var(--text-primary);
-}
-
-.titleBlock {
+.workspaceView,
+.mapView {
   display: flex;
+  grid-area: 1 / 1;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
-  flex: 1 1 320px;
+  min-height: 0;
 }
 
-.crumbs {
-  font-size: 0.8rem;
-  color: var(--text-muted);
+.workspaceView {
+  gap: 12px;
 }
 
-.crumbs a {
-  color: inherit;
+/* Kept laid out behind the map, so the chat keeps its scroll position and its text box size. */
+.workspaceView[inert] {
+  visibility: hidden;
 }
 
-.title {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 650;
-  color: var(--text-primary);
-}
-
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--text-muted);
-}
-
-.statusPill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.statusPill[data-status='running'] { border-color: var(--accent-color); color: var(--accent-color); }
-.statusPill[data-status='suspended'] { border-color: var(--warning-color); color: var(--warning-color); }
-.statusPill[data-status='completed'] { border-color: var(--success-color); color: var(--success-color); }
-.statusPill[data-status='failed'],
-.statusPill[data-status='expired'] { border-color: var(--error-color); color: var(--error-color); }
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.toolbarButton {
-  padding: 6px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-
-.toolbarButton[aria-pressed='true'] {
-  border-color: var(--accent-color);
-  color: var(--accent-color);
-}
-
-.mapStrip {
-  height: min(360px, 40vh);
+.mapView {
+  position: relative;
+  z-index: 1;
   border: 1px solid var(--border-color);
   border-radius: 10px;
+  background: var(--bg-primary);
   overflow: hidden;
+}
+
+.mapView[hidden] {
+  display: none;
 }
 
 .banner {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--warning-color);
-  border-radius: 10px;
-  font-size: 0.9rem;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 0.85rem;
   color: var(--text-primary);
+}
+
+.banner[data-waiting='true'] {
+  border-color: var(--warning-color);
+  background: color-mix(in srgb, var(--warning-color) 10%, transparent);
+}
+
+.bannerButton {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bannerButton:hover {
+  background: var(--bg-tertiary);
+}
+
+.bannerButton:focus-visible,
+.workspace:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 .body {
   display: grid;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  flex: 1 1 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 12px;
-  flex: 1;
-  min-height: 520px;
-}
-
-.timelinePane {
-  display: flex;
-  flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.timelineHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 0.8rem;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.linkButton {
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent-color);
-  font-size: 0.8rem;
-  cursor: pointer;
-}
-
-.timeline {
-  list-style: none;
-  margin: 0;
-  padding: 4px;
-  overflow-y: auto;
-}
-
-.timelineItem {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: none;
-  border-left: 3px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
-}
-
-.timelineItem:hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-
-.timelineItem[aria-current='step'] {
-  border-left-color: var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-}
-
-.timelineItem[data-status='suspended'] .stepIndex {
-  border-color: var(--warning-color);
-}
-
-.timelineItem[data-status='failed'] .stepIndex,
-.timelineItem[data-status='failed_retryable'] .stepIndex,
-.timelineItem[data-status='expired'] .stepIndex {
-  border-color: var(--error-color);
-}
-
-.stepIndex {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--border-color);
-  border-radius: 50%;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.stepText {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.stepTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-
-.stepMeta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
-  color: var(--text-muted);
 }
 
 .workspace {
@@ -252,56 +120,37 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  border-radius: 10px;
 }
 
-.loopGroup {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 6px;
-  background: var(--bg-secondary);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* The Apex menu button floats 24px from the bottom right corner and is 48px wide. While a chat is
+   open, keep that corner free so it does not cover Send. On wide screens the chat column is centred
+   and already clear of it. */
+@media (min-width: 1200px) and (max-width: 1399px) {
+  .workspaceView[data-chat='true'] {
+    padding-right: 52px;
+  }
 }
 
-.passBar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.passButton {
-  background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: 0.72rem;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.passButtonActive {
-  background: var(--accent-color);
-  border-color: var(--accent-color);
-  color: var(--on-accent, #fff);
-}
-
-.loopPassSteps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+@media (max-width: 1199px) {
+  .workspaceView[data-chat='true'] {
+    padding-bottom: 60px;
+  }
 }
 
 @media (max-width: 800px) {
-  .body {
-    grid-template-columns: minmax(0, 1fr);
-    min-height: 0;
+  .page {
+    gap: 8px;
+    padding: 8px 12px 12px;
   }
 
-  .timelinePane {
-    max-height: 260px;
+  .body {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .workspaceView {
+    gap: 8px;
   }
 }

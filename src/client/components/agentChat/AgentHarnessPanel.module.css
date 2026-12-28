@@ -9,6 +9,51 @@
   color: var(--text-primary);
 }
 
+/* One readable column. Padding, not max-width, so each scroll area keeps its bar at the pane edge. */
+.panelCentered {
+  --column-inset: max(16px, calc((100% - 48rem) / 2));
+}
+
+.panelCentered .banners,
+.panelCentered .transcript,
+.panelCentered .skeletonContainer {
+  padding-inline: var(--column-inset);
+}
+
+.panelCentered .transcript {
+  gap: 20px;
+  padding-block: 24px 16px;
+}
+
+.panelCentered .proposalSlot,
+.panelCentered .composerAccessorySlot,
+.panelCentered .composerCentered {
+  padding-inline: var(--column-inset);
+  border-top: 0;
+  background: transparent;
+}
+
+/* On a short pane the proposal scrolls, so the conversation and the composer stay on screen. */
+.panelCentered .transcript {
+  min-height: 4rem;
+}
+
+.panelCentered .proposalSlot {
+  flex-shrink: 1;
+  overflow-y: auto;
+}
+
+.messageAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  font-size: 0.75rem;
+  list-style: none;
+}
+
 .headerSlot {
   flex-shrink: 0;
   min-height: 44px;

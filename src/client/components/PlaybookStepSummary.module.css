@@ -1,0 +1,64 @@
+.summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+  padding: 24px max(16px, calc((100% - 48rem) / 2));
+  overflow-y: auto;
+}
+
+.description {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+
+.facts dt {
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.output {
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.failure {
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--error-color) 45%, var(--border-color));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--error-color) var(--status-mix, 14%), var(--bg-primary));
+}
+
+.failureTitle,
+.failureText {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.failureTitle {
+  font-weight: 650;
+}

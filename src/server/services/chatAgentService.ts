@@ -28,6 +28,12 @@ import type {
 import type { HarnessAreaId } from '../../shared/types/chatHarness';
 import { isAzureWwwroot, resolveDataRoot } from '../utils/dataDir';
 import { buildPromptWithAttachments } from './attachmentPrompt';
+import { extractAttachmentText } from './attachmentText';
+import {
+  chatAttachmentKind,
+  chatAttachmentTextPath,
+  isChatDocumentKind,
+} from '../../shared/utils/chatAttachmentFiles';
 import {
   recordCursorChatUsage,
   estimateTokens,
@@ -42,6 +48,7 @@ import {
   deleteThread as pgDeleteThread,
   clearStaleRun,
   reopenClosedThread,
+  setThreadHarness,
 } from './chatThreadRepository';
 import { db } from '../db/drizzle';
 import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
@@ -508,12 +515,6 @@ function sanitizeAttachmentName(name: string, index: number): string {
   return sanitized || fallback;
 }
 
-async function extractDocxText(buffer: Buffer): Promise<string> {
-  const mammoth = await import('mammoth');
-  const result = await mammoth.extractRawText({ buffer });
-  return result.value;
-}
-
 async function writeMessageAttachments(
   workspaceDir: string,
   turnId: string,
@@ -540,16 +541,15 @@ async function writeMessageAttachments(
       fs.writeFileSync(absolutePath, attachment.content, 'utf-8');
     }
 
-    const isDocx =
-      attachment.name.toLowerCase().endsWith('.docx') ||
-      attachment.type ===
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const kind = chatAttachmentKind(attachment.name, attachment.type);
 
-    if (isDocx && attachment.encoding === 'base64') {
+    if (isChatDocumentKind(kind) && attachment.encoding === 'base64') {
       try {
-        const docxBuffer = Buffer.from(attachment.content, 'base64');
-        const extractedText = await extractDocxText(docxBuffer);
-        const txtFileName = fileName.replace(/\.docx$/i, '.txt');
+        const extractedText = await extractAttachmentText(
+          kind,
+          Buffer.from(attachment.content, 'base64')
+        );
+        const txtFileName = chatAttachmentTextPath(fileName, kind);
         fs.writeFileSync(
           path.join(attachmentsDir, txtFileName),
           extractedText,
@@ -557,7 +557,7 @@ async function writeMessageAttachments(
         );
         results.push({
           id: attachment.id,
-          name: attachment.name.replace(/\.docx$/i, '.txt'),
+          name: chatAttachmentTextPath(attachment.name, kind),
           type: 'text/plain',
           size: Buffer.byteLength(extractedText, 'utf-8'),
           path: path.posix.join(
@@ -3193,6 +3193,21 @@ export async function updateThreadKickoff(
   state.thread.kickoff = { ...state.thread.kickoff, ...patch };
   await pgUpsertThread(state.thread);
   return true;
+}
+
+/**
+ * Moves a thread to its correct harness area. Older threads carry no area or a generic one.
+ * Memory and the row change together, because a later save writes the in-memory area back.
+ */
+export async function ensureThreadHarnessArea(
+  threadId: string,
+  harness: { area: HarnessAreaId; version: number },
+): Promise<void> {
+  const state = await ensureThreadState(threadId);
+  if (!state || state.thread.harnessArea === harness.area) return;
+  state.thread.harnessArea = harness.area;
+  state.thread.harnessVersion = harness.version;
+  await setThreadHarness(threadId, harness);
 }
 
 /**

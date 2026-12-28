@@ -39,7 +39,16 @@ jest.mock('../db/drizzle', () => {
 });
 
 const enqueue = jest.fn();
-jest.mock('../services/agentRunLifecycleService', () => ({ enqueue: (...a: unknown[]) => enqueue(...a) }));
+const requestCancel = jest.fn();
+jest.mock('../services/agentRunLifecycleService', () => ({
+  enqueue: (...a: unknown[]) => enqueue(...a),
+  requestCancel: (...a: unknown[]) => requestCancel(...a),
+}));
+
+const resolveCursorModelChoice = jest.fn();
+jest.mock('../services/modelsService', () => ({
+  resolveCursorModelChoice: (...a: unknown[]) => resolveCursorModelChoice(...a),
+}));
 
 const admitInteractiveTurn = jest.fn();
 jest.mock('../services/durableInteractiveTurnService', () => ({
@@ -54,8 +63,10 @@ jest.mock('../services/chatThreadRepository', () => ({
 }));
 
 const readV2ScorecardFiles = jest.fn();
+const readInteractiveRunReply = jest.fn();
 jest.mock('../services/playbookSteps/v2StepArtifacts', () => ({
   readV2ScorecardFiles: (...a: unknown[]) => readV2ScorecardFiles(...a),
+  readInteractiveRunReply: (...a: unknown[]) => readInteractiveRunReply(...a),
 }));
 
 jest.mock('../services/appSettingsService', () => ({ getDefaultModel: jest.fn().mockResolvedValue('default-model') }));
@@ -65,11 +76,13 @@ const createThread = jest.fn();
 const getThread = jest.fn();
 const cancelRun = jest.fn();
 const closeThread = jest.fn();
+const ensureThreadHarnessArea = jest.fn();
 jest.mock('../services/chatAgentService', () => ({
   createThread: (...a: unknown[]) => createThread(...a),
   getThread: (...a: unknown[]) => getThread(...a),
   cancelRun: (...a: unknown[]) => cancelRun(...a),
   closeThread: (...a: unknown[]) => closeThread(...a),
+  ensureThreadHarnessArea: (...a: unknown[]) => ensureThreadHarnessArea(...a),
   prepareBackgroundWorkflowTurn: (...a: unknown[]) => prepareBackgroundWorkflowTurn(...a),
 }));
 
@@ -130,12 +143,15 @@ import {
   AgentTaskChatError,
   closeInteractiveThreads,
   decideInteractiveProposal,
+  interactiveChatSettings,
+  playbookStepAreaHooks,
   recordInteractiveTurnFinished,
   sendInteractiveTurn,
   stableMessageId,
   startAgentTaskChat,
   warnInteractiveExpiring,
 } from '../services/playbookSteps/agentTaskChat';
+import { getAreaHooks } from '../services/chatHarness/areaHooks';
 import { PROPOSAL_MARKER, promptWithProposalInstruction } from '../services/playbookSteps/proposalMarker';
 import type { InteractiveStepDraft } from '../services/playbookSteps/interactiveProposal';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
@@ -187,6 +203,7 @@ beforeEach(() => {
   prepareBackgroundWorkflowTurn.mockResolvedValue({ prompt: 'prepared' });
   insertMessage.mockResolvedValue(undefined);
   readV2ScorecardFiles.mockResolvedValue(undefined);
+  readInteractiveRunReply.mockResolvedValue(undefined);
   getSkillConfig.mockResolvedValue(skillConfig);
   getUserPermissions.mockResolvedValue(new Set(['playbooks:run']));
   isSuperAdminUserId.mockResolvedValue(false);
@@ -196,6 +213,9 @@ beforeEach(() => {
   failStepRun.mockResolvedValue(undefined);
   resumeStepRun.mockResolvedValue(true);
   enqueue.mockResolvedValue({ runId: 'turn-run-1' });
+  requestCancel.mockResolvedValue({ ok: true });
+  ensureThreadHarnessArea.mockResolvedValue(undefined);
+  resolveCursorModelChoice.mockImplementation(async (model: string) => ({ model }));
   apexUserIdForEmail.mockResolvedValue(null);
 });
 
@@ -230,7 +250,10 @@ describe('opening the chat', () => {
       freeformContext: 'Review the incident',
       model: 'skill-default',
     });
-    expect(createThread.mock.calls[0][2]).toEqual({ skipAutoKickoff: true });
+    expect(createThread.mock.calls[0][2]).toEqual({
+      skipAutoKickoff: true,
+      harness: { area: 'playbook-step', version: 1 },
+    });
     expect(suspendStepRun).toHaveBeenCalledWith(
       expect.objectContaining({ stepRunId: 'step-run-1', resumeToken: 'thread-1' }),
     );
@@ -614,6 +637,290 @@ describe('a chat turn', () => {
     await expect(
       sendInteractiveTurn({ runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, message: 'hi' }),
     ).rejects.toThrow(/already running/);
+    // The run it started belongs to no step, so it must not keep going.
+    expect(requestCancel).toHaveBeenCalledWith('turn-run-1');
+  });
+});
+
+const FILE = { id: 'f1', name: 'notes.md', type: 'text/plain', size: 5, content: 'hello' };
+
+describe('attachments and model on a turn', () => {
+  const send = (extra: Record<string, unknown> = {}) => sendInteractiveTurn({
+    runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, message: 'go', ...extra,
+  });
+  const withModel = { inputInline: { prompt: 'p', skillPath: SKILL_PATH, assigneeUserId: ASSIGNEE, model: 'author-model' } };
+
+  beforeEach(() => {
+    selectRows.mockResolvedValue([openRow(blankDraft())]);
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-1', runId: 'v2-run-1', status: 'queued', interactiveClass: 'agentic' });
+  });
+
+  it('passes the files to admission on the V2 path', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+
+    await expect(send({ attachments: [FILE] })).resolves.toEqual({ runId: 'v2-run-1' });
+
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'go', attachments: [FILE] }),
+    );
+  });
+
+  it('accepts files without a message, and still refuses a turn with neither', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+
+    await send({ message: '  ', attachments: [FILE] });
+
+    expect(admitInteractiveTurn.mock.calls[0][0].text).toBe(
+      'Please use the attached files as additional context.',
+    );
+    await expect(send({ message: '  ', attachments: [] })).rejects.toThrow('A chat message is required.');
+  });
+
+  it('refuses files on the older path and starts nothing', async () => {
+    await expect(send({ attachments: [FILE] })).rejects.toThrow(
+      'This chat cannot take files yet. Remove the files and send the message again.',
+    );
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(updateSet).not.toHaveBeenCalled();
+  });
+
+  it('uses the sender\'s model when the author set none', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    await send({ model: 'picked-model' });
+    expect(admitInteractiveTurn.mock.calls[0][0].modelOverride).toBe('picked-model');
+
+    await send();
+    expect(admitInteractiveTurn.mock.calls[1][0].modelOverride).toBe('skill-default');
+  });
+
+  it('ignores the sender\'s model when the author set one', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    selectRows.mockResolvedValue([openRow(blankDraft(), withModel)]);
+
+    await send({ model: 'picked-model' });
+
+    expect(admitInteractiveTurn.mock.calls[0][0].modelOverride).toBe('author-model');
+  });
+
+  it('replaces an unavailable model on the older path, as admission does on V2', async () => {
+    resolveCursorModelChoice.mockResolvedValue({ model: 'available-model' });
+    await send({ model: 'retired-model' });
+    expect(enqueue.mock.calls[0][0].snapshot.model).toBe('available-model');
+
+    selectRows.mockResolvedValue([openRow(blankDraft(), withModel)]);
+    await send({ model: 'retired-model' });
+    expect(enqueue.mock.calls[1][0].snapshot.model).toBe('author-model');
+  });
+
+  it('does not find a step of another project, for a turn or a decision', async () => {
+    await expect(send({ project: 'Other' })).rejects.toThrow(/not waiting for a chat turn/);
+    await expect(decideInteractiveProposal({
+      runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, decision: 'approved', project: 'Other',
+    })).rejects.toThrow(/not an interactive Agent task/);
+    expect(enqueue).not.toHaveBeenCalled();
+
+    await expect(send({ project: PROJECT })).resolves.toEqual({ runId: 'turn-run-1' });
+  });
+
+  it('moves an older thread to the playbook-step area before the turn starts', async () => {
+    await send();
+
+    expect(ensureThreadHarnessArea).toHaveBeenCalledWith('thread-1', { area: 'playbook-step', version: 1 });
+    expect(ensureThreadHarnessArea.mock.invocationCallOrder[0]).toBeLessThan(enqueue.mock.invocationCallOrder[0]);
+  });
+
+  it('cancels the run when recording it on the step fails', async () => {
+    updateReturning.mockImplementationOnce(() => { throw new Error('db down'); });
+
+    await expect(send()).rejects.toThrow('db down');
+
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ cancelRequested: true }));
+  });
+});
+
+describe('harness commands on the step chat', () => {
+  const TURN = 'command-1';
+  const send = (overrides: Record<string, unknown> = {}) => playbookStepAreaHooks.admitSend!({
+    area: 'playbook-step', threadId: 'thread-1', userId: ASSIGNEE, commandId: TURN,
+    text: 'Only the user-facing changes.', attachments: [], ...overrides,
+  });
+  const retryContext = {
+    area: 'playbook-step' as const, threadId: 'thread-1', userId: ASSIGNEE,
+    commandId: TURN, targetRunId: 'failed-run', thread: {} as never,
+  };
+  const failedRun = { threadId: 'thread-1', snapshot: { playbookAgentPolicy: { schemaVersion: 1 } } };
+
+  beforeEach(() => {
+    isFeatureEnabled.mockResolvedValue(true);
+    selectRows.mockResolvedValue([openRow(blankDraft())]);
+    admitInteractiveTurn.mockResolvedValue({ turnId: TURN, runId: 'v2-run-1', status: 'queued', interactiveClass: 'agentic' });
+  });
+
+  it('registers the hooks for the area', () => {
+    expect(getAreaHooks('playbook-step')).toBe(playbookStepAreaHooks);
+  });
+
+  it('runs a promoted steer as a step turn with the frozen Skill and policy, claimed on the step', async () => {
+    await expect(send()).resolves.toEqual({ runId: 'v2-run-1' });
+
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(expect.objectContaining({
+      turnId: TURN,
+      workflowClass: 'playbook-step',
+      promptOverride: promptWithProposalInstruction('Only the user-facing changes.'),
+      frozenSkillOverride: expect.objectContaining({ path: SKILL_PATH }),
+      playbookAgentPolicy: expect.anything(),
+    }));
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ agentRunId: 'v2-run-1' }));
+  });
+
+  it('refuses a sender who is not the assignee, or a thread no open step waits on', async () => {
+    const readOnly = { rejectReason: 'You have read-only access to this chat' };
+    await expect(send({ userId: 'someone-else' })).resolves.toEqual(readOnly);
+    selectRows.mockResolvedValue([]);
+    await expect(send()).resolves.toEqual(readOnly);
+    expect(admitInteractiveTurn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a message while another turn runs', async () => {
+    selectRows
+      .mockResolvedValueOnce([openRow(blankDraft())])
+      .mockResolvedValueOnce([openRow(blankDraft(), { agentRunId: 'other-run' })])
+      .mockResolvedValueOnce([{ clientTurnId: 'another-command' }]);
+    await expect(send()).resolves.toEqual({ rejectReason: 'Wait for this reply to finish' });
+
+    admitInteractiveTurn.mockRejectedValue(Object.assign(new Error('busy'), { code: 'THREAD_ACTIVE_TURN' }));
+    await expect(send()).resolves.toEqual({ rejectReason: 'Wait for this reply to finish' });
+  });
+
+  it('records a run that already ended, then sends the message', async () => {
+    const held = openRow(blankDraft(), { agentRunId: 'v2-run-0' });
+    selectRows
+      .mockResolvedValueOnce([held])
+      .mockResolvedValueOnce([held])
+      .mockResolvedValueOnce([{ clientTurnId: 'another-command', status: 'completed' }])
+      .mockResolvedValueOnce([held]);
+    readInteractiveRunReply.mockResolvedValue({ text: 'Which release?' });
+
+    await expect(send()).resolves.toEqual({ runId: 'v2-run-1' });
+
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({
+      agentRunId: null, outputInline: expect.objectContaining({ turnCount: 1 }),
+    }));
+    expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ agentRunId: 'v2-run-1' }));
+  });
+
+  it('refuses the message when the ended run cannot be recorded yet', async () => {
+    const held = openRow(blankDraft({ handoffToGate: 'approve' }), { agentRunId: 'v2-run-0' });
+    selectRows
+      .mockResolvedValueOnce([held])
+      .mockResolvedValueOnce([held])
+      .mockResolvedValueOnce([{ clientTurnId: 'another-command', status: 'completed' }])
+      .mockResolvedValueOnce([held]);
+    readV2ScorecardFiles.mockResolvedValue({ scorecard: null, reportMd: null });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await expect(send()).resolves.toEqual({ rejectReason: 'Wait for this reply to finish' });
+
+    expect(admitInteractiveTurn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('returns the same run when one command is delivered twice', async () => {
+    selectRows
+      .mockResolvedValueOnce([openRow(blankDraft())])
+      .mockResolvedValueOnce([openRow(blankDraft(), { agentRunId: 'v2-run-1' })])
+      .mockResolvedValueOnce([{ clientTurnId: TURN }]);
+
+    await expect(send()).resolves.toEqual({ runId: 'v2-run-1' });
+    expect(admitInteractiveTurn).not.toHaveBeenCalled();
+  });
+
+  it('cancels the run and refuses the command when the step cannot be claimed', async () => {
+    updateReturning.mockReturnValueOnce([]).mockReturnValueOnce([{ id: 'v2-run-1' }]);
+
+    await expect(send()).resolves.toEqual({ rejectReason: 'Wait for this reply to finish' });
+
+    expect(updateSet).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cancelRequested: true, cancelState: 'requested' }),
+    );
+  });
+
+  it('throws an unknown error again, so the handler records it', async () => {
+    admitInteractiveTurn.mockRejectedValue(new Error('queue down'));
+    await expect(send()).rejects.toThrow('queue down');
+  });
+
+  it('refuses a summary, which would start a run the step cannot record', () => {
+    expect(playbookStepAreaHooks.beforeSummarize!(retryContext)).toEqual({
+      rejectReason: 'Could not summarize this conversation',
+    });
+  });
+
+  it('claims the step before a retry and frees it when the retry does not start', async () => {
+    selectRows.mockResolvedValueOnce([openRow(blankDraft())]).mockResolvedValueOnce([failedRun]);
+
+    const result = await playbookStepAreaHooks.beforeRetry!(retryContext);
+    expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ agentRunId: 'failed-run' }));
+
+    await (result as { onRetryFailed: (error: unknown) => Promise<void> }).onRetryFailed(new Error('no'));
+    expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ agentRunId: null }));
+  });
+
+  it.each([
+    ['another user', { userId: 'someone-else' }, {}, failedRun, 'You have read-only access to this chat'],
+    ['a step with a running turn', {}, { agentRunId: 'other-run' }, failedRun, 'Wait for this reply to finish'],
+    ['a run of another thread', {}, {}, { ...failedRun, threadId: 'thread-9' }, 'Did not reach the agent'],
+    ['a run without a step policy', {}, {}, { ...failedRun, snapshot: {} }, 'Did not reach the agent'],
+  ])('refuses a retry for %s and claims nothing', async (_name, command, row, run, rejectReason) => {
+    selectRows.mockResolvedValueOnce([openRow(blankDraft(), row)]).mockResolvedValueOnce([run]);
+
+    await expect(playbookStepAreaHooks.beforeRetry!({ ...retryContext, ...command })).resolves.toEqual({ rejectReason });
+    expect(updateSet).not.toHaveBeenCalled();
+  });
+
+  it('refuses a retry from an assignee who lost the permission', async () => {
+    getUserPermissions.mockResolvedValue(new Set());
+    await expect(playbookStepAreaHooks.beforeRetry!(retryContext)).resolves.toEqual({
+      rejectReason: 'You have read-only access to this chat',
+    });
+  });
+
+  it('cancels a started retry when the step moved in the meantime', async () => {
+    selectRows.mockResolvedValue([]);
+
+    await playbookStepAreaHooks.afterRetryAccepted!({ ...retryContext, runId: 'failed-run', retried: {} as never });
+
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({ cancelRequested: true }));
+  });
+
+  it('takes a new message after a stopped turn', async () => {
+    selectRows.mockResolvedValueOnce([{ outputInline: blankDraft(), resumeToken: 'thread-1' }]);
+    await recordInteractiveTurnFinished({
+      stepRunId: 'step-run-1', agentRunId: 'v2-run-0', failedReason: 'Agent run v2-run-0 ended as cancelled.',
+    });
+    expect(updateSet).toHaveBeenLastCalledWith(expect.objectContaining({ agentRunId: null }));
+
+    await expect(send()).resolves.toEqual({ runId: 'v2-run-1' });
+  });
+});
+
+describe('composer settings', () => {
+  const settings = (stepInput: unknown, viewerUserId = ASSIGNEE) => interactiveChatSettings({
+    project: PROJECT, stepInput, assigneeUserId: ASSIGNEE, viewerUserId,
+  });
+
+  it('locks the author\'s model and reports the V2 flag of the assignee', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    await expect(settings({ model: 'author-model' }, 'viewer-2')).resolves.toEqual({
+      model: 'author-model', modelLocked: true, attachmentsSupported: true, viewerCanSend: false,
+    });
+    expect(isFeatureEnabled).toHaveBeenCalledWith('ai-runs-v2-transport', { userId: ASSIGNEE, project: PROJECT });
+  });
+
+  it('gives the project default and an open choice when the author set no model', async () => {
+    await expect(settings(null)).resolves.toEqual({
+      model: 'skill-default', modelLocked: false, attachmentsSupported: false, viewerCanSend: true,
+    });
   });
 });
 
@@ -724,6 +1031,37 @@ describe('a finished turn', () => {
     await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).rejects.toThrow(/not available yet/);
     expect(updateSet).not.toHaveBeenCalled();
     expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('frees the step after an interactive run, which never writes a reply artifact', async () => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ handoffToGate: 'approve' }) }]);
+    readInteractiveRunReply.mockResolvedValue({ text: 'What would you like to build?' });
+    readV2ScorecardFiles.mockResolvedValue({ scorecard: null, reportMd: null });
+
+    await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).resolves.toBe('recorded');
+
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({
+      agentRunId: null,
+      outputInline: expect.objectContaining({ turnCount: 1, lastTurnError: null }),
+    }));
+    // The runtime already wrote the reply to the thread.
+    expect(insertMessage).not.toHaveBeenCalled();
+  });
+
+  it('frees the step with an error when an interactive run sent no reply', async () => {
+    selectRows.mockResolvedValue([{ outputInline: blankDraft({ handoffToGate: 'approve' }) }]);
+    readInteractiveRunReply.mockResolvedValue({ text: null });
+    getThread.mockResolvedValue({ messages: [
+      { role: 'agent', text: 'Old draft.\nREADY FOR APPROVAL' }, { role: 'user', text: 'Revise this.' },
+    ] });
+
+    await expect(recordInteractiveTurnFinished({ stepRunId: 's1', agentRunId: 'turn1' })).resolves.toBe('recorded');
+
+    expect(resumeStepRun).not.toHaveBeenCalled();
+    expect(updateSet).toHaveBeenCalledWith(expect.objectContaining({
+      agentRunId: null,
+      outputInline: expect.objectContaining({ lastTurnError: expect.stringContaining('without sending a reply') }),
+    }));
   });
 
   it('falls back to the thread when the artifact cannot be read', async () => {
@@ -964,6 +1302,21 @@ describe('the assignee decides', () => {
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(enqueue.mock.calls[0][0].snapshot.prompt).toContain('Use the 1.13 release.');
     expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('sends the files and the picked model with the feedback', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    admitInteractiveTurn.mockResolvedValue({ turnId: 'turn-1', runId: 'v2-run-1', status: 'queued', interactiveClass: 'agentic' });
+    selectRows.mockResolvedValue([openRow(blankDraft({ proposalText: 'Draft one', proposalOk: true }))]);
+
+    await decideInteractiveProposal({
+      runId: 'run-1', stepRunId: 'step-run-1', userId: ASSIGNEE, decision: 'rejected',
+      feedback: 'Use this scope.', attachments: [FILE], model: 'picked-model',
+    });
+
+    expect(admitInteractiveTurn).toHaveBeenCalledWith(expect.objectContaining({
+      text: 'Use this scope.', attachments: [FILE], modelOverride: 'picked-model',
+    }));
   });
 
   it('refuses a rejection with no feedback, and leaves the proposal alone', async () => {

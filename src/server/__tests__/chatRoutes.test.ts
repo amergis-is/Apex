@@ -1783,6 +1783,30 @@ describe('POST /api/chat/threads/:id/runs/:runId/retry', () => {
     expect(mockDurableRetry).not.toHaveBeenCalled();
   });
 
+  it('refuses a direct message and a direct retry on a Playbook step chat', async () => {
+    mockResolveThreadAccess.mockResolvedValue({
+      thread: { ...idleThread, harnessArea: 'playbook-step', harnessVersion: 1 },
+      access: 'owner',
+    });
+    const refused = {
+      error: 'This chat belongs to a Playbook step. Send the message from the Playbook run.',
+      code: 'PLAYBOOK_STEP_THREAD',
+    };
+
+    const message = await request(buildApp())
+      .post(`/api/chat/threads/${threadId}/messages`)
+      .send({ text: 'hello', turnId });
+    const retry = await request(buildApp()).post(
+      `/api/chat/threads/${threadId}/runs/${runId}/retry`,
+    );
+
+    expect(message.status).toBe(409);
+    expect(message.body).toEqual(refused);
+    expect(retry.status).toBe(409);
+    expect(retry.body).toEqual(refused);
+    expect(mockDurableRetry).not.toHaveBeenCalled();
+  });
+
   it('returns 404 for a malformed run id', async () => {
     const response = await request(buildApp()).post(
       `/api/chat/threads/${threadId}/runs/not-a-uuid/retry`,

@@ -171,6 +171,7 @@ describe('chatHarnessCommandHandler + areaHooks integration', () => {
         interactiveClass: 'agentic',
       });
     const cancelRun = opts.cancelRun ?? jest.fn().mockResolvedValue(undefined);
+    const resolveToolGrant = jest.fn(async () => ({ ok: true as const, toolGrant: null }));
 
     const handler = createChatHarnessCommandHandler({
       repository: makeInMemoryRepo(),
@@ -183,7 +184,7 @@ describe('chatHarnessCommandHandler + areaHooks integration', () => {
       getUserPermissions: async () =>
         new Set([getAreaProfile(area).permission, 'brainstorm:create']),
       resolveAreaProfile: async () => makeResolvedProfile(area),
-      resolveToolGrant: async () => ({ ok: true, toolGrant: null }),
+      resolveToolGrant,
       getThreadRunState: async () =>
         opts.runState ?? { activeRunId: null, hasQueuedTurn: false },
       admitTurn,
@@ -196,7 +197,7 @@ describe('chatHarnessCommandHandler + areaHooks integration', () => {
       trackEvent: jest.fn(),
     });
 
-    return { handler, admitTurn, retryTurn, cancelRun };
+    return { handler, admitTurn, retryTurn, cancelRun, resolveToolGrant };
   };
 
   it('enriches send admission with beforeSend overrides and calls afterSendAccepted', async () => {
@@ -420,5 +421,80 @@ describe('chatHarnessCommandHandler + areaHooks integration', () => {
         fromSteerFollowUp: true,
       }),
     );
+  });
+
+  describe('an area that admits its own turns', () => {
+    const command = (kind: 'send' | 'steer') => ({
+      userId: 'user-1',
+      threadId: THREAD_ID,
+      transport: 'http' as const,
+      body: { kind, commandId: CMD_ID, text: 'Use the short form' },
+    });
+
+    it.each([
+      ['send', 'accepted', null],
+      ['steer', 'queued', 'Turn had finished, sent as a new message'],
+    ] as const)('admits a %s through admitSend and never through the generic path', async (kind, status, reason) => {
+      const admitSend = jest.fn().mockResolvedValue({ runId: RUN_ID });
+      const { handler, admitTurn, resolveToolGrant } = buildHandler({
+        area: 'playbook-step',
+        hooks: { admitSend },
+      });
+
+      const receipt = await handler.handle(command(kind));
+
+      expect(receipt).toMatchObject({ commandId: CMD_ID, status, runId: RUN_ID });
+      expect(receipt.reason ?? null).toBe(reason);
+      expect(admitSend).toHaveBeenCalledWith(
+        expect.objectContaining({
+          area: 'playbook-step',
+          threadId: THREAD_ID,
+          userId: 'user-1',
+          commandId: CMD_ID,
+          text: 'Use the short form',
+        }),
+      );
+      expect(admitTurn).not.toHaveBeenCalled();
+      expect(resolveToolGrant).not.toHaveBeenCalled();
+    });
+
+    it.each(['send', 'steer'] as const)('rejects a %s with the reason admitSend gives', async (kind) => {
+      const { handler, admitTurn } = buildHandler({
+        area: 'playbook-step',
+        hooks: {
+          admitSend: async () => ({ rejectReason: 'You have read-only access to this chat' }),
+        },
+      });
+
+      const receipt = await handler.handle(command(kind));
+
+      expect(receipt).toMatchObject({
+        status: 'rejected',
+        reason: 'You have read-only access to this chat',
+      });
+      expect(admitTurn).not.toHaveBeenCalled();
+    });
+
+    it('rejects a summarize through beforeSummarize and starts no run', async () => {
+      const { handler, admitTurn } = buildHandler({
+        area: 'playbook-step',
+        hooks: {
+          beforeSummarize: () => ({ rejectReason: 'Could not summarize this conversation' }),
+        },
+      });
+
+      const receipt = await handler.handle({
+        userId: 'user-1',
+        threadId: THREAD_ID,
+        transport: 'http',
+        body: { kind: 'summarize', commandId: CMD_ID },
+      });
+
+      expect(receipt).toMatchObject({
+        status: 'rejected',
+        reason: 'Could not summarize this conversation',
+      });
+      expect(admitTurn).not.toHaveBeenCalled();
+    });
   });
 });

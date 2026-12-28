@@ -386,6 +386,7 @@ describe('TBI-006 DoD-2: state frame, snapshot, context refs, and recreate reaso
       'build-intake',
       'work-item',
       'my-work-item',
+      'playbook-step',
     ]);
     for (const kind of HARNESS_CONTEXT_KINDS) {
       expect(isHarnessContextKind(kind)).toBe(true);
@@ -461,8 +462,9 @@ describe('TBI-006 DoD-3: twelve area ids and general AgentActivityItem', () => {
       'build-intake',
       'standup-participant',
       'my-work-item',
+      'playbook-step',
     ]);
-    expect(HARNESS_AREA_IDS).toHaveLength(13);
+    expect(HARNESS_AREA_IDS).toHaveLength(14);
     expect((HARNESS_AREA_IDS as readonly string[]).includes('ui-lab')).toBe(false);
 
     for (const area of HARNESS_AREA_IDS) {

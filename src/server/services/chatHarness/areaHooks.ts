@@ -100,7 +100,40 @@ export interface HarnessAfterCancelAcceptedContext {
   readonly thread: ChatThread;
 }
 
+export interface HarnessAdmitSendContext {
+  readonly area: HarnessAreaId;
+  readonly threadId: string;
+  readonly userId: string;
+  readonly commandId: string;
+  readonly text: string;
+  readonly model?: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}
+
+export type HarnessAdmitSendResult =
+  | { readonly rejectReason: HarnessReceiptReason }
+  | { readonly rejectReason?: undefined; readonly runId: string };
+
+export interface HarnessBeforeSummarizeContext {
+  readonly area: HarnessAreaId;
+  readonly threadId: string;
+  readonly userId: string;
+  readonly commandId: string;
+}
+
 export interface ChatHarnessAreaHooks {
+  /**
+   * Admit the turn through the area's own path instead of the generic one. Use it when the area
+   * must record every run it starts. It covers a direct send, a steer promoted to a send, and a
+   * stale steer found by maintenance. `beforeSend` and `afterSendAccepted` do not run with it.
+   */
+  readonly admitSend?: (
+    ctx: HarnessAdmitSendContext,
+  ) => Promise<HarnessAdmitSendResult>;
+  /** Reject a summarize command before it starts a run. */
+  readonly beforeSummarize?: (
+    ctx: HarnessBeforeSummarizeContext,
+  ) => { readonly rejectReason: HarnessReceiptReason } | void;
   /** Enrich turn context, validate domain preconditions, or open domain state before admission. */
   readonly beforeSend?: (
     ctx: HarnessBeforeSendContext,

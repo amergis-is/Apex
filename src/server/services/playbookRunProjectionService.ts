@@ -16,6 +16,7 @@
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { playbookRuns } from '../db/schema';
+import { getDisplayNamesByIds } from './diagramRepository';
 import { suspendReasonForStep } from './playbookSteps/registry';
 import { listPendingGateRows } from './playbookGateService';
 import type {
@@ -179,9 +180,12 @@ export async function getRun(project: string, runId: string): Promise<PlaybookRu
       return title ? { ...step, title } : step;
     })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const summary = toSummary(run);
+  const names = await getDisplayNamesByIds([summary.initiatorUserId]);
 
   return {
-    ...toSummary(run),
+    ...summary,
+    initiatorName: names.get(summary.initiatorUserId) ?? null,
     steps,
     currentStepId: currentStep(steps)?.stepId ?? null,
     suspension: suspensionOf(steps),

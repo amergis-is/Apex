@@ -13,7 +13,9 @@ import type {
 } from '../../shared/types/playbook';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { getThread } from './chatAgentService';
+import { getDisplayNamesByIds } from './diagramRepository';
 import { getRun } from './playbookRunProjectionService';
+import { interactiveChatSettings } from './playbookSteps/agentTaskChat';
 import { threadConversation } from './playbookSteps/agentTaskConversation';
 
 const MAX_ENTRIES = 300;
@@ -192,6 +194,7 @@ export async function getPlaybookStepActivity(input: {
   project: string;
   runId: string;
   stepRunId: string;
+  viewerUserId: string;
 }): Promise<PlaybookStepActivity | null> {
   const run = await getRun(input.project, input.runId);
   const step = run?.steps.find((candidate) => candidate.id === input.stepRunId);
@@ -207,9 +210,20 @@ export async function getPlaybookStepActivity(input: {
 
   // An interactive Agent task keeps one thread across turns and clears agentRunId between them,
   // so its chat and its log come from the thread and from every turn that ran on it.
-  const chatThreadId = isInteractiveTaskDraft(step.outputInline) ? step.outputInline.threadId : null;
-  if (chatThreadId) {
-    activity.threadId = chatThreadId;
+  const draft = isInteractiveTaskDraft(step.outputInline) ? step.outputInline : null;
+  const chatThreadId = draft?.threadId ?? null;
+  if (draft) {
+    activity.threadId = draft.threadId;
+    const [settings, names] = await Promise.all([
+      interactiveChatSettings({
+        project: input.project,
+        stepInput: step.inputInline,
+        assigneeUserId: draft.assigneeUserId,
+        viewerUserId: input.viewerUserId,
+      }),
+      getDisplayNamesByIds([draft.assigneeUserId]),
+    ]);
+    activity.chat = { ...settings, assigneeName: names.get(draft.assigneeUserId) ?? null };
   }
   const chatThread = chatThreadId ? await getThread(chatThreadId) : null;
   if (chatThreadId) {

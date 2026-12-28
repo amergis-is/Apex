@@ -87,6 +87,8 @@ export interface AgentHarnessPanelComposerConfig {
   models?: AgentComposerModelOption[];
   modelsLoading?: boolean;
   onModelChange?: (modelId: string) => void;
+  /** Shows the model but blocks changing it. The text says why. */
+  modelLockedReason?: string;
   trailingActions?: React.ReactNode;
   sendButton?: React.ReactNode;
   before?: React.ReactNode;
@@ -142,6 +144,13 @@ export interface AgentHarnessPanelProps {
   fallbackProgressLabel?: string;
   /** Optional extra className on root. */
   className?: string;
+  /**
+   * `centered` keeps the transcript, proposal and composer in one readable column with no band
+   * behind the composer. Use it when the chat is the main content of a wide pane.
+   */
+  layout?: 'default' | 'centered';
+  /** Lists the files sent with each user message under its text. */
+  showMessageAttachments?: boolean;
   /** Optional choice click handler forwarded to AgentMessage. */
   onChoiceSelect?: (value: string) => void;
   /** Optional message copy / custom class for AgentMessage. */
@@ -186,6 +195,8 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   emptyState,
   fallbackProgressLabel,
   className,
+  layout = 'default',
+  showMessageAttachments = false,
   onChoiceSelect,
   messageClassName,
   isLoading = false,
@@ -200,6 +211,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   const receiptBeforeSteerRef = useRef<HarnessReceiptView | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
+  const centered = layout === 'centered';
   const isControlledDraft = draft !== undefined;
   const currentDraft = isControlledDraft ? draft : internalDraft;
 
@@ -587,6 +599,17 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
             >
               <div className={chatStyles.userBubble}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
+                {showMessageAttachments && item.attachments?.length ? (
+                  <ul
+                    className={styles.messageAttachments}
+                    aria-label="Attached files"
+                    {...{ 'data-testid': `${testIdPrefix}-message-attachments-${item.id}` }}
+                  >
+                    {item.attachments.map((attachment) => (
+                      <li key={attachment.id}>{attachment.name}</li>
+                    ))}
+                  </ul>
+                ) : null}
                 {item.failed ? (
                   <span
                     className={chatStyles.messageFailureBadge}
@@ -667,7 +690,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
 
   return (
     <div
-      className={`${styles.panel} ${className ?? ''}`.trim()}
+      className={`${styles.panel} ${centered ? styles.panelCentered : ''} ${className ?? ''}`.trim()}
       data-harness-area={area}
       {...{ 'data-testid': rootTestId }}
     >
@@ -773,6 +796,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
               ) : null}
 
               <AgentComposer
+                className={centered ? styles.composerCentered : undefined}
                 value={currentDraft}
                 onChange={handleDraftChange}
                 onSend={handleSend}
@@ -800,6 +824,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
                 models={composer?.models}
                 modelsLoading={composer?.modelsLoading}
                 onModelChange={composer?.onModelChange}
+                modelLockedReason={composer?.modelLockedReason}
                 steer={
                   isSteerSupported
                     ? {

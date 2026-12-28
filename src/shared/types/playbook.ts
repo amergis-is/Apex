@@ -366,6 +366,22 @@ export interface PlaybookStepActivity {
   entries: PlaybookStepActivityEntry[];
   /** The chat between the assignee and the agent. Set only for an interactive Agent task. */
   conversation?: PlaybookStepChatMessage[];
+  /** What the composer may offer. Set only for an interactive Agent task. */
+  chat?: PlaybookStepChatSettings;
+}
+
+/** Composer settings for an interactive Agent task, resolved by the server for the current viewer. */
+export interface PlaybookStepChatSettings {
+  /** The model the next turn uses when the viewer does not pick one. */
+  model: string;
+  /** True when the Playbook author set the step's model, so the viewer cannot change it. */
+  modelLocked: boolean;
+  /** False when the step's turns run on a path that cannot carry files to the agent. */
+  attachmentsSupported: boolean;
+  /** True when the viewer is the step's assignee. Everyone else reads the chat. */
+  viewerCanSend: boolean;
+  /** Display name of the assignee, or null when it cannot be resolved. */
+  assigneeName: string | null;
 }
 
 /** One message in an interactive Agent task's chat, oldest first. */
@@ -434,6 +450,8 @@ export interface PlaybookSuspensionDetail {
  * criterion E4 drops every engine table and asserts this is still correct.
  */
 export interface PlaybookRunDetail extends PlaybookRunSummary {
+  /** Display name of the person who started the run, or null when it cannot be resolved. */
+  initiatorName?: string | null;
   steps: PlaybookStepRun[];
   /** The step the run is currently on: the parked one, or the first that has not finished. */
   currentStepId: string | null;

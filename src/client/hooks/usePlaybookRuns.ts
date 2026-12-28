@@ -11,6 +11,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PLAYBOOK_STEP_RUN_OPEN_STATUSES } from '../../shared/types/playbook';
+import type { ChatAttachment } from '../../shared/types/chat';
 import type {
   PlaybookRunDetail,
   PlaybookRunListResult,
@@ -116,30 +117,59 @@ export function usePlaybookGate(
   });
 }
 
+export interface InteractiveAgentTurnInput {
+  message: string;
+  attachments?: ChatAttachment[];
+  /** Sent only when the viewer may choose the model. */
+  model?: string;
+}
+
 export function useInteractiveAgentTurn(project: string, runId: string, stepRunId: string) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, string>({
-    mutationFn: (message) => apiFetch(
+  return useMutation<unknown, PlaybookRunApiError, InteractiveAgentTurnInput>({
+    mutationFn: ({ message, attachments, model }) => apiFetch(
       `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-turn?project=${encodeURIComponent(project)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({
+          message,
+          ...(attachments?.length ? { attachments } : {}),
+          ...(model ? { model } : {}),
+        }),
       },
     ),
-    onSuccess: () => invalidateRunQueries(queryClient, project, runId),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateRunQueries(queryClient, project, runId),
+        queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] }),
+      ]);
+    },
   });
+}
+
+export interface InteractiveAgentDecisionInput {
+  decision: 'approved' | 'rejected';
+  feedback?: string;
+  /** Sent with the feedback of a rejection. */
+  attachments?: ChatAttachment[];
+  model?: string;
 }
 
 export function useInteractiveAgentDecision(project: string, runId: string, stepRunId: string) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, { decision: 'approved' | 'rejected'; feedback?: string }>({
-    mutationFn: ({ decision, feedback }) => apiFetch(
+  return useMutation<unknown, PlaybookRunApiError, InteractiveAgentDecisionInput>({
+    mutationFn: ({ decision, feedback, attachments, model }) => apiFetch(
       `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-decision?project=${encodeURIComponent(project)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, ...(feedback !== undefined ? { feedback } : {}) }),
+        body: JSON.stringify({
+          decision,
+          ...(feedback !== undefined ? { feedback } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+          ...(model ? { model } : {}),
+        }),
       },
     ),
     onSuccess: () => invalidateRunQueries(queryClient, project, runId),
