@@ -76,6 +76,35 @@ export const MAX_SUITE_CASE_INDEX_ENTRIES = 5_000;
 const SUITE_CASE_INDEX_CONCURRENCY = 8;
 const TESTED_BY_FORWARD = 'Microsoft.VSTS.Common.TestedBy-Forward';
 
+const WORK_ITEM_STATE_TYPES = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+  'Production Issue',
+] as const;
+const WORK_ITEM_STATES_CACHE_TTL_MS = 10 * 60 * 1000;
+const workItemStatesCache = new Map<
+  string,
+  { expiresAt: number; statesByType: Record<string, string[]> }
+>();
+const workItemStatesInFlight = new Map<string, Promise<Record<string, string[]>>>();
+
+/** Clears the per-project allowed-states cache. Used by tests. */
+export function resetWorkItemStatesCache(): void {
+  workItemStatesCache.clear();
+  workItemStatesInFlight.clear();
+}
+
+function cloneWorkItemStates(
+  statesByType: Record<string, string[]>,
+): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(statesByType).map(([workItemType, states]) => [workItemType, [...states]]),
+  );
+}
+
 function decodeEntities(text: string): string {
   return text
     .replace(/&nbsp;/gi, ' ')
@@ -522,6 +551,64 @@ export class AzureDevOpsService {
           })),
       };
     });
+  }
+
+  /**
+   * Allowed states for each QA Lab work item type in this project, read live
+   * from Azure DevOps. A type the project does not define (404) is skipped.
+   * Results are cached per project for 10 minutes; failures are not cached.
+   * Concurrent first requests for one project share a single lookup.
+   */
+  async listProjectWorkItemStates(): Promise<Record<string, string[]>> {
+    const cached = workItemStatesCache.get(this.project);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cloneWorkItemStates(cached.statesByType);
+    }
+    const pending = workItemStatesInFlight.get(this.project);
+    if (pending) {
+      return pending.then(cloneWorkItemStates);
+    }
+    const promise = retryWithBackoff(async () => {
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
+      const entries = await Promise.all(
+        WORK_ITEM_STATE_TYPES.map(async (workItemType) => {
+          try {
+            const states = await witApi.getWorkItemTypeStates(this.project, workItemType);
+            const names = (states ?? [])
+              .map((state) => state?.name)
+              .filter((name): name is string => typeof name === 'string' && name.length > 0);
+            return [workItemType, [...new Set(names)]] as const;
+          } catch (error: unknown) {
+            const status =
+              (error as { statusCode?: number; status?: number } | null)?.statusCode ??
+              (error as { status?: number } | null)?.status;
+            if (status === 404) {
+              return null;
+            }
+            throw error;
+          }
+        }),
+      );
+      const statesByType: Record<string, string[]> = {};
+      for (const entry of entries) {
+        if (entry) {
+          statesByType[entry[0]] = [...entry[1]];
+        }
+      }
+      workItemStatesCache.set(this.project, {
+        expiresAt: Date.now() + WORK_ITEM_STATES_CACHE_TTL_MS,
+        statesByType,
+      });
+      return statesByType;
+    });
+    workItemStatesInFlight.set(this.project, promise);
+    try {
+      return cloneWorkItemStates(await promise);
+    } finally {
+      if (workItemStatesInFlight.get(this.project) === promise) {
+        workItemStatesInFlight.delete(this.project);
+      }
+    }
   }
 
   async getWorkItems(from?: string, to?: string): Promise<WorkItem[]> {

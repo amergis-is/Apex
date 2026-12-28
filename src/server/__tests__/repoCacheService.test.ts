@@ -38,6 +38,7 @@ import {
   getRepoCacheDir,
   isRepoCacheDir,
   readRemoteBranchTip,
+  readRemoteDefaultBranchTip,
   repairRepoCache,
   resolveGitRemote,
 } from '../services/repoCacheService';
@@ -563,6 +564,19 @@ describe('repoCacheService', () => {
     );
     expect(args).not.toContain('fetch');
     expect(args).not.toContain('clone');
+  });
+
+  it('reads the default branch name and tip from the remote', async () => {
+    const sha = 'd'.repeat(40);
+    const repository = { provider: 'ado' as const, project: 'MaxView', repo: 'MaxView' };
+    mockGit.mockResolvedValueOnce(`ref: refs/heads/development\tHEAD\n${sha}\tHEAD\n`);
+    await expect(readRemoteDefaultBranchTip(repository)).resolves.toEqual({
+      branch: 'development',
+      sha,
+    });
+
+    mockGit.mockResolvedValueOnce('');
+    await expect(readRemoteDefaultBranchTip(repository)).resolves.toBeNull();
   });
 
   it('fetches only the pinned SHA into an existing mirror', async () => {
