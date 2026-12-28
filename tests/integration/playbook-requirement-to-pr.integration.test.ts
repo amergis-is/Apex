@@ -12,6 +12,7 @@ jest.mock('../../src/server/services/chatAgentService', () => ({
   createThread: async () => ({ id: randomUUID(), workspaceDir: 'mock-cursor-workspace' }),
   getThread: async (id: string) => ({ messages: [{ role: 'agent', text: replies.get(id) ?? '' }] }),
   hydrateThread: async () => undefined,
+  ensureThreadHarnessArea: async () => undefined,
   isOutputWorkspaceReadable: () => true,
   readOutputValidationScorecard: () => null,
   readOutputValidationScorecardMd: () => null,
