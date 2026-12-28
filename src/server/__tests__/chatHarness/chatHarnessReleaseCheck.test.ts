@@ -48,6 +48,7 @@ interface BaselineTimingCell {
 }
 
 interface BaselineAreaEntry {
+  status?: string;
   targets: Record<string, BaselineTimingCell | Record<string, unknown>>;
 }
 
@@ -458,6 +459,63 @@ describe('scripts/chat-harness-release-check (S11 / PBI-019 VT-33..VT-37)', () =
       ),
     ).toBe(true);
     expect(result.report).toMatch(/prd-assistant[\s\S]*longest_silent_gap[\s\S]*MISSING BASELINE/);
+  });
+
+  describe('area marked "not recorded yet"', () => {
+    function evaluateWith(
+      changeCi: (ci: CiGateInput) => void = () => undefined,
+      changeBaseline: (baseline: BaselineDocument) => void = () => undefined,
+    ): ReleaseCheckResult {
+      const baseline = loadCheckedInBaseline();
+      baseline.areas['playbook-step'] = { status: 'not recorded yet' } as BaselineAreaEntry;
+      changeBaseline(baseline);
+      const ci = makePassingCiInput();
+      changeCi(ci);
+      return loadReleaseCheckModule().evaluateChatHarnessReleaseCheck({
+        baseline,
+        ci,
+        production: makePassingProdInput(),
+      });
+    }
+
+    it('passes with a flag that names the area', () => {
+      const result = evaluateWith();
+
+      expect(result.ok).toBe(true);
+      expect(result.failures).toEqual([]);
+      expect(result.flags.join('\n')).toMatch(/playbook-step: baseline not recorded yet/);
+      expect(result.report).toMatch(/playbook-step[^\n]*NOT RECORDED YET/);
+    });
+
+    it('still fails on a fixed timing threshold, the contract, and message integrity', () => {
+      const result = evaluateWith((ci) => {
+        const area = ci.areas['playbook-step']!;
+        area.timingsMs.longest_silent_gap = 2_450;
+        area.contractPassed = false;
+        area.noLostOrDoubledMessages = false;
+      });
+
+      expect(result.ok).toBe(false);
+      expect(
+        result.failures.filter((f) => f.area === 'playbook-step').map((f) => f.code).sort(),
+      ).toEqual(['CONTRACT_FAILED', 'MESSAGE_INTEGRITY_FAILED', 'TIMING_TARGET_EXCEEDED']);
+    });
+
+    it('still fails when the area has no baseline entry or an unrecognized status', () => {
+      const removed = evaluateWith(undefined, (baseline) => {
+        delete baseline.areas['playbook-step'];
+      });
+      const misspelled = evaluateWith(undefined, (baseline) => {
+        baseline.areas['playbook-step'].status = 'pending';
+      });
+
+      for (const result of [removed, misspelled]) {
+        expect(result.ok).toBe(false);
+        expect(
+          result.failures.some((f) => f.area === 'playbook-step' && f.code === 'MISSING_BASELINE'),
+        ).toBe(true);
+      }
+    });
   });
 
   it('BR-007 / PBI-019 NFR: report and outputs never include message, prompt, steer, or summary text', () => {
