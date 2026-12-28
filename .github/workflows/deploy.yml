@@ -199,6 +199,7 @@ jobs:
 
       - name: Configure staging slot settings
         env:
+          CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY: ${{ secrets.CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY }}
           STAGING_REDIRECT_URL: https://${{ env.APP_SERVICE_NAME }}-${{ env.SLOT_NAME }}.azurewebsites.net/auth/callback
         run: |
           # Resolve either Azure Managed Redis (new environments) or legacy
@@ -238,6 +239,15 @@ jobs:
             echo "Interactive live bus: Redis was not resolved; preserving existing REDIS_* settings."
           fi
 
+          # Write the Playbook key only when the secret exists, so a deploy
+          # without it keeps the value already set on the app.
+          PLAYBOOK_KEY_SETTINGS=()
+          if [ -n "$CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY" ]; then
+            PLAYBOOK_KEY_SETTINGS=("CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY=$CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY")
+          else
+            echo "CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY secret is not set; keeping the app's current value."
+          fi
+
           az webapp config appsettings set \
             --name ${{ env.APP_SERVICE_NAME }} \
             --resource-group ${{ env.RESOURCE_GROUP_NAME }} \
@@ -265,7 +275,7 @@ jobs:
               SESSION_SECRET="${{ secrets.SESSION_SECRET }}" \
               CURSOR_API_KEY="${{ secrets.CURSOR_API_KEY }}" \
               CURSOR_USER_LEVEL_API_KEY="${{ secrets.CURSOR_USER_LEVEL_API_KEY }}" \
-              CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY="${{ secrets.CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY }}" \
+              "${PLAYBOOK_KEY_SETTINGS[@]}" \
               CURSOR_TEAM_API_KEY="${{ secrets.CURSOR_TEAM_API_KEY }}" \
               AGENT_RUN_HARD_LIMIT_MS="${{ secrets.AGENT_RUN_HARD_LIMIT_MS }}" \
               PORT=8080 \
