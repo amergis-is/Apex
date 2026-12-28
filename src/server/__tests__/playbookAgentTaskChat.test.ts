@@ -95,9 +95,12 @@ const createNotification = jest.fn();
 jest.mock('../services/notificationService', () => ({
   createNotification: (...a: unknown[]) => createNotification(...a),
 }));
-// Each finished turn is posted to the assignee's Teams chat. Only the call is checked here.
+// A step reaches Teams only through `createNotification`. These mocks prove it sends nothing else.
+const sendTeamsText = jest.fn().mockResolvedValue('sent');
+const sendTeamsProposal = jest.fn().mockResolvedValue('sent');
 jest.mock('../services/teamsBotService', () => ({
-  sendTeamsText: jest.fn().mockResolvedValue('sent'),
+  sendTeamsText: (...a: unknown[]) => sendTeamsText(...a),
+  sendTeamsProposal: (...a: unknown[]) => sendTeamsProposal(...a),
 }));
 
 const SKILL_PATH = 'foundation-skills/foundation/review-with-me/SKILL.md';
@@ -955,6 +958,29 @@ describe('a finished turn', () => {
       }),
     );
     expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a question', 'Which release do you mean?', undefined],
+    ['a proposal', 'The cause is a stale cache.\nREADY FOR APPROVAL', undefined],
+    ['a failed turn', '', 'The agent stopped.'],
+  ])('does not post %s to Teams', async (_name, text, failedReason) => {
+    selectRows.mockResolvedValue([{
+      outputInline: blankDraft(), resumeToken: 'thread-1', runId: 'run-1', project: 'Apex',
+    }]);
+    getThread.mockResolvedValue(agentReply(text));
+
+    await expect(recordInteractiveTurnFinished({
+      stepRunId: 'step-run-1',
+      agentRunId: 'turn-run-1',
+      threadId: 'thread-1',
+      ...(failedReason ? { failedReason } : {}),
+    })).resolves.toBe('recorded');
+    // A post would run after the turn is recorded, so let pending work finish first.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(sendTeamsText).not.toHaveBeenCalled();
+    expect(sendTeamsProposal).not.toHaveBeenCalled();
   });
 
   it('takes the reply of a V2 turn from its artifact and copies it into the thread', async () => {
