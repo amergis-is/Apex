@@ -19,6 +19,7 @@ import {
   type ChatHarnessConnectionHandlers,
   type ChatHarnessConnectionOptions,
 } from './connection';
+import { createDesktopConnectionOverrides } from '../utils/desktopHomeChatBridge';
 import { createChatHarnessStore, type ChatHarnessStore } from './store';
 import {
   CHAT_HARNESS_TIMING_EVENT,
@@ -281,6 +282,11 @@ export function createChatRuntime(
     }, receipt.autoDismissMs);
   };
 
+  const desktopOverrides =
+    !deps.webSocketFactory && !deps.fetchImpl
+      ? createDesktopConnectionOverrides()
+      : {};
+
   const connection = createChatHarnessConnection(
     threadId,
     {
@@ -448,8 +454,8 @@ export function createChatRuntime(
     },
     {
       lastEventId: deps.lastEventId,
-      webSocketFactory: deps.webSocketFactory,
-      fetchImpl: deps.fetchImpl,
+      webSocketFactory: deps.webSocketFactory ?? desktopOverrides.webSocketFactory,
+      fetchImpl: deps.fetchImpl ?? desktopOverrides.fetchImpl,
       firstRetryDelayMs: deps.firstRetryDelayMs,
       backoffBaseMs: deps.backoffBaseMs,
       backoffMaxMs: deps.backoffMaxMs,
