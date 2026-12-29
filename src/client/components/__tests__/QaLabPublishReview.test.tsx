@@ -171,6 +171,40 @@ describe('QaLabPublishReview', () => {
     });
   });
 
+  it('uses a new requirement suite in an existing plan instead of preselecting the plan root', () => {
+    const onPublish = jest.fn();
+    const key = '15 create, save, submit timesheet|';
+    render(
+      <QaLabPublishReview
+        suiteId="suite-1"
+        cases={[{ id: 'TC-8', title: 'Submit a timesheet', proposedTestPlan: '15 Create, Save, Submit Timesheet' }]}
+        newPlacements={[{
+          key,
+          testPlan: '15 Create, Save, Submit Timesheet',
+          createPlan: false,
+          suiteType: 'requirement',
+          reason: 'No requirement suite for this PBI',
+        }]}
+        requireSuite
+        isPublishing={false}
+        onCancel={jest.fn()}
+        onPublish={onPublish}
+      />,
+    );
+
+    const confirm = screen.getByTestId('qa-lab-publish-review-confirm');
+    expect(screen.getByText('No requirement suite for this PBI')).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('qa-lab-publish-review-create-0'));
+    fireEvent.click(confirm);
+
+    expect(onPublish).toHaveBeenCalledWith({}, [], {
+      newPlacements: [{ key, testPlan: '15 Create, Save, Submit Timesheet', createPlan: false, suiteType: 'requirement' }],
+      newPlacementSelections: { 'TC-8': key },
+    });
+  });
+
   it('marks a chosen requirement suite so publish does not add the case to it', () => {
     jest.mocked(useAdoTestPlanOptions).mockReturnValue({
       data: { plans: [{ id: 20, name: 'Delete User - Functional Testing', suites: [{ id: 200, path: '' }, { id: 201, path: '40249 : Add Delete User Button', requirementId: 40249 }] }] },

@@ -157,7 +157,10 @@ export const QaLabPublishReview: React.FC<QaLabPublishReviewProps> = ({
   const proposed = useMemo(
     () => Object.fromEntries(cases.map((entry) => {
       const match = matchProposal(plans, entry);
-      const proposal = match.suiteId === null ? proposalFor(newPlacements, entry) : undefined;
+      // A case that names no suite matches the plan root, so a new suite proposed for that plan wins.
+      const proposal = match.suiteId === null || !entry.proposedTestSuite
+        ? proposalFor(newPlacements, entry)
+        : undefined;
       return [entry.id, proposal ? { ...EMPTY_ROW, newKey: proposal.key } : match];
     })),
     [plans, cases, newPlacements],
