@@ -179,6 +179,53 @@ describe('VT-10 — the response is the projection, unreshaped', () => {
   });
 });
 
+describe('#360 — Playbook run list filters', () => {
+  it('passes initiated-by-me through to the projection with the signed-in user', async () => {
+    const res = await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'initiated-by-me' });
+
+    expect(res.status).toBe(200);
+    expect(listRuns).toHaveBeenCalledWith(PROJECT, 50, { initiatorUserId: USER_OID });
+  });
+
+  it('returns 401 for initiated-by-me without a session user', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/playbooks', playbooksRouter);
+
+    const res = await request(app)
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'initiated-by-me' });
+
+    expect(res.status).toBe(401);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 for an unknown filter value', async () => {
+    const res = await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'bogus' });
+
+    expect(res.status).toBe(400);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it('requests the project-wide list when no filter is present', async () => {
+    await request(buildApp()).get('/api/playbooks/runs').query({ project: PROJECT });
+
+    expect(listRuns).toHaveBeenLastCalledWith(PROJECT, 50);
+  });
+
+  it('passes assigned-to-me through with assignedToUserId', async () => {
+    await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'assigned-to-me' });
+
+    expect(listRuns).toHaveBeenCalledWith(PROJECT, 50, { assignedToUserId: USER_OID });
+  });
+});
+
 describe('VT-11 — the route module reaches no engine table', () => {
   /*
    * The engine-table half of VT-11 is not asserted here. `playbookEngineBoundary.test.ts` already
