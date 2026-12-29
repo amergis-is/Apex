@@ -11,6 +11,7 @@ import type {
   QaLabCaseReview,
   QaLabCaseRun,
   QaLabCaseRunState,
+  QaLabCaseRunStatus,
   QaLabGenerateRequest,
   QaLabSaveCaseRunRequest,
   QaLabGenerationCandidates,
@@ -356,12 +357,56 @@ export function useCaseRun(suiteId: string, localCaseId: string, enabled: boolea
   });
 }
 
+const runStatusesKey = (suiteId: string | null) => ['qa-lab', 'run-statuses', suiteId] as const;
+
+const runUpdateUrl = (project: string, suiteId: string, localCaseId: string, action: 'pause' | 'resume' | 'new-run') =>
+  `${caseRunUrl(suiteId, localCaseId)}/${action}?project=${encodeURIComponent(project)}`;
+
+/** The run status of every case in the suite, by local case id. */
+export function useSuiteRunStatuses(project: string, suiteId: string | null, enabled: boolean) {
+  return useQuery<{ statuses: QaLabCaseRunStatus[] }, Error, Map<string, QaLabCaseRunStatus>>({
+    queryKey: runStatusesKey(suiteId),
+    queryFn: () => apiFetch(
+      `/api/interviews/ado-test-suites/${suiteId}/run-statuses?project=${encodeURIComponent(project)}`,
+    ),
+    select: statusesByCase,
+    enabled: enabled && !!suiteId,
+    staleTime: 15_000,
+  });
+}
+
+const statusesByCase = ({ statuses }: { statuses: QaLabCaseRunStatus[] }) =>
+  new Map(statuses.map((status) => [status.localCaseId, status]));
+
+/** Opens a case for testing: continues its unfinished run, or returns a finished case to active. */
+export function useStartCaseRun(project: string, suiteId: string, localCaseId: string) {
+  const queryClient = useQueryClient();
+  // The saved run changed on the server, so the panel must load it again before QA can edit.
+  const onSuccess = () => queryClient.resetQueries({ queryKey: caseRunKey(suiteId, localCaseId) });
+  const onSettled = () => {
+    void queryClient.invalidateQueries({ queryKey: runStatusesKey(suiteId) });
+  };
+  const resume = useMutation<QaLabCaseRun, Error, void>({
+    mutationFn: () => apiFetch(runUpdateUrl(project, suiteId, localCaseId, 'resume'), { method: 'POST' }),
+    onSuccess,
+    onSettled,
+  });
+  const startNew = useMutation<void, Error, void>({
+    mutationFn: () => apiFetch(runUpdateUrl(project, suiteId, localCaseId, 'new-run'), { method: 'POST' }),
+    onSuccess,
+    onSettled,
+  });
+  return { resume, startNew };
+}
+
 /** Run mutations for one case; each refreshes the run state when it settles. */
-export function useCaseRunActions(suiteId: string, localCaseId: string) {
+export function useCaseRunActions(project: string, suiteId: string, localCaseId: string) {
   const queryClient = useQueryClient();
   const url = caseRunUrl(suiteId, localCaseId);
+  // Saved results change the row's status, so it is read again with the run.
   const onSettled = () => {
     void queryClient.invalidateQueries({ queryKey: caseRunKey(suiteId, localCaseId) });
+    void queryClient.invalidateQueries({ queryKey: runStatusesKey(suiteId) });
   };
   const save = useMutation<QaLabCaseRun, Error, QaLabSaveCaseRunRequest>({
     mutationFn: (body) => apiFetch(url, {
@@ -396,7 +441,11 @@ export function useCaseRunActions(suiteId: string, localCaseId: string) {
     mutationFn: () => apiFetch(`${url}/publish`, { method: 'POST' }),
     onSettled,
   });
-  return { save, attach, removeAttachment, createBug, publish };
+  const pause = useMutation<QaLabCaseRun, Error, void>({
+    mutationFn: () => apiFetch(runUpdateUrl(project, suiteId, localCaseId, 'pause'), { method: 'POST' }),
+    onSettled,
+  });
+  return { save, attach, removeAttachment, createBug, publish, pause };
 }
 
 const proposalsKey = (threadId: string | null) => ['qa-lab', 'assistant-proposals', threadId] as const;

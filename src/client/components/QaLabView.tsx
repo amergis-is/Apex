@@ -2,14 +2,17 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   DEVELOPER_ONLY_AUTOMATION_TIERS,
   QA_LAB_BUG_PARENT_TYPES,
+  QA_LAB_RUN_STATUS_FLAG,
   type QaAdoSuiteSelection,
   type QaLabCaseComment,
   type QaLabCaseRegeneration,
+  type QaLabCaseRunStatus,
   type QaLabExistingCase,
   type QaLabSuite,
   type QaLabTestCase,
 } from '../../shared/types/qaLab';
 import { useAppShell } from '../hooks/useAppShell';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import {
   useAdoCaseReview,
   useAdoGenerationCandidates,
@@ -20,6 +23,7 @@ import {
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
   useQaLabWorkItemStates,
+  useSuiteRunStatuses,
   useWorkItemTestCases,
 } from '../hooks/useQaLab';
 import { env } from '../config/env';
@@ -30,6 +34,15 @@ import { QaLabCaseRun } from './QaLabCaseRun';
 import { QaLabCaseDiff } from './QaLabCaseDiff';
 import { QaLabCreateBugModal } from './QaLabCreateBugModal';
 import { QaLabGenerationStatus } from './QaLabGenerationStatus';
+import {
+  caseRunStatus,
+  isFinishedRun,
+  QaLabRunAction,
+  QaLabRunError,
+  QaLabRunStatusBadge,
+  runFallbackUrl,
+  type SuiteRunStatuses,
+} from './QaLabRunStatus';
 import {
   QaLabPublishReview,
   type QaLabPublishNewPlacements,
@@ -198,6 +211,7 @@ interface CaseReviewInfo {
   project: string;
   commentsByCase: Map<string, QaLabCaseComment[]>;
   regenerationByCase: Map<string, QaLabCaseRegeneration>;
+  canRunTests: boolean;
 }
 
 /** Why the case matches one already in Azure DevOps, and what a needs-update suggestion changes. */
@@ -246,9 +260,18 @@ interface TestCaseCardProps {
   onToggle: () => void;
   selection: CaseSelection | null;
   review: CaseReviewInfo | null;
+  /** Null while the run status feature is off. */
+  runStatuses: SuiteRunStatuses | null;
 }
 
-const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggle, selection, review }) => {
+const TestCaseCard: React.FC<TestCaseCardProps> = ({
+  testCase,
+  expanded,
+  onToggle,
+  selection,
+  review,
+  runStatuses,
+}) => {
   const traceBits = [
     testCase.acceptanceCriteriaIndex != null ? `AC-${testCase.acceptanceCriteriaIndex + 1}` : null,
     ...testCase.businessRules,
@@ -258,8 +281,13 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
   const openComments = comments.filter((comment) => comment.status === 'open').length;
   const regeneration = review?.regenerationByCase.get(testCase.id) ?? null;
   const isRegenerating = regeneration?.status === 'generating';
-  const canRun = review !== null && isQaCase(testCase);
+  const statusEnabled = runStatuses !== null;
+  const canRun = review !== null && isQaCase(testCase) && (!statusEnabled || review.canRunTests);
+  const runStatus = runStatuses ? caseRunStatus(testCase.id, runStatuses) : null;
   const [runOpen, setRunOpen] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  // An unfinished run opens only through Resume, which loads its results first.
+  const showRunToggle = canRun && (runOpen || runStatus?.status !== 'resume');
 
   return (
     <div
@@ -287,6 +315,10 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
           <span className={styles.caseId}>{testCase.id}</span>
           <span className={styles.caseTitle}>{testCase.title}</span>
           <span className={styles.caseBadges}>
+            {runStatus && (
+              // data-testid-exempt — QaLabRunStatusBadge sets its own
+              <QaLabRunStatusBadge status={runStatus} localCaseId={testCase.id} />
+            )}
             {isPublished && <span className={`${styles.badge} ${styles.badgePublished}`}>Published</span>}
             {testCase.existing && (
               <span
@@ -311,6 +343,19 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
             ▾
           </span>
         </button>
+        {canRun && review && runStatus && !(expanded && runOpen) && (
+          // data-testid-exempt — QaLabRunAction sets its own
+          <QaLabRunAction
+            project={review.project}
+            suiteId={review.suiteId}
+            status={runStatus}
+            onReady={() => {
+              setRunOpen(true);
+              if (!expanded) onToggle();
+            }}
+            onError={setRunError}
+          />
+        )}
         {review && (
           <button
             type="button"
@@ -344,6 +389,10 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
           </button>
         )}
       </div>
+      {runError && (
+        // data-testid-exempt — QaLabRunError sets its own
+        <QaLabRunError message={runError} url={runFallbackUrl(runStatus)} localCaseId={testCase.id} />
+      )}
 
       {expanded && (
         <div className={styles.cardBody}>
@@ -378,7 +427,7 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
                 </>
               )}
             </dl>
-            {canRun && (
+            {showRunToggle && (
               <button
                 type="button"
                 className={`${styles.secondaryBtn} ${styles.runToggle}`}
@@ -386,7 +435,7 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
                 aria-expanded={runOpen}
                 {...{ 'data-testid': `qa-lab-run-${testCase.id}-open` }}
               >
-                {runOpen ? 'Hide test run' : 'Run this test'}
+                {runOpen ? 'Hide test run' : isFinishedRun(runStatus?.status) ? 'View test run' : 'Run this test'}
               </button>
             )}
           </div>
@@ -472,6 +521,8 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
               localCaseId={testCase.id}
               open={runOpen}
               onClose={() => setRunOpen(false)}
+              statusEnabled={statusEnabled}
+              runStatus={runStatus}
             />
           )}
         </div>
@@ -498,6 +549,7 @@ interface SuiteGroupProps {
   onToggleCase: (id: string) => void;
   selection: CaseSelection | null;
   review: CaseReviewInfo | null;
+  runStatuses: SuiteRunStatuses | null;
 }
 
 const ManualCoverage: React.FC<{ suiteId: string; cases: QaLabTestCase[] }> = ({ suiteId, cases }) => {
@@ -540,6 +592,7 @@ const SuiteGroup: React.FC<SuiteGroupProps> = ({
   onToggleCase,
   selection,
   review,
+  runStatuses,
 }) => {
   if (cases.length === 0) return null;
 
@@ -593,6 +646,7 @@ const SuiteGroup: React.FC<SuiteGroupProps> = ({
             onToggle={() => onToggleCase(testCase.id)}
             selection={selection}
             review={review}
+            runStatuses={runStatuses}
           />
         ))}
       </div>
@@ -896,6 +950,26 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     return generation ? { kind: 'prd', prdId: generation.prdId } : null;
   }, [reviewSuiteId, generation]);
   const { data: caseReviewData } = useAdoCaseReview(reviewSuiteId);
+  const runStatusEnabled = useFeatureFlag(QA_LAB_RUN_STATUS_FLAG, project);
+  const statusSuiteId = externalSuite?.id ?? null;
+  const { data: runStatusByCase, isError: isRunStatusError } = useSuiteRunStatuses(project, statusSuiteId, runStatusEnabled);
+  const runStatuses = useMemo<SuiteRunStatuses | null>(() => {
+    // @feature-flag:qa-lab-test-run-status start winner=enabled
+    if (!runStatusEnabled) {
+      // @feature-flag:qa-lab-test-run-status disabled-start
+      return null;
+      // @feature-flag:qa-lab-test-run-status disabled-end
+    }
+    // @feature-flag:qa-lab-test-run-status enabled-start
+    return {
+      byCase: runStatusByCase ?? new Map<string, QaLabCaseRunStatus>(),
+      isLoading: statusSuiteId !== null && !runStatusByCase && !isRunStatusError,
+      isError: isRunStatusError,
+    };
+    // @feature-flag:qa-lab-test-run-status enabled-end
+    // @feature-flag:qa-lab-test-run-status end
+  }, [runStatusEnabled, statusSuiteId, runStatusByCase, isRunStatusError]);
+  const canRunTests = can('interviews:manage');
   const caseReview = useMemo<CaseReviewInfo | null>(() => {
     if (!reviewSuiteId) return null;
     const commentsByCase = new Map<string, QaLabCaseComment[]>();
@@ -907,8 +981,8 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     const regenerationByCase = new Map<string, QaLabCaseRegeneration>(
       (caseReviewData?.regenerations ?? []).map((run) => [run.localCaseId, run]),
     );
-    return { suiteId: reviewSuiteId, project, commentsByCase, regenerationByCase };
-  }, [reviewSuiteId, project, caseReviewData]);
+    return { suiteId: reviewSuiteId, project, commentsByCase, regenerationByCase, canRunTests };
+  }, [reviewSuiteId, project, caseReviewData, canRunTests]);
 
   const adoCandidates = useAdoGenerationCandidates(
     project,
@@ -1741,6 +1815,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
                 onToggleCase={toggleCase}
                 selection={caseSelection}
                 review={caseReview}
+                runStatuses={runStatuses}
               />
             ))}
             </>

@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type {
   QaLabCaseRun as QaLabCaseRunRecord,
+  QaLabCaseRunStatus,
   QaLabRunAttachment,
   QaLabRunOutcome,
   QaLabRunStepResult,
 } from '../../shared/types/qaLab';
 import { caseRunUrl, useCaseRun, useCaseRunActions, useQaLabAssignableUsers } from '../hooks/useQaLab';
+import { isFinishedRun, QaLabRunError, runFallbackUrl } from './QaLabRunStatus';
 import styles from './QaLabCaseRun.module.css';
 
 interface RunForm {
@@ -129,15 +131,26 @@ interface QaLabCaseRunProps {
   localCaseId: string;
   open: boolean;
   onClose: () => void;
+  /** Turns on Pause and Finish, and locks a finished case. */
+  statusEnabled?: boolean;
+  runStatus?: QaLabCaseRunStatus | null;
 }
 
 /**
  * Records a manual run of a case in Apex; the results go to Azure DevOps when the case is published.
  * Stays mounted while closed so unsaved results survive hiding the panel.
  */
-export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, localCaseId, open, onClose }) => {
+export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({
+  project,
+  suiteId,
+  localCaseId,
+  open,
+  onClose,
+  statusEnabled = false,
+  runStatus = null,
+}) => {
   const runQuery = useCaseRun(suiteId, localCaseId, open);
-  const actions = useCaseRunActions(suiteId, localCaseId);
+  const actions = useCaseRunActions(project, suiteId, localCaseId);
   const [form, setForm] = useState(() => formFrom(null));
   const [dirty, setDirty] = useState(false);
   const [confirmingBug, setConfirmingBug] = useState(false);
@@ -159,8 +172,10 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
   }
 
   const busy = actions.save.isPending || actions.attach.isPending || actions.removeAttachment.isPending
-    || actions.createBug.isPending || actions.publish.isPending;
+    || actions.createBug.isPending || actions.publish.isPending || actions.pause.isPending;
+  const runUpdateError = statusEnabled ? (actions.pause.error ?? actions.publish.error) : null;
   const error = [actions.save, actions.attach, actions.removeAttachment, actions.createBug, actions.publish]
+    .filter((mutation) => !runUpdateError || mutation.error !== runUpdateError)
     .find((mutation) => mutation.error)?.error?.message ?? runQuery.error?.message;
 
   const update = (next: { outcome: QaLabRunOutcome | null } | { comment: string }) => {
@@ -217,6 +232,22 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
   const bugs = (draft ?? bugRun)?.bugs ?? [];
   const showCreateBug = canFileBug(bugRun ? formFrom(bugRun) : form);
   const changedSteps = state?.changedSteps ?? [];
+  const canPause = statusEnabled && adoTestCase !== null;
+  // Pass and Fail are final, so results can change only in a new run.
+  const locked = canPause && !draft && !dirty && isFinishedRun(runStatus?.status);
+  const inputsDisabled = busy || locked;
+  // A failed Pause and a failed Finish each clear the other's old message.
+  const pauseRun = () => {
+    actions.publish.reset();
+    void saveThen(async () => {
+      await actions.pause.mutateAsync();
+      onClose();
+    });
+  };
+  const finishRun = () => {
+    if (statusEnabled) actions.pause.reset();
+    void saveThen(() => actions.publish.mutateAsync());
+  };
 
   return (
     <section className={styles.run} {...{ 'data-testid': testId }}>
@@ -243,6 +274,11 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
       {state && !adoTestCase && (
         <p className={styles.note} {...{ 'data-testid': `${testId}-unpublished` }}>
           Results are saved in Apex. They go to Azure DevOps with the case when you publish.
+        </p>
+      )}
+      {locked && (
+        <p className={styles.note} {...{ 'data-testid': `${testId}-finished` }}>
+          This run is finished. To test the case again, start a new run.
         </p>
       )}
       {changedSteps.length > 0 && (
@@ -290,7 +326,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
                         value={result?.outcome ?? null}
                         onChange={(outcome) => updateStep(step.order, { outcome })}
                         data-testid={stepTestId}
-                        disabled={busy}
+                        disabled={inputsDisabled}
                       />
                       <textarea
                         className={styles.comment}
@@ -298,6 +334,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
                         maxLength={4000}
                         placeholder={result?.outcome === 'failed' ? 'What happened instead?' : 'Comment'}
                         value={result?.comment ?? ''}
+                        disabled={locked}
                         onChange={(event) => updateStep(step.order, { comment: event.target.value })}
                         aria-label={`Comment on step ${step.order}`}
                         {...{ 'data-testid': `${stepTestId}-comment` }}
@@ -308,7 +345,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
                         onAdd={attach(step.order)}
                         onRemove={removeAttachment}
                         testId={stepTestId}
-                        disabled={busy}
+                        disabled={inputsDisabled}
                       />
                     </td>
                   </tr>
@@ -324,7 +361,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
                 value={form.outcome}
                 onChange={(outcome) => update({ outcome })}
                 data-testid={`${testId}-case`}
-                disabled={busy}
+                disabled={inputsDisabled}
               />
             </div>
             <textarea
@@ -333,6 +370,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
               maxLength={4000}
               placeholder="Comment on the whole test case"
               value={form.comment}
+              disabled={locked}
               onChange={(event) => update({ comment: event.target.value })}
               aria-label="Comment on the test case"
               {...{ 'data-testid': `${testId}-case-comment` }}
@@ -343,7 +381,7 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
               onAdd={attach(undefined)}
               onRemove={removeAttachment}
               testId={`${testId}-case`}
-              disabled={busy}
+              disabled={inputsDisabled}
             />
           </div>
 
@@ -426,17 +464,39 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
           )}
 
           {error && <p className={styles.error} role="alert">{error}</p>}
+          {runUpdateError && (
+            // data-testid-exempt — QaLabRunError sets its own
+            <QaLabRunError
+              message={runUpdateError.message}
+              url={draft?.adoRunUrl ?? runFallbackUrl(runStatus) ?? (adoTestCase?.url || null)}
+              localCaseId={localCaseId}
+            />
+          )}
 
           <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              disabled={busy || !dirty}
-              onClick={() => { void saveThen(async () => undefined); }}
-              {...{ 'data-testid': `${testId}-save` }}
-            >
-              Save progress
-            </button>
+            {!locked && (
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={busy || !dirty}
+                onClick={() => { void saveThen(async () => undefined); }}
+                {...{ 'data-testid': `${testId}-save` }}
+              >
+                Save progress
+              </button>
+            )}
+            {canPause && !locked && (
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                disabled={busy || (!draft && !dirty)}
+                title={draft || dirty ? undefined : 'Record a result first'}
+                onClick={pauseRun}
+                {...{ 'data-testid': `${testId}-pause` }}
+              >
+                {actions.pause.isPending ? 'Pausing…' : 'Pause run'}
+              </button>
+            )}
             {showCreateBug && !confirmingBug && (
               <button
                 type="button"
@@ -448,16 +508,18 @@ export const QaLabCaseRun: React.FC<QaLabCaseRunProps> = ({ project, suiteId, lo
                 Create Bug
               </button>
             )}
-            {adoTestCase && (
+            {adoTestCase && !locked && (
               <button
                 type="button"
                 className={styles.primaryBtn}
                 disabled={busy || !form.outcome}
                 title={form.outcome ? undefined : 'Mark the test case Passed or Failed first'}
-                onClick={() => { void saveThen(() => actions.publish.mutateAsync()); }}
+                onClick={finishRun}
                 {...{ 'data-testid': `${testId}-publish` }}
               >
-                {actions.publish.isPending ? 'Publishing…' : 'Publish results to Azure DevOps'}
+                {statusEnabled
+                  ? (actions.publish.isPending ? 'Finishing…' : 'Finish run')
+                  : (actions.publish.isPending ? 'Publishing…' : 'Publish results to Azure DevOps')}
               </button>
             )}
           </div>

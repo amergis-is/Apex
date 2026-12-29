@@ -4,7 +4,9 @@ import { EpicProgress } from './EpicProgress';
 import { RichTextField } from './RichTextField';
 import { useAppShell } from '../hooks/useAppShell';
 import { useFeatureFlag } from '../hooks/useFeatureFlags';
-import { useWorkItemTestCases } from '../hooks/useQaLab';
+import { useSuiteRunStatuses, useWorkItemTestCases } from '../hooks/useQaLab';
+import { QA_LAB_RUN_STATUS_FLAG } from '../../shared/types/qaLab';
+import { caseRunStatus, QaLabRunStatusBadge } from './QaLabRunStatus';
 import { TERMINAL_WORK_ITEM_STATES } from '../../shared/types/calendarWorkItemAssistant';
 import { env } from '../config/env';
 import './DetailsPanel.css';
@@ -93,6 +95,12 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
     project,
     workItem?.id ?? null,
     showTestCases && canViewTestCases,
+  );
+  const runStatusEnabled = useFeatureFlag(QA_LAB_RUN_STATUS_FLAG, project);
+  const { data: runStatusByCase, isError: isRunStatusError } = useSuiteRunStatuses(
+    project,
+    testCaseData?.externalSuite?.id ?? null,
+    runStatusEnabled && showTestCases && canViewTestCases,
   );
 
   // Collapse the section when the selection changes so counts never look stale.
@@ -925,6 +933,11 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
                         {source.matchLevel} level
                       </div>
                     ))}
+                    {runStatusEnabled && isRunStatusError && (
+                      <div className="test-case-source" {...{ 'data-testid': 'details-panel-run-status-error' }}>
+                        Test run status is not available
+                      </div>
+                    )}
                     {testCaseData.suites.map((suite) => (
                       <div key={suite.pbiId} className="test-case-suite">
                         <div className="test-case-suite-header">
@@ -938,6 +951,11 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
                         <ul className="related-items-list">
                           {suite.testCases.map((testCase) => {
                             const isExpanded = expandedTestCaseIds.has(testCase.id);
+                            const runStatus = caseRunStatus(testCase.id, {
+                              byCase: runStatusByCase ?? new Map(),
+                              isLoading: Boolean(testCaseData.externalSuite) && !runStatusByCase && !isRunStatusError,
+                              isError: isRunStatusError,
+                            });
                             return (
                               <li
                                 key={testCase.id}
@@ -953,6 +971,18 @@ export const DetailsPanel: React.FC<DetailsPanelProps> = ({
                                {...{ 'data-testid': `details-panel-test-case-${testCase.id}` }}>
                                 <div className="related-item-header">
                                   <span className="related-item-id">{testCase.id}</span>
+                                  {/* @feature-flag:qa-lab-test-run-status start winner=enabled */}
+                                  {runStatusEnabled ? (
+                                    // @feature-flag:qa-lab-test-run-status enabled-start
+                                    // data-testid-exempt — QaLabRunStatusBadge sets its own
+                                    <QaLabRunStatusBadge status={runStatus} localCaseId={testCase.id} />
+                                    // @feature-flag:qa-lab-test-run-status enabled-end
+                                  ) : (
+                                    // @feature-flag:qa-lab-test-run-status disabled-start
+                                    null
+                                    // @feature-flag:qa-lab-test-run-status disabled-end
+                                  )}
+                                  {/* @feature-flag:qa-lab-test-run-status end */}
                                   {testCase.tier && (
                                     <span className="related-item-type">{testCase.tier}</span>
                                   )}

@@ -1,10 +1,11 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import multer from 'multer';
 import { requirePermission, requireProjectAccess } from '../middleware/rbac';
 import { getDisplayName, getUserId } from '../utils/requestUser';
 import { adoWriteForRequest, isAdoUserAuthError } from '../services/adoFactory';
 import { AdoTestSuiteConflictError, getLatestAdoTestSuite } from '../services/adoTestCaseSuiteService';
 import { AzureDevOpsService } from '../services/azureDevOps';
+import { isFeatureEnabled } from '../services/featureFlagService';
 import { QaCaseNotFoundError } from '../services/qaCaseRegenerationService';
 import {
   MAX_RUN_ATTACHMENT_BYTES,
@@ -15,16 +16,20 @@ import {
   createRunBug,
   getCaseRunState,
   getRunAttachmentFile,
+  listSuiteRunStatuses,
+  pauseCaseRun,
   publishCaseRun,
   removeRunAttachment,
+  resumeCaseRun,
   saveCaseRun,
+  startNewCaseRun,
 } from '../services/qaCaseRunService';
 import {
   QaWorkItemBugInputError,
   QaWorkItemBugRejectedError,
   createWorkItemBug,
 } from '../services/qaWorkItemBugService';
-import type { QaLabSaveCaseRunRequest } from '../../shared/types/qaLab';
+import { QA_LAB_RUN_STATUS_FLAG, type QaLabSaveCaseRunRequest } from '../../shared/types/qaLab';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_RUN_ATTACHMENT_BYTES, files: 1 } });
@@ -225,10 +230,110 @@ router.post(`${RUN_PATH}/bug`, requirePermission('interviews:manage'), async (re
 });
 
 router.post(`${RUN_PATH}/publish`, requirePermission('interviews:manage'), async (req, res, next) => {
+  let continueUnfinished = false;
   try {
-    res.json(await publishCaseRun(req.params.suiteId, req.params.localCaseId, await runAdo(req)));
+    const suite = await getLatestAdoTestSuite(undefined, undefined, req.params.suiteId);
+    if (!suite) throw new QaCaseNotFoundError('QA suite not found');
+    continueUnfinished = await isFeatureEnabled(QA_LAB_RUN_STATUS_FLAG, {
+      userId: getUserId(req),
+      project: suite.project,
+    });
+    res.json(await publishCaseRun(
+      req.params.suiteId,
+      req.params.localCaseId,
+      await adoWriteForRequest(req, suite.project),
+      { continueUnfinished },
+    ));
   } catch (err) {
-    sendRunError(err, res, next);
+    if (continueUnfinished) sendRunUpdateError(err, res);
+    else sendRunError(err, res, next);
+  }
+});
+
+const queryProject = (req: Request): string | undefined =>
+  (typeof req.query.project === 'string' ? req.query.project.trim() : undefined);
+
+/** Needs the flag, and a suite of the project whose access was checked. Runs after requireProjectAccess. */
+const requireRunStatusSuite: RequestHandler = async (req, res, next) => {
+  try {
+    const project = queryProject(req);
+    if (!project) {
+      res.status(400).json({ error: 'A project query parameter is required' });
+      return;
+    }
+    const enabled = await isFeatureEnabled(QA_LAB_RUN_STATUS_FLAG, { userId: getUserId(req), project });
+    // @feature-flag:qa-lab-test-run-status start winner=enabled
+    if (!enabled) {
+      // @feature-flag:qa-lab-test-run-status disabled-start
+      res.status(404).json({ error: 'Not found' });
+      return;
+      // @feature-flag:qa-lab-test-run-status disabled-end
+    }
+    // @feature-flag:qa-lab-test-run-status enabled-start
+    const suite = await getLatestAdoTestSuite(undefined, undefined, req.params.suiteId);
+    if (!suite || suite.project !== project) {
+      res.status(404).json({ error: 'QA suite not found' });
+      return;
+    }
+    next();
+    // @feature-flag:qa-lab-test-run-status enabled-end
+    // @feature-flag:qa-lab-test-run-status end
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** As sendRunError, with a readable message when Azure DevOps itself fails. */
+function sendRunUpdateError(err: unknown, res: Response): void {
+  sendRunError(err, res, (unhandled) => {
+    console.error('[qaCaseRun] Azure DevOps run update failed', unhandled);
+    res.status(502).json({ error: 'Azure DevOps could not update this run. Finish it in Azure DevOps, or try again.' });
+  });
+}
+
+router.get(
+  '/ado-test-suites/:suiteId/run-statuses',
+  requirePermission('planning:qa'),
+  requireProjectAccess(queryProject),
+  requireRunStatusSuite,
+  async (req, res, next) => {
+    try {
+      const statuses = await listSuiteRunStatuses(req.params.suiteId, new AzureDevOpsService(queryProject(req)));
+      res.json({ statuses });
+    } catch (err) {
+      sendRunError(err, res, next);
+    }
+  },
+);
+
+const runUpdateGuards = [
+  requirePermission('interviews:manage'),
+  requireProjectAccess(queryProject),
+  requireRunStatusSuite,
+];
+
+router.post(`${RUN_PATH}/pause`, ...runUpdateGuards, async (req, res) => {
+  try {
+    res.json(await pauseCaseRun(req.params.suiteId, req.params.localCaseId, await runAdo(req)));
+  } catch (err) {
+    sendRunUpdateError(err, res);
+  }
+});
+
+router.post(`${RUN_PATH}/resume`, ...runUpdateGuards, async (req, res) => {
+  try {
+    res.json(await resumeCaseRun(req.params.suiteId, req.params.localCaseId, await runAdo(req), runUser(req)));
+  } catch (err) {
+    sendRunUpdateError(err, res);
+  }
+});
+
+router.post(`${RUN_PATH}/new-run`, ...runUpdateGuards, async (req, res) => {
+  try {
+    await startNewCaseRun(req.params.suiteId, req.params.localCaseId, await runAdo(req));
+    res.status(204).end();
+  } catch (err) {
+    sendRunUpdateError(err, res);
   }
 });
 

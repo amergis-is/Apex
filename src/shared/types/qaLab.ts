@@ -518,6 +518,50 @@ export interface QaLabAssistantProposal {
   createdAt: string;
 }
 
+export const QA_LAB_RUN_STATUS_FLAG = 'qa-lab-test-run-status';
+
+/**
+ * A Test Case's run status in Azure DevOps. `resume` is a paused or unfinished run, `other` a
+ * result with no Apex equivalent such as Blocked, and `unavailable` a status that could not be read.
+ */
+export type QaLabRunStatus = 'active' | 'resume' | 'pass' | 'fail' | 'other' | 'unavailable';
+
+export interface QaLabCaseRunStatus {
+  localCaseId: string;
+  status: QaLabRunStatus;
+  /** The text to show; for `other`, the Azure DevOps result name. */
+  label: string;
+  /** False when the case is in no Test Plan suite, so Azure DevOps cannot run it. */
+  runnable: boolean;
+  /** True when the status comes from results saved in Apex and not sent to Azure DevOps. */
+  local?: boolean;
+  /** The latest run in Azure DevOps, or null when there is none. */
+  runUrl: string | null;
+  /** The Test Case in Azure DevOps; empty when its address is unknown. */
+  testCaseUrl: string;
+}
+
+/** The latest run of a Test Case in the suite it runs in. */
+export interface QaLabAdoRunPoint {
+  planId: number;
+  suiteId: number;
+  /** Every test point of the case in the suite, one per configuration. */
+  pointIds: number[];
+  status: Exclude<QaLabRunStatus, 'unavailable'>;
+  label: string;
+  runId: number | null;
+  resultId: number | null;
+  runUrl: string | null;
+}
+
+/** What Azure DevOps has recorded for one test result. */
+export interface QaLabAdoRunProgress {
+  finished: boolean;
+  comment: string;
+  updatedAt: string | null;
+  steps: Array<{ stepId: number; outcome: QaLabRunOutcome | null; comment: string }>;
+}
+
 export interface QaLabRunPublishResult {
   /** Cases whose results went to Azure DevOps as a test run. */
   publishedLocalCaseIds: string[];

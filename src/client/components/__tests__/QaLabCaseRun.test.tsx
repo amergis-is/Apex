@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { QaLabCaseRun as QaLabCaseRunRecord, QaLabCaseRunState } from '../../../shared/types/qaLab';
+import type { QaLabCaseRun as QaLabCaseRunRecord, QaLabCaseRunState, QaLabCaseRunStatus } from '../../../shared/types/qaLab';
 import { QaLabCaseRun, suggestedOutcome } from '../QaLabCaseRun';
 import { useCaseRun, useCaseRunActions, useQaLabAssignableUsers } from '../../hooks/useQaLab';
 
@@ -11,7 +11,7 @@ jest.mock('../../hooks/useQaLab', () => ({
 }));
 
 function mutation() {
-  return { mutateAsync: jest.fn().mockResolvedValue(undefined), isPending: false, error: null };
+  return { mutateAsync: jest.fn().mockResolvedValue(undefined), isPending: false, error: null as Error | null, reset: jest.fn() };
 }
 
 const run = (overrides: Partial<QaLabCaseRunRecord> = {}): QaLabCaseRunRecord => ({
@@ -40,7 +40,7 @@ const runState = (overrides: Partial<QaLabCaseRunState> = {}): QaLabCaseRunState
   ...overrides,
 });
 
-let actions: Record<'save' | 'attach' | 'removeAttachment' | 'createBug' | 'publish', ReturnType<typeof mutation>>;
+let actions: Record<'save' | 'attach' | 'removeAttachment' | 'createBug' | 'publish' | 'pause', ReturnType<typeof mutation>>;
 
 function renderRun(state: QaLabCaseRunState) {
   jest.mocked(useCaseRun).mockReturnValue({ data: state, isLoading: false, error: null } as unknown as ReturnType<typeof useCaseRun>);
@@ -60,6 +60,7 @@ beforeEach(() => {
     removeAttachment: mutation(),
     createBug: mutation(),
     publish: mutation(),
+    pause: mutation(),
   };
   jest.mocked(useCaseRunActions).mockReturnValue(actions as unknown as ReturnType<typeof useCaseRunActions>);
   jest.mocked(useQaLabAssignableUsers).mockReturnValue({
@@ -193,5 +194,73 @@ describe('QaLabCaseRun', () => {
     expect(screen.getByTestId('qa-lab-run-TC-1-changed').textContent).toMatch(/Step 2 changed/);
     expect(screen.getByTestId('qa-lab-run-TC-1-bug-777')).toHaveAttribute('href', 'https://ado.example/777');
     expect(screen.getByTestId('qa-lab-run-TC-1-last-link')).toHaveAttribute('href', 'https://ado.example/run/900');
+  });
+
+  describe('with run status on', () => {
+    const inAdo = { adoTestCase: { id: 600, url: 'https://ado.example/600' } };
+    const status = (overrides: Partial<QaLabCaseRunStatus> = {}): QaLabCaseRunStatus => ({
+      localCaseId: 'TC-1', status: 'active', label: 'Active', runnable: true, runUrl: null,
+      testCaseUrl: 'https://ado.example/600', ...overrides,
+    });
+    const onClose = jest.fn();
+
+    function renderStatusRun(state: QaLabCaseRunState, runStatus: QaLabCaseRunStatus | null) {
+      jest.mocked(useCaseRun).mockReturnValue({ data: state, isLoading: false, error: null } as unknown as ReturnType<typeof useCaseRun>);
+      render(
+        <QaLabCaseRun project="MaxView" suiteId="suite-1" localCaseId="TC-1" open onClose={onClose} statusEnabled runStatus={runStatus} />,
+      );
+    }
+
+    beforeEach(() => onClose.mockReset());
+
+    it('saves, pauses, and closes the panel', async () => {
+      renderStatusRun(runState(inAdo), status());
+      expect(screen.getByTestId('qa-lab-run-TC-1-pause')).toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-step-1-pass'));
+      fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-pause'));
+
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(actions.save.mutateAsync).toHaveBeenCalled();
+      expect(actions.pause.mutateAsync).toHaveBeenCalled();
+      expect(actions.publish.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('finishes the run with a final result only', async () => {
+      renderStatusRun(runState(inAdo), status());
+      expect(screen.getByTestId('qa-lab-run-TC-1-publish')).toHaveTextContent('Finish run');
+      expect(screen.getByTestId('qa-lab-run-TC-1-publish')).toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-case-pass'));
+      fireEvent.click(screen.getByTestId('qa-lab-run-TC-1-publish'));
+      await waitFor(() => expect(actions.publish.mutateAsync).toHaveBeenCalled());
+    });
+
+    it('locks a finished case until a new run starts', () => {
+      renderStatusRun(runState(inAdo), status({ status: 'pass', label: 'Pass' }));
+
+      expect(screen.getByTestId('qa-lab-run-TC-1-finished')).toBeInTheDocument();
+      expect(screen.getByTestId('qa-lab-run-TC-1-case-fail')).toBeDisabled();
+      expect(screen.getByTestId('qa-lab-run-TC-1-case-comment')).toBeDisabled();
+      expect(screen.queryByTestId('qa-lab-run-TC-1-pause')).toBeNull();
+      expect(screen.queryByTestId('qa-lab-run-TC-1-publish')).toBeNull();
+    });
+
+    it('links a failed update to the run in Azure DevOps and keeps the results', () => {
+      actions.publish.error = new Error('Azure DevOps could not update this run.');
+      renderStatusRun(
+        runState({ ...inAdo, draft: run({ comment: 'Half done', adoRunUrl: 'https://ado.example/run/900' }) }),
+        status({ status: 'resume', label: 'Resume' }),
+      );
+
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(screen.getByTestId('qa-lab-run-error-link-TC-1')).toHaveAttribute('href', 'https://ado.example/run/900');
+      expect(screen.getByTestId('qa-lab-run-TC-1-case-comment')).toHaveValue('Half done');
+    });
+
+    it('offers no pause before the case is in Azure DevOps', () => {
+      renderStatusRun(runState(), null);
+      expect(screen.queryByTestId('qa-lab-run-TC-1-pause')).toBeNull();
+    });
   });
 });
