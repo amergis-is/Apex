@@ -6,7 +6,7 @@ import { MarkdownWithMermaid } from './MarkdownWithMermaid';
 import { PlaybookSuspensionDetail } from './PlaybookSuspensionDetail';
 import { NotifyDeliveries, stepFailureReason, stepOutputText } from './PlaybookStepDetailDrawer';
 import { absoluteTime, stepStatusLabel } from './playbookStatusFormat';
-import { httpLink, issueLabel, pullRequestLabel } from '../utils/playbookRunResult';
+import { stepOutputLinks } from '../utils/playbookRunResult';
 import styles from './PlaybookStepSummary.module.css';
 
 interface PlaybookStepSummaryProps {
@@ -23,6 +23,7 @@ const RESULT_FIELDS: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'matched', label: 'Condition met' },
   { key: 'continuation', label: 'Next' },
   { key: 'outcome', label: 'Outcome' },
+  { key: 'statusNote', label: 'Status note' },
   { key: 'checkSummary', label: 'CI checks' },
 ];
 
@@ -33,23 +34,23 @@ function readable(value: unknown): string | null {
   return value.trim();
 }
 
-/** The pull request and issue a step produced. */
+/** External links a step recorded, such as a pull request, issue, or work item. */
 export const PlaybookStepLinks: React.FC<{ output: Record<string, unknown> | null }> = ({ output }) => {
-  const pullRequestUrl = httpLink(output?.pullRequestUrl);
-  const issueUrl = httpLink(output?.issueUrl);
-  if (!pullRequestUrl && !issueUrl) return null;
+  const links = stepOutputLinks(output);
+  if (links.length === 0) return null;
   return (
     <p className={styles.links} {...{ 'data-testid': 'playbook-step-links' }}>
-      {pullRequestUrl ? (
-        <a href={pullRequestUrl} target="_blank" rel="noreferrer" {...{ 'data-testid': 'playbook-step-pull-request' }}>
-          {pullRequestLabel(pullRequestUrl)}
+      {links.map((link, index) => (
+        <a
+          key={link.url}
+          href={link.url}
+          target="_blank"
+          rel="noreferrer"
+          {...{ 'data-testid': `playbook-step-link-${index}` }}
+        >
+          {link.label}
         </a>
-      ) : null}
-      {issueUrl ? (
-        <a href={issueUrl} target="_blank" rel="noreferrer" {...{ 'data-testid': 'playbook-step-issue' }}>
-          {issueLabel(output?.issueNumber)}
-        </a>
-      ) : null}
+      ))}
     </p>
   );
 };

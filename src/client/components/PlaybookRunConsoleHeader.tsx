@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import type { PlaybookRunDetail } from '../../shared/types/playbook';
 import { ArtifactUsageStrip } from './ArtifactUsageStrip';
-import { playbookRunResult, pullRequestLabel } from '../utils/playbookRunResult';
+import { outcomeDisplayLabel, playbookRunResult } from '../utils/playbookRunResult';
 import { PlaybookRunActions } from './PlaybookRunActions';
 import { PlaybookRunViewSwitch } from './PlaybookRunViewSwitch';
 import { duration } from './PlaybookStepDetailDrawer';
@@ -36,7 +36,7 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
   const detailsId = useId();
   const initiator = run.initiatorName?.trim();
   const result = playbookRunResult(run);
-  const needsWork = run.status === 'completed' && Boolean(result?.changesRequested);
+  const needsWork = run.status === 'completed' && Boolean(result?.needsAttention);
 
   return (
     <header className={styles.header}>
@@ -60,7 +60,9 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
             </nav>
             <h1 className={styles.title} title={run.definitionName}>{run.definitionName}</h1>
             <span className={styles.statusPill} data-status={needsWork ? 'suspended' : run.status}>
-              {needsWork ? 'Completed, changes requested' : runStatusLabel(run.status)}
+              {needsWork && result?.outcome
+                ? `Completed · ${outcomeDisplayLabel(result.outcome)}`
+                : runStatusLabel(run.status)}
             </span>
           </div>
           <div className={styles.meta}>
@@ -98,35 +100,32 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
           className={styles.result}
           role="region"
           aria-label="Run result"
-          data-attention={result.changesRequested || result.checksNeedAttention || result.testsNotRun ? 'true' : undefined}
+          data-attention={result.needsAttention || result.statusNotes.some((note) => note.attention) ? 'true' : undefined}
           {...{ 'data-testid': 'playbook-run-result' }}
         >
-          {result.verdict ? <strong>Review: {result.verdict}</strong> : null}
-          {result.pullRequestUrl ? (
+          {result.outcome ? <strong>Result: {outcomeDisplayLabel(result.outcome)}</strong> : null}
+          {result.links.map((link, index) => (
             <a
-              href={result.pullRequestUrl}
+              key={link.url}
+              href={link.url}
               target="_blank"
               rel="noreferrer"
-              {...{ 'data-testid': 'playbook-run-result-pull-request' }}
+              {...{ 'data-testid': `playbook-run-result-link-${index}` }}
             >
-              {pullRequestLabel(result.pullRequestUrl)}
+              {link.label}
             </a>
-          ) : null}
-          {result.issueUrl ? (
-            <a href={result.issueUrl} target="_blank" rel="noreferrer" {...{ 'data-testid': 'playbook-run-result-issue' }}>
-              {result.issueLabel}
-            </a>
-          ) : null}
-          {result.checkSummary ? <span>{result.checkSummary}</span> : null}
-          {result.testsNotRun ? <span>Tests not run: {result.testsNotRun}</span> : null}
-          {result.reviewStepRunId ? (
+          ))}
+          {result.statusNotes.map((note) => (
+            <span key={note.text}>{note.text}</span>
+          ))}
+          {result.outcomeStepRunId ? (
             <button
               type="button"
               className={styles.resultButton}
-              onClick={() => { if (result.reviewStepRunId) onOpenStep(result.reviewStepRunId); }}
-              {...{ 'data-testid': 'playbook-run-result-open-review' }}
+              onClick={() => { if (result.outcomeStepRunId) onOpenStep(result.outcomeStepRunId); }}
+              {...{ 'data-testid': 'playbook-run-result-open-step' }}
             >
-              Read the review
+              Open result step
             </button>
           ) : null}
         </div>

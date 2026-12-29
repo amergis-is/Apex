@@ -117,6 +117,11 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
     .refine((values) => new Set(values).size === values.length, 'outcomes must be different')
     .optional()
     .describe('Results the agent picks from. A branch can route on the one it picked.'),
+  attentionOutcomes: z
+    .array(z.string().regex(PLAYBOOK_OUTCOME_PATTERN))
+    .max(PLAYBOOK_MAX_OUTCOMES)
+    .optional()
+    .describe('Subset of outcomes that need attention in the run header.'),
 }).superRefine((config, ctx) => {
   if (config.proposalKind !== undefined && !config.handoffToGate && !config.reviewByInitiator) {
     ctx.addIssue({ code: 'custom', path: ['proposalKind'], message: 'Set an approval gate handoff or review by the run initiator.' });
@@ -169,7 +174,13 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
   issueNumber: z.number().int().positive().optional(),
   issueUrl: z.string().optional(),
   issueLinks: z.string().min(1).optional(),
-  /** One line about the CI checks of the pull request this step read. */
+  /** Links to external records this step created or read, shown on the step and run header. */
+  links: z.array(z.object({ label: z.string().min(1), url: z.string().min(1) })).optional(),
+  /** One-line status note from the integration, shown on the step and run header. */
+  statusNote: z.string().optional(),
+  /** True when the status note needs attention. */
+  statusAttention: z.boolean().optional(),
+  /** Deprecated alias for statusNote on older runs. */
   checkSummary: z.string().optional(),
   integration: z.string(),
   operation: z.string(),

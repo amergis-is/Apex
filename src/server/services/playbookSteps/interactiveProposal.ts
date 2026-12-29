@@ -38,7 +38,7 @@ export interface InteractiveStepDraft {
 
 /** The last report the assignee saw. A turn without a new proposal does not drop it. */
 export function lastProposalReport(draft: InteractiveStepDraft): string | null {
-  return draft.proposalReportMd || draft.previousReportMd || null;
+  return draft.proposalReportMd || draft.proposalText || draft.previousReportMd || null;
 }
 
 export function isInteractiveStepDraft(value: unknown): value is InteractiveStepDraft {

@@ -917,7 +917,7 @@ describe('PlaybookLiveStepPanel', () => {
       const { unmount } = renderPanel(agentStep({
         stepType: 'connector', status: 'completed', outputInline: { issueNumber: 360, issueUrl: 'https://github.com/a/b/issues/360' },
       }));
-      expect(screen.getByTestId('playbook-step-issue')).toHaveTextContent('Issue #360');
+      expect(screen.getByRole('link', { name: 'Issue #360' })).toHaveAttribute('href', 'https://github.com/a/b/issues/360');
       unmount();
       renderPanel(agentStep({
         stepType: 'connector', status: 'completed', outputInline: { issueUrl: 'javascript:alert(1)' },

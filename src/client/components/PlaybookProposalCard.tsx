@@ -49,8 +49,9 @@ export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
 }) => {
   const [open, setOpen] = useState(true);
   const [comparing, setComparing] = useState(false);
+  const currentProposal = draft.proposalReport || draft.proposalText;
   const revised = Boolean(
-    draft.previousReport && draft.proposalReport && draft.previousReport !== draft.proposalReport,
+    draft.previousReport && currentProposal && draft.previousReport !== currentProposal,
   );
   const title = draft.handoff ? 'Draft proposal' : 'Proposal to approve';
   const canDecide = canWrite && !draft.handoff;
@@ -84,7 +85,7 @@ export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
       {open ? (
         <div className={styles.body}>
           {revised && comparing
-            ? <ProposalChanges before={draft.previousReport} after={draft.proposalReport} />
+            ? <ProposalChanges before={draft.previousReport} after={currentProposal} />
             : draft.proposalReport
             ? <MarkdownWithMermaid content={draft.proposalReport} />
             : <pre className={styles.plain}>{draft.proposalText}</pre>}

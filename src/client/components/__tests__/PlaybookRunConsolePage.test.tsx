@@ -223,23 +223,29 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.getAllByTestId('playbook-run-console-step')[2]).toHaveAttribute('aria-current', 'step');
   });
 
-  it('puts the review verdict at the top of a finished run', () => {
+  it('puts the declared outcome and links at the top of a finished run', () => {
     const run = parkedRun();
     run.status = 'completed';
     run.suspension = null;
     run.steps = [
-      step({ id: 'row-build', stepId: 'build', outputInline: { pullRequestUrl: 'https://github.com/a/b/pull/362' } }),
-      step({ id: 'row-review', stepId: 'review', title: 'Review', outputInline: { output: 'Verdict: Request changes' } }),
+      step({ id: 'row-build', stepId: 'build', outputInline: { links: [{ label: 'Work item #42', url: 'https://dev.azure.com/org/proj/_workitems/edit/42' }] } }),
+      step({
+        id: 'row-review',
+        stepId: 'review',
+        title: 'Review',
+        inputInline: { outcomes: ['approved', 'changes-requested'], attentionOutcomes: ['changes-requested'] },
+        outputInline: { outcome: 'changes-requested' },
+      }),
       step({ id: 'row-end', stepId: 'end' }),
     ];
     mockRun = { data: run, isPending: false, isError: false };
     renderConsole();
 
     const result = screen.getByTestId('playbook-run-result');
-    expect(result).toHaveTextContent('Review: Request changes');
-    expect(screen.getByText('Completed, changes requested')).toBeInTheDocument();
-    expect(screen.getByTestId('playbook-run-result-pull-request')).toHaveAttribute('href', 'https://github.com/a/b/pull/362');
-    fireEvent.click(screen.getByTestId('playbook-run-result-open-review'));
+    expect(result).toHaveTextContent('Result: Changes requested');
+    expect(screen.getByText('Completed · Changes requested')).toBeInTheDocument();
+    expect(within(result).getByRole('link', { name: 'Work item #42' })).toHaveAttribute('href', 'https://dev.azure.com/org/proj/_workitems/edit/42');
+    fireEvent.click(screen.getByTestId('playbook-run-result-open-step'));
     expect(screen.getAllByTestId('playbook-run-console-step')[1]).toHaveAttribute('aria-current', 'step');
   });
 

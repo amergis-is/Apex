@@ -1,37 +1,29 @@
-/** What a run produced, read from its steps: the review verdict, the pull request and its checks. */
+/**
+ * What a run produced, read from its completed steps: the latest declared outcome, any links
+ * steps returned, and any status notes. Works for any Playbook without knowing its workflow.
+ */
 import type { PlaybookRunDetail } from '../../shared/types/playbook';
 
-export interface PlaybookRunResult {
-  verdict: string | null;
-  /** True when the verdict asks for changes, so a plain "Completed" would mislead. */
-  changesRequested: boolean;
-  reviewStepRunId: string | null;
-  pullRequestUrl: string | null;
-  issueUrl: string | null;
-  issueLabel: string;
-  checkSummary: string | null;
-  /** True when the checks did not all pass, or did not run. */
-  checksNeedAttention: boolean;
-  testsNotRun: string | null;
+export interface PlaybookRunLink {
+  label: string;
+  url: string;
 }
 
-const VERDICT_LINE = /^[\s>#*_-]*verdict[\s*_]*:[\s*_]*(.+)$/im;
-const NOT_RUN_LINE = /^[\s>#*_-]*tests? not run[\s*_]*:[\s*_]*(.+)$/im;
-const ASKS_FOR_CHANGES = /request|change|block|reject|not ready|do not merge/i;
-const NO_CHANGES = /\bno (?:changes?|blockers?|blocking)\b/i;
-const NOTHING = /^(?:none|n\/a|nothing)\b/i;
+export interface PlaybookRunResult {
+  outcome: string | null;
+  /** True when the outcome is listed in the step's `attentionOutcomes`. */
+  needsAttention: boolean;
+  outcomeStepRunId: string | null;
+  links: PlaybookRunLink[];
+  statusNotes: Array<{ text: string; attention: boolean }>;
+}
 
 /** An http link from a step output, or null. Any other scheme must not become a link. */
 export function httpLink(value: unknown): string | null {
   return typeof value === 'string' && /^https?:\/\//i.test(value.trim()) ? value.trim() : null;
 }
 
-function plainLine(match: RegExpExecArray | null): string | null {
-  const text = match?.[1].replace(/[*_`]+/g, '').trim();
-  return text || null;
-}
-
-/** "owner/repo#12" as "PR #12", for a link a person can read. */
+/** "owner/repo#12" as "Pull request #12", for a link a person can read. */
 export function pullRequestLabel(url: string): string {
   const number = /\/pull(?:request)?\/(\d+)/i.exec(url)?.[1];
   return number ? `Pull request #${number}` : 'Pull request';
@@ -43,41 +35,75 @@ export function issueLabel(issueNumber: unknown): string {
     : 'Issue';
 }
 
-export function playbookRunResult(run: Pick<PlaybookRunDetail, 'steps'>): PlaybookRunResult | null {
-  const result: PlaybookRunResult = {
-    verdict: null,
-    changesRequested: false,
-    reviewStepRunId: null,
-    pullRequestUrl: null,
-    issueUrl: null,
-    issueLabel: 'Issue',
-    checkSummary: null,
-    checksNeedAttention: false,
-    testsNotRun: null,
+/** Turns a stored outcome slug (`changes-requested`) into readable words (`Changes requested`). */
+export function outcomeDisplayLabel(outcome: string): string {
+  const words = outcome.replace(/[-_]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : outcome;
+}
+
+/** All valid http links recorded on one step output, deduplicated by URL. */
+export function stepOutputLinks(output: Record<string, unknown> | null | undefined): PlaybookRunLink[] {
+  if (!output) return [];
+  const seen = new Set<string>();
+  const links: PlaybookRunLink[] = [];
+  const add = (label: string, rawUrl: unknown) => {
+    const url = httpLink(rawUrl);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    links.push({ label, url });
   };
+
+  if (Array.isArray(output.links)) {
+    for (const item of output.links) {
+      if (!item || typeof item !== 'object') continue;
+      const { label, url } = item as { label?: unknown; url?: unknown };
+      if (typeof label === 'string' && label.trim()) add(label.trim(), url);
+    }
+  }
+  const prUrl = httpLink(output.pullRequestUrl);
+  if (prUrl) add(pullRequestLabel(prUrl), prUrl);
+  if (output.issueUrl) add(issueLabel(output.issueNumber), output.issueUrl);
+  return links;
+}
+
+function isAttentionOutcome(outcome: string, inputInline: Record<string, unknown> | null | undefined): boolean {
+  const list = inputInline?.attentionOutcomes;
+  return Array.isArray(list) && list.some((item) => typeof item === 'string' && item.toLowerCase() === outcome.toLowerCase());
+}
+
+export function playbookRunResult(run: Pick<PlaybookRunDetail, 'steps'>): PlaybookRunResult | null {
+  let outcome: string | null = null;
+  let needsAttention = false;
+  let outcomeStepRunId: string | null = null;
+  const seenUrls = new Set<string>();
+  const links: PlaybookRunLink[] = [];
+  const statusNotes: Array<{ text: string; attention: boolean }> = [];
+
   for (const step of run.steps) {
     const output = step.outputInline;
     if (!output || step.status !== 'completed') continue;
-    result.pullRequestUrl = httpLink(output.pullRequestUrl) ?? result.pullRequestUrl;
-    const issueUrl = httpLink(output.issueUrl);
-    if (issueUrl) {
-      result.issueUrl = issueUrl;
-      result.issueLabel = issueLabel(output.issueNumber);
+
+    for (const link of stepOutputLinks(output)) {
+      if (seenUrls.has(link.url)) continue;
+      seenUrls.add(link.url);
+      links.push(link);
     }
-    if (typeof output.checkSummary === 'string' && output.checkSummary) {
-      result.checkSummary = output.checkSummary;
-      result.checksNeedAttention = !/^CI checks: (\d+) of \1 passed\.$/.test(output.checkSummary);
+
+    if (typeof output.statusNote === 'string' && output.statusNote.trim()) {
+      statusNotes.push({ text: output.statusNote.trim(), attention: output.statusAttention === true });
+    } else if (typeof output.checkSummary === 'string' && output.checkSummary.trim()) {
+      // Backwards compatibility for runs recorded before `statusNote`.
+      const text = output.checkSummary.trim();
+      statusNotes.push({ text, attention: !/^CI checks: (\d+) of \1 passed\.$/.test(text) });
     }
-    // Only a review that ran after the pull request opened can judge it.
-    if (!result.pullRequestUrl) continue;
-    const text = [output.output, output.reportMd].filter((part) => typeof part === 'string').join('\n');
-    const verdict = plainLine(VERDICT_LINE.exec(text));
-    if (!verdict) continue;
-    const testsNotRun = plainLine(NOT_RUN_LINE.exec(text));
-    result.verdict = verdict;
-    result.changesRequested = ASKS_FOR_CHANGES.test(verdict) && !NO_CHANGES.test(verdict);
-    result.reviewStepRunId = step.id;
-    result.testsNotRun = testsNotRun && !NOTHING.test(testsNotRun) ? testsNotRun : null;
+
+    if (typeof output.outcome === 'string' && output.outcome.trim()) {
+      outcome = output.outcome.trim();
+      needsAttention = isAttentionOutcome(outcome, step.inputInline);
+      outcomeStepRunId = step.id;
+    }
   }
-  return result.pullRequestUrl ? result : null;
+
+  if (!outcome && links.length === 0 && statusNotes.length === 0) return null;
+  return { outcome, needsAttention, outcomeStepRunId, links, statusNotes };
 }

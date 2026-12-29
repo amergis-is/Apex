@@ -78,6 +78,40 @@ export function pullRequestCheckSummary(text: string): string | null {
   ].join(', ') + '.';
 }
 
+/** Extracts readable external links from a connector's JSON response, regardless of integration. */
+export function connectorResponseLinks(text: string): Array<{ label: string; url: string }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+  const data = parsed as Record<string, unknown>;
+  const links: Array<{ label: string; url: string }> = [];
+  const add = (label: string, raw: unknown) => {
+    if (typeof raw === 'string' && /^https?:\/\//i.test(raw.trim()) && !links.some((l) => l.url === raw.trim())) {
+      links.push({ label, url: raw.trim() });
+    }
+  };
+  const prUrl = data.pullRequestUrl ?? (typeof data.url === 'string' && /\/pull(?:request)?\/\d+/i.test(data.url) ? data.url : undefined);
+  if (typeof prUrl === 'string') {
+    const num = /\/pull(?:request)?\/(\d+)/i.exec(prUrl)?.[1];
+    add(num ? `Pull request #${num}` : 'Pull request', prUrl);
+  }
+  const issueUrl = data.issueUrl ?? (typeof data.htmlUrl === 'string' && /\/issues\/\d+/i.test(data.htmlUrl) ? data.htmlUrl : undefined);
+  if (typeof issueUrl === 'string') {
+    const num = data.issueNumber ?? /\/issues\/(\d+)/i.exec(issueUrl)?.[1];
+    add(num ? `Issue #${num}` : 'Issue', issueUrl);
+  }
+  const workItemUrl = data.workItemUrl ?? (typeof data.url === 'string' && /\/_workitems\/edit\/\d+/i.test(data.url) ? data.url : undefined);
+  if (typeof workItemUrl === 'string') {
+    const num = data.id ?? /\/_workitems\/edit\/(\d+)/i.exec(workItemUrl)?.[1];
+    add(num ? `Work item #${num}` : 'Work item', workItemUrl);
+  }
+  return links;
+}
+
 export async function executeConnectorStep(
   context: PlaybookStepExecutionContext,
 ): Promise<PlaybookStepOutcome> {
@@ -95,7 +129,9 @@ export async function executeConnectorStep(
 
   const handler = operation.recordsOnly ? undefined : playbookConnectorHandler(config.integration, config.operation);
   const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
-  let checkSummary: string | null = null;
+  let statusNote: string | null = null;
+  let statusAttention = false;
+  let responseLinks: Array<{ label: string; url: string }> = [];
   let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
   if (!operation.recordsOnly && !handler) {
     return failWith(
@@ -119,8 +155,10 @@ export async function executeConnectorStep(
       if (publishesIssues) {
         issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
       }
+      responseLinks = connectorResponseLinks(text);
       if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
-        checkSummary = pullRequestCheckSummary(text);
+        statusNote = pullRequestCheckSummary(text);
+        statusAttention = Boolean(statusNote) && !/^CI checks: (\d+) of \1 passed\.$/.test(statusNote!);
       }
       response = capResult(text);
     } catch (error) {
@@ -139,7 +177,8 @@ export async function executeConnectorStep(
     operation: config.operation,
     ...(config.parameters ? { parameters: config.parameters } : {}),
     ...issueFields,
-    ...(checkSummary ? { checkSummary } : {}),
+    ...(responseLinks.length > 0 ? { links: responseLinks } : {}),
+    ...(statusNote ? { statusNote, statusAttention } : {}),
     ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
     recordedAt: new Date().toISOString(),
   });

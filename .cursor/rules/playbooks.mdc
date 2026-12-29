@@ -1,0 +1,19 @@
+---
+description: Playbook platform scope — keep the engine and run page generic so teams can customize their own flows without code changes
+globs: src/client/components/Playbook*.tsx,src/client/components/playbook*.ts,src/client/components/usePlaybook*.ts,src/client/utils/playbook*.ts,src/server/services/playbook*.ts,src/server/services/playbookSteps/**/*.ts,src/server/playbookTemplates/**/*.json,src/shared/types/playbook*.ts,src/shared/utils/playbook*.ts
+alwaysApply: false
+---
+
+# Playbook Platform Scope
+
+A Playbook is a tool for teams. Teams choose their own steps, prompts, and results. The run page must not know one team's workflow. It must show the result that each author sets.
+
+Use this test: **If a new Playbook needs a code change to show its result, the platform is too specific. If the author can set it in the Playbook, the design is right.**
+
+## Rules
+
+1. **No workflow-specific UI.** Do not gate run banners, status pills, or step views on a single template, integration, or prompt phrase (such as requiring a GitHub pull request URL or parsing a custom `Verdict:` line).
+2. **Use author-declared outcomes.** When a step has a verdict or result, declare it with `outcomes` (and `attentionOutcomes` when a result needs attention) on the step, not by scraping prose.
+3. **Use one common output shape for connectors.** Connectors return `links` (`{ label, url }[]`) and `statusNote` / `statusAttention` so GitHub, Azure DevOps, and future integrations all render through the same UI.
+4. **Keep proposal features generic.** Hiding markers and showing revision diffs must work for plain-text proposals as well as structured proposal kinds.
+5. **Keep workflow content in templates.** Prompts, skill choices, and step titles belong in template JSON, never in platform code.
