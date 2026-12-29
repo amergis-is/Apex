@@ -12,7 +12,7 @@ Add **Teal** as a selectable **Classic** theme in Profile → Theme. Teal uses t
 | Decision | Rationale |
 |----------|-----------|
 | Register `'teal'` immediately after `'ocean'` in `THEME_OPTIONS` | Matches product ordering and spec; Pearl stays after Teal in Classic list. |
-| Mirror Ocean's full classic token set in `App.css` | Components already consume CSS variables; no JS theme branches. |
+| Mirror Ocean’s full classic token set in `App.css` | Components already consume CSS variables; no JS theme branches. |
 | Treat Teal as dark family in `walkthroughAssets.ts` | Same as Ocean: `color-scheme: dark`, inverse brand lockups in walkthroughs. |
 | Darken Ocean ladder by stepping surface hex values down | No fixed brand palette from design; visual comparison + contrast lint validate. |
 | Do not edit Ocean or other theme blocks | Spec exclusion; reduces regression risk. |
@@ -112,7 +112,7 @@ Add **Teal** as a selectable **Classic** theme in Profile → Theme. Teal uses t
 ## Repository checks (PR definition of done)
 
 | Command | Purpose |
-|---------|---------|
+|---------|----------|
 | `npm test` | Unit tests including Profile and walkthrough assets |
 | `npm run lint:check` | ESLint + `lint:theme-contrast` + codemap |
 | `npm run build` | Production build |

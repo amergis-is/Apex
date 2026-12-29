@@ -36,7 +36,7 @@ Issue: [#358](https://github.com/amergis-is/Apex/issues/358)
 
 **Acceptance criteria:**
 - [ ] `[data-theme="teal"]` defines the same custom properties as Ocean (no missing tokens)
-- [ ] `--bg-primary`, `--bg-secondary`, `--bg-page` (and related surfaces) are darker than Ocean's `#0A1F1C` / `#0F2E2A` ladder
+- [ ] `--bg-primary`, `--bg-secondary`, `--bg-page` (and related surfaces) are darker than Ocean’s `#0A1F1C` / `#0F2E2A` ladder
 - [ ] Ocean block is unchanged
 - [ ] No `--glow-*` properties on Teal
 
@@ -46,7 +46,7 @@ Issue: [#358](https://github.com/amergis-is/Apex/issues/358)
 - [ ] Manual: Profile → Teal; header/cards/inputs use teal-tinted chrome (no wrong-theme fallback)
 - [ ] Manual: compare Teal vs Ocean side-by-side for depth
 
-**Dependencies:** Task 1 (catalog `preview`/`accents` should match this block's hex)
+**Dependencies:** Task 1 (catalog `preview`/`accents` should match this block’s hex)
 
 **Files likely touched:**
 - `src/client/App.css`
@@ -109,11 +109,11 @@ Issue: [#358](https://github.com/amergis-is/Apex/issues/358)
 
 ## Task 5: Final CI gate and manual sign-off
 
-**Description:** Run the repository's standard checks and complete manual checks from the spec testing strategy.
+**Description:** Run the repository’s standard checks and complete manual checks from the spec testing strategy.
 
 **Acceptance criteria:**
 - [ ] `npm run lint:check` passes (ESLint, theme contrast, codemap)
-- [ ] `npm test` passes
+- [ ] `npm run test` passes
 - [ ] `npm run build` passes
 - [ ] Manual: select Teal, full page reload — theme persists (`localStorage.theme` === `teal`, `data-theme="teal"`)
 - [ ] Manual: walkthrough or UI using brand lockup shows inverse asset on Teal (spot-check)
