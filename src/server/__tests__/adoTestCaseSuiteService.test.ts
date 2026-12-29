@@ -1023,6 +1023,29 @@ describe('ADO test suite generation and publish', () => {
       expect(createTestCaseWorkItem).toHaveBeenCalledWith(expect.objectContaining({ title: 'Drop me' }));
     });
 
+    it('sets new cases to Ready only when asked, and keeps a case whose state is refused', async () => {
+      const createTestCaseWorkItem = jest.fn().mockResolvedValue({ id: 9001, url: 'https://ado.example/9001' });
+      const setTestCaseState = jest.fn().mockResolvedValue(undefined);
+      const ado = { createTestCaseWorkItem, setTestCaseState };
+
+      dbMock.state.suiteRow = twoCaseSuite();
+      await publishAdoTestCases('suite-1', { ado, localCaseIds: ['TC-1'] });
+      expect(setTestCaseState).not.toHaveBeenCalled();
+
+      dbMock.state.suiteRow = twoCaseSuite();
+      await publishAdoTestCases('suite-1', { ado, localCaseIds: ['TC-1'], markReady: true });
+      expect(setTestCaseState).toHaveBeenCalledWith(9001, 'Ready');
+
+      setTestCaseState.mockRejectedValueOnce(new Error('Ready is not a valid state'));
+      dbMock.state.suiteRow = twoCaseSuite();
+      const refused = await publishAdoTestCases('suite-1', { ado, markReady: true });
+      expect(refused.published.map((entry) => entry.localCaseId)).toEqual(['TC-1', 'TC-2']);
+      expect(refused.failures).toEqual([{
+        localCaseId: 'TC-1',
+        message: 'Created Test Case 9001 but could not set it to Ready: Ready is not a valid state',
+      }]);
+    });
+
     it('never publishes unit or integration checks as Test Cases', async () => {
       const createTestCaseWorkItem = jest.fn().mockResolvedValue({ id: 9001, url: 'https://ado.example/9001' });
       const row = twoCaseSuite();

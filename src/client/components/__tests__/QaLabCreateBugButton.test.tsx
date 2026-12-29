@@ -27,6 +27,10 @@ jest.mock('../../hooks/useAppShell', () => ({
   useAppShell: jest.fn(),
 }));
 
+jest.mock('../../hooks/useFeatureFlags', () => ({
+  useFeatureFlag: () => false,
+}));
+
 jest.mock('../../hooks/useQaLab', () => {
   const actual = jest.requireActual<typeof import('../../hooks/useQaLab')>('../../hooks/useQaLab');
   return {
@@ -43,6 +47,7 @@ jest.mock('../../hooks/useQaLab', () => {
     useAdoGenerationCandidates: jest.fn(),
     useCreateWorkItemBug: jest.fn(),
     useQaLabAssignableUsers: jest.fn(),
+    useSuiteRunStatuses: () => ({ data: undefined, isError: false }),
   };
 });
 

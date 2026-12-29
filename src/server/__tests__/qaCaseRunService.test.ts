@@ -3,12 +3,16 @@ import {
   createRunBug,
   describeFailure,
   getCaseRunState,
+  listSuiteRunStatuses,
+  pauseCaseRun,
   publishCaseRun,
   publishSuiteRuns,
+  resumeCaseRun,
   saveCaseRun,
+  startNewCaseRun,
   type QaCaseRunAdo,
 } from '../services/qaCaseRunService';
-import type { QaLabRunTarget } from '../../shared/types/qaLab';
+import type { QaLabAdoRunPoint, QaLabRunTarget } from '../../shared/types/qaLab';
 
 interface DbState {
   suite: Record<string, unknown> | null;
@@ -120,6 +124,17 @@ const target: QaLabRunTarget = {
   ],
 };
 
+function point(overrides: Partial<QaLabAdoRunPoint> = {}): QaLabAdoRunPoint {
+  return {
+    planId: 15, suiteId: 151, pointIds: [31], status: 'active', label: 'Active',
+    runId: null, resultId: null, runUrl: null, ...overrides,
+  };
+}
+
+const pausedPoint = point({
+  status: 'resume', label: 'Resume', runId: 900, resultId: 100000, runUrl: 'https://ado.example/run/900',
+});
+
 function makeAdo(): jest.Mocked<QaCaseRunAdo> {
   return {
     getTestCaseRunTarget: jest.fn().mockResolvedValue(target),
@@ -128,6 +143,9 @@ function makeAdo(): jest.Mocked<QaCaseRunAdo> {
     createBugWorkItem: jest.fn().mockResolvedValue({ id: 777, url: 'https://ado.example/777' }),
     linkBugToTestResult: jest.fn(),
     linkBugToTestCase: jest.fn(),
+    getTestCaseRunPoint: jest.fn().mockResolvedValue(point()),
+    getTestRunProgress: jest.fn().mockResolvedValue({ finished: false, comment: '', updatedAt: null, steps: [] }),
+    resetTestPoints: jest.fn(),
   } as unknown as jest.Mocked<QaCaseRunAdo>;
 }
 
@@ -397,9 +415,211 @@ describe('qaCaseRunService', () => {
     expect(ado.publishManualTestResult).toHaveBeenCalledTimes(1);
 
     ado.getTestCaseRunTarget.mockResolvedValue(null);
-    expect(await publishSuiteRuns('suite-1', ado)).toEqual({
+    expect(await publishSuiteRuns('suite-1', ado, { timeoutMs: 0, intervalMs: 0 })).toEqual({
       publishedLocalCaseIds: [],
       failures: [{ localCaseId: 'TC-1', message: 'Test Case 600 is in no Test Plan suite' }],
+    });
+  });
+
+  it('suite publish waits for Azure DevOps to show a new case and its test point in the suite', async () => {
+    dbState.suite = suiteRow(published);
+    dbState.drafts = [draft()];
+    const ado = makeAdo();
+    ado.getTestCaseRunTarget.mockResolvedValueOnce(null);
+    ado.getTestCaseRunPoint.mockResolvedValueOnce(null);
+
+    expect(await publishSuiteRuns('suite-1', ado, { timeoutMs: 1000, intervalMs: 1 }))
+      .toEqual({ publishedLocalCaseIds: ['TC-1'], failures: [] });
+    expect(ado.publishManualTestResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('suite publish leaves a paused run paused', async () => {
+    dbState.suite = suiteRow(published);
+    dbState.drafts = [draft({ adoRunId: 900, adoResultId: 100000 })];
+    const ado = makeAdo();
+
+    expect(await publishSuiteRuns('suite-1', ado)).toEqual({ publishedLocalCaseIds: [], failures: [] });
+    expect(ado.publishManualTestResult).not.toHaveBeenCalled();
+  });
+
+  describe('run status', () => {
+    beforeEach(() => { dbState.suite = suiteRow(published); });
+
+    it('reads Azure DevOps only for cases that are in it, in the suite each was published to', async () => {
+      const ado = makeAdo();
+      const statuses = await listSuiteRunStatuses('suite-1', ado);
+      expect(statuses[0]).toEqual({
+        localCaseId: 'TC-1', status: 'active', label: 'Active', runnable: true, runUrl: null,
+        testCaseUrl: 'https://ado.example/600',
+      });
+      expect(statuses.slice(1).every((status) => status.local && status.status === 'active')).toBe(true);
+      expect(ado.getTestCaseRunPoint).toHaveBeenCalledTimes(1);
+      expect(ado.getTestCaseRunPoint).toHaveBeenCalledWith(600, { planId: 15, suiteId: 151 });
+    });
+
+    it('marks a case in no suite as not runnable, and one failed read as unavailable', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValueOnce(null);
+      expect((await listSuiteRunStatuses('suite-1', ado))[0])
+        .toEqual(expect.objectContaining({ status: 'active', runnable: false }));
+      ado.getTestCaseRunPoint.mockRejectedValueOnce(new Error('timeout'));
+      expect((await listSuiteRunStatuses('suite-1', ado))[0])
+        .toEqual(expect.objectContaining({ status: 'unavailable', label: 'Status not available' }));
+      warn.mockRestore();
+    });
+
+    it.each([
+      ['nothing recorded', {}, 'active'],
+      ['a saved comment', { comment: 'Half way' }, 'resume'],
+      ['a saved Pass', { outcome: 'passed' }, 'pass'],
+      ['a saved Fail', { outcome: 'failed' }, 'fail'],
+    ])('shows a case that is not in Azure DevOps with %s as %s', async (_name, saved, status) => {
+      dbState.suite = suiteRow();
+      dbState.drafts = [draft({ outcome: null, stepResults: [], ...saved })];
+      const ado = makeAdo();
+
+      expect((await listSuiteRunStatuses('suite-1', ado))[0])
+        .toEqual(expect.objectContaining({ localCaseId: 'TC-1', status, local: true, runnable: true }));
+      expect(ado.getTestCaseRunPoint).not.toHaveBeenCalled();
+    });
+
+    it('shows results saved on a published case and not finished as a run to resume', async () => {
+      dbState.drafts = [draft({ comment: 'Half way', outcome: null })];
+
+      expect((await listSuiteRunStatuses('suite-1', makeAdo()))[0])
+        .toEqual(expect.objectContaining({ status: 'resume', local: true }));
+    });
+  });
+
+  describe('pause', () => {
+    beforeEach(() => { dbState.suite = suiteRow(published); });
+
+    it('sends the results without attachments or Bugs and keeps the draft with its run', async () => {
+      dbState.runs = [draft({ outcome: null })];
+      const ado = makeAdo();
+
+      const run = await pauseCaseRun('suite-1', 'TC-1', ado);
+
+      const spec = ado.publishManualTestResult.mock.calls[0][0];
+      expect(spec).toEqual(expect.objectContaining({ outcome: 'Paused', attachments: [], bugIds: [] }));
+      expect(spec.steps).toHaveLength(2);
+      expect(spec.existingRun).toBeUndefined();
+      expect(dbState.updates[0]).toEqual(expect.objectContaining({ adoRunId: 900, adoResultId: 100000 }));
+      expect(run.status).toBe('draft');
+    });
+
+    it('updates the same run when paused again, and adopts one started in Azure DevOps', async () => {
+      const ado = makeAdo();
+      dbState.runs = [draft({ adoRunId: 900, adoResultId: 100000 })];
+      await pauseCaseRun('suite-1', 'TC-1', ado);
+      dbState.runs = [draft()];
+      ado.getTestCaseRunPoint.mockResolvedValue(pausedPoint);
+      await pauseCaseRun('suite-1', 'TC-1', ado);
+
+      expect(ado.publishManualTestResult.mock.calls.map(([spec]) => spec.existingRun))
+        .toEqual([{ runId: 900, resultId: 100000 }, { runId: 900, resultId: 100000 }]);
+    });
+
+    it('refuses to change a run finished in Azure DevOps', async () => {
+      dbState.runs = [draft({ adoRunId: 900, adoResultId: 100000 })];
+      const ado = makeAdo();
+      ado.getTestRunProgress.mockResolvedValue({ finished: true, comment: '', updatedAt: null, steps: [] });
+
+      await expect(pauseCaseRun('suite-1', 'TC-1', ado)).rejects.toThrow('already finished');
+      expect(ado.publishManualTestResult).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('resume', () => {
+    const adoProgress = (updatedAt: string) => ({
+      finished: false,
+      comment: 'From ADO',
+      updatedAt,
+      steps: [{ stepId: 3, outcome: 'passed' as const, comment: 'Works now' }],
+    });
+    const stepOutcomes = (run: { stepResults: Array<{ order: number; outcome: string | null }> }) =>
+      run.stepResults.map((step) => [step.order, step.outcome]);
+
+    beforeEach(() => { dbState.suite = suiteRow(published); });
+
+    it('loads a run paused in Azure DevOps when Apex has no draft', async () => {
+      dbState.runs = [undefined];
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValue(pausedPoint);
+      ado.getTestRunProgress.mockResolvedValue(adoProgress('2026-11-05T11:00:00.000Z'));
+
+      const run = await resumeCaseRun('suite-1', 'TC-1', ado, user);
+
+      expect(run.comment).toBe('From ADO');
+      expect(run.stepResults).toEqual([{ order: 2, outcome: 'passed', comment: 'Works now', ...steps[1] }]);
+      expect(dbState.updates[0]).toEqual(expect.objectContaining({ adoRunId: 900, adoResultId: 100000 }));
+    });
+
+    it('uses the newer results and fills the gaps from the other side', async () => {
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValue(pausedPoint);
+
+      dbState.runs = [draft({ adoRunId: 900, adoResultId: 100000 })];
+      ado.getTestRunProgress.mockResolvedValue(adoProgress('2026-11-05T11:00:00.000Z'));
+      expect(stepOutcomes(await resumeCaseRun('suite-1', 'TC-1', ado, user))).toEqual([[1, 'passed'], [2, 'passed']]);
+
+      dbState.runs = [draft({ adoRunId: 900, adoResultId: 100000 })];
+      ado.getTestRunProgress.mockResolvedValue(adoProgress('2026-11-05T09:00:00.000Z'));
+      expect(stepOutcomes(await resumeCaseRun('suite-1', 'TC-1', ado, user))).toEqual([[1, 'passed'], [2, 'failed']]);
+    });
+
+    it('drops results that belong to another run', async () => {
+      dbState.runs = [draft({ adoRunId: 800, adoResultId: 100000 })];
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValue(pausedPoint);
+      ado.getTestRunProgress.mockResolvedValue(adoProgress('2026-11-05T09:00:00.000Z'));
+
+      const run = await resumeCaseRun('suite-1', 'TC-1', ado, user);
+      expect(stepOutcomes(run)).toEqual([[2, 'passed']]);
+      expect(run.outcome).toBeNull();
+    });
+
+    it('refuses when no run is unfinished', async () => {
+      await expect(resumeCaseRun('suite-1', 'TC-1', makeAdo(), user)).rejects.toThrow('no longer paused');
+      expect(dbState.inserts).toEqual([]);
+    });
+  });
+
+  describe('finish and new run', () => {
+    beforeEach(() => { dbState.suite = suiteRow(published); });
+
+    it('completes the paused run instead of creating another', async () => {
+      dbState.runs = [draft({ adoRunId: 900, adoResultId: 100000 })];
+      const ado = makeAdo();
+
+      const run = await publishCaseRun('suite-1', 'TC-1', ado, { continueUnfinished: true });
+      expect(ado.publishManualTestResult.mock.calls[0][0])
+        .toEqual(expect.objectContaining({ outcome: 'Failed', existingRun: { runId: 900, resultId: 100000 } }));
+      expect(run.status).toBe('published');
+    });
+
+    it('returns a finished case to active, and deletes only a draft of the old run', async () => {
+      const { db } = jest.requireMock('../db/drizzle') as { db: { delete: jest.Mock } };
+      db.delete.mockClear();
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValue(point({ status: 'fail', label: 'Fail', pointIds: [31, 32] }));
+
+      dbState.runs = [draft()];
+      await startNewCaseRun('suite-1', 'TC-1', ado);
+      expect(ado.resetTestPoints).toHaveBeenCalledWith(15, 151, [31, 32]);
+      expect(db.delete).not.toHaveBeenCalled();
+
+      dbState.runs = [draft({ adoRunId: 900 })];
+      await startNewCaseRun('suite-1', 'TC-1', ado);
+      expect(db.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a new run while one is unfinished', async () => {
+      const ado = makeAdo();
+      ado.getTestCaseRunPoint.mockResolvedValue(pausedPoint);
+      await expect(startNewCaseRun('suite-1', 'TC-1', ado)).rejects.toThrow('Resume it instead');
+      expect(ado.resetTestPoints).not.toHaveBeenCalled();
     });
   });
 });

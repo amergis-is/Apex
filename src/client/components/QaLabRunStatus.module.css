@@ -1,0 +1,70 @@
+.badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+
+.active {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+}
+
+.resume {
+  color: var(--warning-color);
+  background: color-mix(in srgb, var(--warning-color) 12%, transparent);
+}
+
+.pass {
+  color: var(--success-color);
+  background: color-mix(in srgb, var(--success-color) 14%, transparent);
+}
+
+.fail {
+  color: var(--error-color);
+  background: color-mix(in srgb, var(--error-color) 12%, transparent);
+}
+
+.other {
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.action {
+  flex-shrink: 0;
+  margin: 0 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action:hover:not(:disabled),
+.action:focus-visible {
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+.action:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error {
+  margin: 0;
+  padding: 0 12px 10px;
+  font-size: 0.8rem;
+  color: var(--error-color);
+}
+
+.error a {
+  color: var(--accent-color);
+}

@@ -1,4 +1,10 @@
-import { AzureDevOpsService, parseTestCaseStepsXml, placeableSuitePaths, resetWorkItemStatesCache } from '../services/azureDevOps';
+import {
+  AzureDevOpsService,
+  parseTestCaseStepsXml,
+  placeableSuitePaths,
+  resetWorkItemStatesCache,
+  testPointRunStatus,
+} from '../services/azureDevOps';
 import { resetAdoConnectionCache } from '../services/adoConnection';
 import { TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
 import * as azdev from 'azure-devops-node-api';
@@ -1887,6 +1893,86 @@ describe('AzureDevOpsService', () => {
         value: expect.objectContaining({ rel: 'ArtifactLink', url: 'vstfs:///TestManagement/TcmResult/900.100000' }),
       })], 777, 'MatterWorx');
       expect(result).toEqual(expect.objectContaining({ runId: 900, resultId: 100000 }));
+    });
+
+    it('pauses an existing run without completing it or creating another', async () => {
+      const createTestRun = jest.fn();
+      const updateTestResults = jest.fn().mockResolvedValue([]);
+      const updateTestRun = jest.fn().mockResolvedValue({});
+      mockConnection.getTestApi = jest.fn().mockResolvedValue({ createTestRun, updateTestResults, updateTestRun });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      await service.publishManualTestResult({
+        planId: 15, suiteId: 151, testCaseId: 600, title: 'Clock in', outcome: 'Paused',
+        existingRun: { runId: 900, resultId: 100000 },
+        comment: '', steps: [{ stepId: 2, outcome: 'Passed', comment: '' }], attachments: [], bugIds: [],
+      });
+
+      expect(createTestRun).not.toHaveBeenCalled();
+      const [[[update], , runId]] = updateTestResults.mock.calls;
+      expect(runId).toBe(900);
+      expect(update).toEqual(expect.objectContaining({ id: 100000, outcome: 'Paused', state: 'Paused' }));
+      expect(update).not.toHaveProperty('completedDate');
+      expect(updateTestRun).toHaveBeenCalledWith({ state: 'InProgress' }, 'MatterWorx', 900);
+    });
+
+    it.each([
+      [{ isActive: true, results: { outcome: 12 } }, 'resume', 'Resume'],
+      [{ isActive: true, results: { outcome: 13 } }, 'resume', 'Resume'],
+      [{ isActive: true, results: { outcome: 2 } }, 'active', 'Active'],
+      [{ isActive: false, results: { outcome: 2 } }, 'pass', 'Pass'],
+      [{ isActive: false, results: { outcome: 3 } }, 'fail', 'Fail'],
+      [{ isActive: false, results: { outcome: 7 } }, 'other', 'Blocked'],
+      [{ isActive: false }, 'active', 'Active'],
+    ])('maps test point %j to %s', (testPoint, status, label) => {
+      expect(testPointRunStatus(testPoint as never)).toEqual({ status, label });
+    });
+
+    it('reads the unfinished point first, and finds the suite when none was recorded', async () => {
+      const getPointsList = jest.fn().mockResolvedValue([
+        { id: 31, isActive: false, lastUpdatedDate: new Date('2026-11-05'), results: { outcome: 2, lastTestRunId: 901, lastResultId: 1 } },
+        { id: 32, isActive: true, lastUpdatedDate: new Date('2026-11-01'), results: { outcome: 12, lastTestRunId: 900, lastResultId: 2 } },
+      ]);
+      const getSuitesByTestCaseId = jest.fn().mockResolvedValue([{ id: 151, plan: { id: 15 } }]);
+      mockConnection.getTestPlanApi = jest.fn().mockResolvedValue({ getPointsList, getSuitesByTestCaseId });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      await expect(service.getTestCaseRunPoint(600)).resolves.toEqual(expect.objectContaining({
+        planId: 15, suiteId: 151, pointIds: [31, 32], status: 'resume', runId: 900, resultId: 2,
+      }));
+      getSuitesByTestCaseId.mockResolvedValue([]);
+      await expect(service.getTestCaseRunPoint(600)).resolves.toBeNull();
+    });
+
+    it('reads recorded steps by step id, resets points, and sets the Test Case state', async () => {
+      mockConnection.getTestApi = jest.fn().mockResolvedValue({
+        getTestResultById: jest.fn().mockResolvedValue({
+          state: 'Paused',
+          comment: 'Half done',
+          lastUpdatedDate: new Date('2026-11-05T10:00:00.000Z'),
+          iterationDetails: [{ actionResults: [
+            { actionPath: '0000000b', outcome: 'Failed', errorMessage: 'Spinner' },
+            { actionPath: '0000000200000003', outcome: 'Passed' },
+          ] }],
+        }),
+      });
+      const updateTestPoints = jest.fn().mockResolvedValue([]);
+      mockConnection.getTestPlanApi = jest.fn().mockResolvedValue({ updateTestPoints });
+      const updateWorkItem = jest.fn().mockResolvedValue({ id: 600 });
+      mockConnection.getWorkItemTrackingApi = jest.fn().mockResolvedValue({ updateWorkItem });
+      const service = new AzureDevOpsService('MatterWorx');
+
+      await expect(service.getTestRunProgress(900, 100000)).resolves.toEqual({
+        finished: false,
+        comment: 'Half done',
+        updatedAt: '2026-11-05T10:00:00.000Z',
+        steps: [{ stepId: 11, outcome: 'failed', comment: 'Spinner' }],
+      });
+      await service.resetTestPoints(15, 151, [31]);
+      expect(updateTestPoints).toHaveBeenCalledWith([{ id: 31, isActive: true }], 'MatterWorx', 15, 151);
+      await service.setTestCaseState(600, 'Ready');
+      expect(updateWorkItem)
+        .toHaveBeenCalledWith({}, [{ op: 'add', path: '/fields/System.State', value: 'Ready' }], 600, 'MatterWorx');
     });
 
     it('creates a Bug as a child of the PBI, tested by the case, in the PBI iteration', async () => {

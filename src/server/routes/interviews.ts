@@ -177,6 +177,7 @@ import { openQaLabAssistantThread } from '../services/qaLabAssistantService';
 import qaCaseRunRouter from './qaCaseRuns';
 import qaLabAssistantProposalRouter from './qaLabAssistantProposals';
 import { publishSuiteRuns } from '../services/qaCaseRunService';
+import { QA_LAB_RUN_STATUS_FLAG } from '../../shared/types/qaLab';
 import type {
   QaAdoSuiteSelection,
   QaLabAddCaseCommentRequest,
@@ -637,8 +638,10 @@ router.post('/ado-test-suites/:suiteId/publish', requirePermission('interviews:m
       return;
     }
     const adoService = await adoWriteForRequest(req, suite.project);
+    const markReady = await isFeatureEnabled(QA_LAB_RUN_STATUS_FLAG, { userId: getUserId(req), project: suite.project });
     const published = await publishAdoTestCases(suite.id, {
       ado: adoService,
+      markReady,
       ...(selections ? { selections } : {}),
       ...(localCaseIds ? { localCaseIds } : {}),
       ...(updateLocalCaseIds ? { updateLocalCaseIds } : {}),

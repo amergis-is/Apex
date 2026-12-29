@@ -58,6 +58,18 @@ Apex (formerly AI-Pilot) is an internal product-building and project-management 
 - **Use when:** Redirecting a running agent without stopping the turn; the harness applies it at the next safe step, holds it while summarizing, merges it if the agent is still starting, or queues it as a follow-up message if the turn already ended.
 - **Don't confuse with:** Cancel (which stops the active turn) or a regular send (which starts a new turn).
 
+### Test case state
+
+- **Definition:** The Azure DevOps work item state of a test case, such as `Ready`.
+- **Use when:** Talking about whether a test case published to a PBI is ready to run.
+- **Don't confuse with:** Test run status, which shows the progress or result of running the test case.
+
+### Test run status
+
+- **Definition:** The progress or result of a test case's current run: `Active`, `Resume`, `Pass`, or `Fail`.
+- **Use when:** Talking about what a person sees next to a test case, or what QA does while testing.
+- **Don't confuse with:** Test case state (`Ready`), which belongs to the work item and not to a run.
+
 ## Key Features
 
 ### 0. Agent Home

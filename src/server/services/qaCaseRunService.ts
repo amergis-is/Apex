@@ -1,9 +1,11 @@
-import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { qaAdoTestSuites, qaCaseRunFiles, qaCaseRuns } from '../db/schema';
 import type {
+  QaLabAdoRunPoint,
   QaLabCaseRun,
   QaLabCaseRunState,
+  QaLabCaseRunStatus,
   QaLabRecordedStepResult,
   QaLabRunBug,
   QaLabRunOutcome,
@@ -12,6 +14,7 @@ import type {
   QaLabTestCaseStep,
 } from '../../shared/types/qaLab';
 import {
+  AdoTestSuiteConflictError,
   caseRunSteps,
   findAdoSuiteCase,
   listAdoSuiteCases,
@@ -48,7 +51,12 @@ export type QaCaseRunAdo = Pick<
   | 'createBugWorkItem'
   | 'linkBugToTestResult'
   | 'linkBugToTestCase'
+  | 'getTestCaseRunPoint'
+  | 'getTestRunProgress'
+  | 'resetTestPoints'
 >;
+
+const STATUS_READ_CONCURRENCY = 10;
 
 export class QaCaseRunInputError extends Error {}
 
@@ -206,29 +214,221 @@ export async function createRunBug(
   return toRun(await updateRun(run.id, { bugs: [...run.bugs, bug] }), runCase.steps);
 }
 
-/** Publishes the run in progress of a case that is already in Azure DevOps. */
-export async function publishCaseRun(suiteId: string, localCaseId: string, ado: QaCaseRunAdo): Promise<QaLabCaseRun> {
+/**
+ * The run status of every case in the suite. A case with a Test Case reads it from Azure
+ * DevOps; any other case reads it from the results saved in Apex.
+ */
+export async function listSuiteRunStatuses(
+  suiteId: string,
+  ado: Pick<QaCaseRunAdo, 'getTestCaseRunPoint'>,
+): Promise<QaLabCaseRunStatus[]> {
+  const [runCaseMap, unsent] = await Promise.all([resolveSuiteRunCases(suiteId), listUnsentDrafts(suiteId)]);
+  const runCases = [...runCaseMap.values()];
+  const statuses: QaLabCaseRunStatus[] = [];
+  for (let start = 0; start < runCases.length; start += STATUS_READ_CONCURRENCY) {
+    const batch = await Promise.all(runCases.slice(start, start + STATUS_READ_CONCURRENCY)
+      .map((runCase) => readRunStatus(runCase, ado, unsent.get(runCase.localCaseId))));
+    statuses.push(...batch);
+  }
+  return statuses;
+}
+
+interface UnsentDraft {
+  run: RunRow;
+  hasFiles: boolean;
+}
+
+/** Drafts whose results were never sent to Azure DevOps, by local case id. */
+async function listUnsentDrafts(suiteId: string): Promise<Map<string, UnsentDraft>> {
+  const drafts = (await db.query.qaCaseRuns.findMany({
+    where: and(eq(qaCaseRuns.suiteId, suiteId), eq(qaCaseRuns.status, 'draft')),
+  })).filter((draft) => draft.adoRunId === null);
+  if (drafts.length === 0) return new Map();
+  const files = await db
+    .select({ runId: qaCaseRunFiles.runId })
+    .from(qaCaseRunFiles)
+    .where(inArray(qaCaseRunFiles.runId, drafts.map((draft) => draft.id)));
+  const withFiles = new Set(files.map((file) => file.runId));
+  return new Map(drafts.map((run) => [run.localCaseId, { run, hasFiles: withFiles.has(run.id) }]));
+}
+
+function hasSavedResults(runCase: RunCase, draft: UnsentDraft | undefined): boolean {
+  if (!draft) return false;
+  const { run, hasFiles } = draft;
+  return hasFiles
+    || run.outcome !== null
+    || run.comment.trim().length > 0
+    || run.bugs.length > 0
+    || currentStepResults(run.stepResults, runCase.steps)
+      .some((step) => step.outcome !== null || step.comment.trim().length > 0);
+}
+
+/** The status of a case that is not in Azure DevOps. A saved case result is its Pass or Fail. */
+function savedRunStatus(runCase: RunCase, draft: UnsentDraft | undefined): QaLabCaseRunStatus {
+  const base = { localCaseId: runCase.localCaseId, runnable: true, local: true, runUrl: null, testCaseUrl: '' };
+  if (!hasSavedResults(runCase, draft)) return { ...base, status: 'active', label: 'Active' };
+  switch (draft?.run.outcome) {
+    case 'passed':
+      return { ...base, status: 'pass', label: 'Pass' };
+    case 'failed':
+      return { ...base, status: 'fail', label: 'Fail' };
+    default:
+      return { ...base, status: 'resume', label: 'Resume' };
+  }
+}
+
+async function readRunStatus(
+  runCase: RunCase,
+  ado: Pick<QaCaseRunAdo, 'getTestCaseRunPoint'>,
+  draft: UnsentDraft | undefined,
+): Promise<QaLabCaseRunStatus> {
+  if (!runCase.ado) return savedRunStatus(runCase, draft);
+  const base = { localCaseId: runCase.localCaseId, testCaseUrl: runCase.ado.url };
+  try {
+    const point = await ado.getTestCaseRunPoint(runCase.ado.testCaseId, runCase.ado.preferred);
+    if (!point) return { ...base, status: 'active', label: 'Active', runnable: false, runUrl: null };
+    // Results saved in Apex and not finished yet are a run to resume.
+    if (point.status === 'active' && hasSavedResults(runCase, draft)) {
+      return { ...base, status: 'resume', label: 'Resume', runnable: true, local: true, runUrl: null };
+    }
+    return { ...base, status: point.status, label: point.label, runnable: true, runUrl: point.runUrl };
+  } catch (error) {
+    console.warn(
+      `[qaCaseRun] Could not read the run status of Test Case ${runCase.ado.testCaseId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return { ...base, status: 'unavailable', label: 'Status not available', runnable: false, runUrl: null };
+  }
+}
+
+/** Sends the results recorded so far to Azure DevOps and leaves the run unfinished there. */
+export async function pauseCaseRun(suiteId: string, localCaseId: string, ado: QaCaseRunAdo): Promise<QaLabCaseRun> {
+  const runCase = await resolveRunCase(suiteId, localCaseId);
+  const draft = await findDraft(runCase);
+  if (!draft) throw new QaCaseRunInputError('Record a result before pausing');
+  const { target, testCaseId, stepIdByOrder } = await requireRunTarget(runCase, ado);
+  const existingRun = await unfinishedRunFor(runCase, draft, ado, true);
+  const stepResults = currentStepResults(draft.stepResults, runCase.steps);
+  // Attachments and Bugs go with the final result, so pausing twice does not copy them twice.
+  const paused = await ado.publishManualTestResult({
+    planId: target.planId,
+    suiteId: target.suiteId,
+    testCaseId,
+    title: target.title,
+    outcome: 'Paused',
+    ...(existingRun ? { existingRun } : {}),
+    comment: draft.comment,
+    steps: adoSteps(stepResults, stepIdByOrder),
+    attachments: [],
+    bugIds: [],
+  });
+  return toRun(await updateRun(draft.id, {
+    adoTestCaseId: testCaseId,
+    adoPlanId: target.planId,
+    adoSuiteId: target.suiteId,
+    adoRunId: paused.runId,
+    adoResultId: paused.resultId,
+    adoRunUrl: paused.runUrl,
+  }), runCase.steps);
+}
+
+/** Loads the unfinished Azure DevOps run into the draft, wherever it was paused. */
+export async function resumeCaseRun(
+  suiteId: string,
+  localCaseId: string,
+  ado: QaCaseRunAdo,
+  user: RunUser,
+): Promise<QaLabCaseRun> {
+  const runCase = await resolveRunCase(suiteId, localCaseId);
+  const { target } = await requireRunTarget(runCase, ado);
+  const point = await requireRunPoint(runCase, ado);
+  if (point.status !== 'resume' || point.runId === null || point.resultId === null) {
+    throw new AdoTestSuiteConflictError('This run is no longer paused in Azure DevOps');
+  }
+  const progress = await ado.getTestRunProgress(point.runId, point.resultId);
+  const orderByStepId = new Map(target.steps.map((step) => [step.stepId, step.order]));
+  const stepByOrder = new Map(runCase.steps.map((step) => [step.order, step]));
+  const adoResults = progress.steps.flatMap((result): QaLabRecordedStepResult[] => {
+    const step = stepByOrder.get(orderByStepId.get(result.stepId) ?? -1);
+    return step
+      ? [{ order: step.order, outcome: result.outcome, comment: result.comment, action: step.action, expected: step.expected }]
+      : [];
+  });
+
+  const draft = await findOrCreateDraft(runCase, user);
+  const isSameRun = draft.adoRunId === point.runId;
+  // Results saved in Apex and never sent belong to this run; those of another run do not.
+  const usable = isSameRun || draft.adoRunId === null;
+  const adoIsNewer = isSameRun && progress.updatedAt !== null
+    && Date.parse(progress.updatedAt) > Date.parse(draft.updatedAt);
+  const draftResults = usable ? currentStepResults(draft.stepResults, runCase.steps) : [];
+  const draftComment = usable ? draft.comment : '';
+  return toRun(await updateRun(draft.id, {
+    outcome: usable ? draft.outcome : null,
+    comment: (adoIsNewer ? progress.comment || draftComment : draftComment || progress.comment)
+      .slice(0, MAX_RUN_COMMENT_LENGTH),
+    stepResults: adoIsNewer ? mergeStepResults(adoResults, draftResults) : mergeStepResults(draftResults, adoResults),
+    adoTestCaseId: target.adoTestCaseId,
+    adoPlanId: point.planId,
+    adoSuiteId: point.suiteId,
+    adoRunId: point.runId,
+    adoResultId: point.resultId,
+    adoRunUrl: point.runUrl,
+  }), runCase.steps);
+}
+
+/** Returns a finished case to active. Earlier runs stay in Azure DevOps. */
+export async function startNewCaseRun(suiteId: string, localCaseId: string, ado: QaCaseRunAdo): Promise<void> {
+  const runCase = await resolveRunCase(suiteId, localCaseId);
+  const point = await requireRunPoint(runCase, ado);
+  if (point.status === 'resume') {
+    throw new AdoTestSuiteConflictError('This case has an unfinished run. Resume it instead');
+  }
+  await ado.resetTestPoints(point.planId, point.suiteId, point.pointIds);
+  const draft = await findDraft(runCase);
+  // A draft tied to a run belongs to the finished one. A draft never sent is the new run's progress.
+  if (draft && draft.adoRunId !== null) await db.delete(qaCaseRuns).where(eq(qaCaseRuns.id, draft.id));
+}
+
+/**
+ * Publishes the run in progress of a case that is already in Azure DevOps. With
+ * `continueUnfinished`, a run paused in Azure DevOps is completed instead of adding a second one.
+ */
+export async function publishCaseRun(
+  suiteId: string,
+  localCaseId: string,
+  ado: QaCaseRunAdo,
+  options: { continueUnfinished?: boolean } = {},
+): Promise<QaLabCaseRun> {
   const runCase = await resolveRunCase(suiteId, localCaseId);
   const draft = await findDraft(runCase);
   if (!draft) throw new QaCaseRunInputError('Record a result before publishing');
-  return toRun(await publishRun(runCase, draft, ado));
+  return toRun(await publishRun(runCase, draft, ado, options.continueUnfinished));
 }
 
 /**
  * Publishes every run in progress that has an outcome and whose case is now in Azure
  * DevOps. Suite publish calls this after it creates the Test Cases.
  */
-export async function publishSuiteRuns(suiteId: string, ado: QaCaseRunAdo): Promise<QaLabRunPublishResult> {
+export async function publishSuiteRuns(
+  suiteId: string,
+  ado: QaCaseRunAdo,
+  wait: SuiteWait = { timeoutMs: 15_000, intervalMs: 1_000 },
+): Promise<QaLabRunPublishResult> {
   const drafts = await db.query.qaCaseRuns.findMany({
     where: and(eq(qaCaseRuns.suiteId, suiteId), eq(qaCaseRuns.status, 'draft'), isNotNull(qaCaseRuns.outcome)),
   });
   const result: QaLabRunPublishResult = { publishedLocalCaseIds: [], failures: [] };
   if (drafts.length === 0) return result;
   const runCases = await resolveSuiteRunCases(suiteId);
+  // One deadline for the whole suite, so many cases cannot hold the request open.
+  const deadline = Date.now() + wait.timeoutMs;
   for (const draft of drafts) {
     const runCase = runCases.get(draft.localCaseId);
     if (!runCase?.ado) continue;
+    // A paused run stays paused until QA finishes it.
+    if (draft.adoRunId !== null) continue;
     try {
+      await waitForSuitePlacement(runCase.ado, ado, deadline, wait.intervalMs);
       await publishRun(runCase, draft, ado);
       result.publishedLocalCaseIds.push(draft.localCaseId);
     } catch (error) {
@@ -239,6 +439,29 @@ export async function publishSuiteRuns(suiteId: string, ado: QaCaseRunAdo): Prom
     }
   }
   return result;
+}
+
+interface SuiteWait {
+  timeoutMs: number;
+  intervalMs: number;
+}
+
+/**
+ * Azure DevOps fills a requirement suite shortly after the Test Case is linked to its PBI.
+ * Waits until the case and its test point are there, or the deadline passes.
+ */
+async function waitForSuitePlacement(
+  { testCaseId, preferred }: NonNullable<RunCase['ado']>,
+  ado: QaCaseRunAdo,
+  deadline: number,
+  intervalMs: number,
+): Promise<void> {
+  if (!preferred) return;
+  while (Date.now() < deadline) {
+    if (await ado.getTestCaseRunTarget(testCaseId, preferred)
+      && await ado.getTestCaseRunPoint(testCaseId, preferred)) return;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
 }
 
 /** The failed steps and the comment that explains them, or null when there is nothing to file. */
@@ -292,14 +515,66 @@ function currentStepResults(results: QaLabRecordedStepResult[], steps: QaLabTest
   return results.filter((result) => !changed.has(result.order));
 }
 
-async function publishRun(runCase: RunCase, draft: RunRow, ado: QaCaseRunAdo): Promise<RunRow> {
-  if (!draft.outcome) throw new QaCaseRunInputError('Mark the case Passed or Failed before publishing');
-  if (!runCase.ado) throw new QaCaseRunInputError('Publish the suite to send this case and its results to Azure DevOps');
-  const testCaseId = runCase.ado.testCaseId;
-  const target = await ado.getTestCaseRunTarget(testCaseId, runCase.ado.preferred);
-  if (!target) throw new QaCaseRunInputError(`Test Case ${testCaseId} is in no Test Plan suite`);
+/** `first` wins where both have a result for a step. */
+function mergeStepResults(first: QaLabRecordedStepResult[], second: QaLabRecordedStepResult[]): QaLabRecordedStepResult[] {
+  const byOrder = new Map([...second, ...first].map((result) => [result.order, result]));
+  return [...byOrder.values()].sort((left, right) => left.order - right.order);
+}
 
-  const stepIdByOrder = new Map(target.steps.map((step) => [step.order, step.stepId]));
+function adoSteps(stepResults: QaLabRecordedStepResult[], stepIdByOrder: Map<number, number>) {
+  return stepResults.flatMap((step) => {
+    const stepId = stepIdByOrder.get(step.order);
+    return step.outcome && stepId !== undefined
+      ? [{ stepId, outcome: adoOutcome(step.outcome), comment: step.comment }]
+      : [];
+  });
+}
+
+async function requireRunTarget(runCase: RunCase, ado: QaCaseRunAdo) {
+  if (!runCase.ado) throw new QaCaseRunInputError('Publish the suite to send this case and its results to Azure DevOps');
+  const { testCaseId, preferred } = runCase.ado;
+  const target = await ado.getTestCaseRunTarget(testCaseId, preferred);
+  if (!target) throw new QaCaseRunInputError(`Test Case ${testCaseId} is in no Test Plan suite`);
+  return { target, testCaseId, stepIdByOrder: new Map(target.steps.map((step) => [step.order, step.stepId])) };
+}
+
+async function requireRunPoint(runCase: RunCase, ado: QaCaseRunAdo): Promise<QaLabAdoRunPoint> {
+  if (!runCase.ado) throw new QaCaseRunInputError('Publish the suite to run this case in Azure DevOps');
+  const point = await ado.getTestCaseRunPoint(runCase.ado.testCaseId, runCase.ado.preferred);
+  if (!point) throw new QaCaseRunInputError(`Test Case ${runCase.ado.testCaseId} is in no Test Plan suite`);
+  return point;
+}
+
+/** The Azure DevOps run the draft continues, or undefined when it needs a new one. */
+async function unfinishedRunFor(
+  runCase: RunCase,
+  draft: RunRow,
+  ado: QaCaseRunAdo,
+  lookUp: boolean,
+): Promise<{ runId: number; resultId: number } | undefined> {
+  if (draft.adoRunId !== null && draft.adoResultId !== null) {
+    const { finished } = await ado.getTestRunProgress(draft.adoRunId, draft.adoResultId);
+    if (finished) {
+      throw new AdoTestSuiteConflictError('This run was already finished in Azure DevOps. Start a new run to test again');
+    }
+    return { runId: draft.adoRunId, resultId: draft.adoResultId };
+  }
+  if (!lookUp) return undefined;
+  const point = await requireRunPoint(runCase, ado);
+  return point.status === 'resume' && point.runId !== null && point.resultId !== null
+    ? { runId: point.runId, resultId: point.resultId }
+    : undefined;
+}
+
+async function publishRun(
+  runCase: RunCase,
+  draft: RunRow,
+  ado: QaCaseRunAdo,
+  continueUnfinished = false,
+): Promise<RunRow> {
+  if (!draft.outcome) throw new QaCaseRunInputError('Mark the case Passed or Failed before publishing');
+  const { target, testCaseId, stepIdByOrder } = await requireRunTarget(runCase, ado);
+  const existingRun = await unfinishedRunFor(runCase, draft, ado, continueUnfinished);
   const stepResults = currentStepResults(draft.stepResults, runCase.steps);
   const files = await db
     .select({ fileName: qaCaseRunFiles.fileName, content: qaCaseRunFiles.content, stepOrder: qaCaseRunFiles.stepOrder })
@@ -319,13 +594,9 @@ async function publishRun(runCase: RunCase, draft: RunRow, ado: QaCaseRunAdo): P
     testCaseId,
     title: target.title,
     outcome: adoOutcome(draft.outcome),
+    ...(existingRun ? { existingRun } : {}),
     comment: draft.comment,
-    steps: stepResults.flatMap((step) => {
-      const stepId = stepIdByOrder.get(step.order);
-      return step.outcome && stepId !== undefined
-        ? [{ stepId, outcome: adoOutcome(step.outcome), comment: step.comment }]
-        : [];
-    }),
+    steps: adoSteps(stepResults, stepIdByOrder),
     attachments: files.map((file) => {
       const stepId = file.stepOrder === null ? undefined : stepIdByOrder.get(file.stepOrder);
       return { fileName: file.fileName, content: file.content, ...(stepId !== undefined ? { stepId } : {}) };

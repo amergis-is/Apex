@@ -12,7 +12,15 @@ import {
   PullRequestStatus,
   type GitVersionDescriptor,
 } from 'azure-devops-node-api/interfaces/GitInterfaces';
-import { ExcludeFlags, TestSuiteType, type TestSuite } from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
+import {
+  ExcludeFlags,
+  Outcome,
+  PointState,
+  TestSuiteType,
+  type TestPoint,
+  type TestSuite,
+} from 'azure-devops-node-api/interfaces/TestPlanInterfaces';
+import { ResultDetails } from 'azure-devops-node-api/interfaces/TestInterfaces';
 import { WorkItem, CycleTimeData, DueDateChange, DeveloperDueDateStats, DueDateHitRateStats, Release, ReleaseMetrics, InProgressTimeStats, QACycleTimeStats, UATCycleTimeStats, UATSittingItem, AIWorkItemMetric, AIWorkItemHealthSummary, DesignDocKickoffStats } from '../types/workitem';
 import type { AiCodeWorkItemAdoptionSummary } from '../types/aiCapabilityLadder';
 import { retryWithBackoff } from '../utils/retry';
@@ -20,6 +28,8 @@ import { APEX_ORIGIN_TAG } from '../../shared/types/devWorkbench';
 import type { RelatedItemCycleTime, RelatedItemsCycleTimeResponse } from '../../shared/types/relatedItemCycleTime';
 import type {
   QaAdoExistingTestCase,
+  QaLabAdoRunPoint,
+  QaLabAdoRunProgress,
   QaAdoSuiteCaseIndex,
   QaAdoSuiteCaseIndexEntry,
   QaAdoTestPlanOption,
@@ -165,6 +175,36 @@ export function parseTestCaseRunSteps(xml: string | null | undefined): QaLabRunS
 }
 
 /** Azure DevOps addresses a step result by its step id as 8 hex digits. */
+/** The run status of a test point. A point reset to active keeps its old result, so `isActive` comes before it. */
+export function testPointRunStatus(point: Pick<TestPoint, 'isActive' | 'results'>): Pick<QaLabAdoRunPoint, 'status' | 'label'> {
+  const outcome = point.results?.outcome;
+  if (outcome === Outcome.Paused || outcome === Outcome.InProgress || point.results?.state === PointState.InProgress) {
+    return { status: 'resume', label: 'Resume' };
+  }
+  if (point.isActive) return { status: 'active', label: 'Active' };
+  switch (outcome) {
+    case Outcome.Passed:
+      return { status: 'pass', label: 'Pass' };
+    case Outcome.Failed:
+      return { status: 'fail', label: 'Fail' };
+    case undefined:
+    case Outcome.Unspecified:
+    case Outcome.None:
+      return { status: 'active', label: 'Active' };
+    case Outcome.NotApplicable:
+      return { status: 'other', label: 'Not applicable' };
+    default:
+      return { status: 'other', label: Outcome[outcome] ?? 'Unknown result' };
+  }
+}
+
+/** With several configurations, an unfinished run comes first, then the latest update. */
+function latestTestPoint(points: TestPoint[]): TestPoint | undefined {
+  const updated = (point: TestPoint) => new Date(point.lastUpdatedDate ?? 0).getTime();
+  return points.find((point) => testPointRunStatus(point).status === 'resume')
+    ?? [...points].sort((left, right) => updated(right) - updated(left))[0];
+}
+
 export function testStepActionPath(stepId: number): string {
   return stepId.toString(16).padStart(8, '0');
 }
@@ -7219,6 +7259,11 @@ export class AzureDevOpsService {
     };
   }
 
+  async setTestCaseState(id: number, state: string): Promise<void> {
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
+    await witApi.updateWorkItem({}, [{ op: 'add', path: '/fields/System.State', value: state }], id, this.project);
+  }
+
   /**
    * Replaces an existing Test Case's title and steps, and links it to `testedById`
    * by Tested By when no such link exists yet.
@@ -7449,32 +7494,150 @@ export class AzureDevOpsService {
     return { id: created.id, url: created.url };
   }
 
+  private testRunUrl(runId: number, resultId: number): string {
+    const orgUrl = this.organization.replace(/\/$/, '');
+    return `${orgUrl}/${encodeURIComponent(this.project)}/_testManagement/runs?_a=resultSummary&runId=${runId}&resultId=${resultId}`;
+  }
+
+  /** The latest run of a Test Case, in `preferred` when the case is there. Null when it is in no suite. */
+  async getTestCaseRunPoint(
+    testCaseId: number,
+    preferred?: { planId: number; suiteId: number },
+  ): Promise<QaLabAdoRunPoint | null> {
+    const testPlanApi = await (await this.api()).getTestPlanApi();
+    const pointsIn = (planId: number, suiteId: number) => retryWithBackoff(() => testPlanApi.getPointsList(
+      this.project, planId, suiteId, undefined, String(testCaseId), undefined, false, true,
+    ));
+    let placement = preferred;
+    let points: TestPoint[] = placement ? (await pointsIn(placement.planId, placement.suiteId)) ?? [] : [];
+    if (points.length === 0) {
+      const suites = (await retryWithBackoff(() => testPlanApi.getSuitesByTestCaseId(testCaseId))) ?? [];
+      const suite = suites.find((entry) => typeof entry.id === 'number' && typeof entry.plan?.id === 'number');
+      if (!suite) return null;
+      placement = { planId: suite.plan.id, suiteId: suite.id };
+      points = (await pointsIn(placement.planId, placement.suiteId)) ?? [];
+    }
+    const point = latestTestPoint(points);
+    if (!point || !placement) return null;
+    const runId = point.results?.lastTestRunId || null;
+    const resultId = point.results?.lastResultId || null;
+    return {
+      ...placement,
+      pointIds: points.map((entry) => entry.id),
+      ...testPointRunStatus(point),
+      runId,
+      resultId,
+      runUrl: runId !== null && resultId !== null ? this.testRunUrl(runId, resultId) : null,
+    };
+  }
+
+  /** The step results and comment Azure DevOps has recorded for one test result. */
+  async getTestRunProgress(runId: number, resultId: number): Promise<QaLabAdoRunProgress> {
+    const testApi = await (await this.api()).getTestApi();
+    const result = await retryWithBackoff(() =>
+      testApi.getTestResultById(this.project, runId, resultId, ResultDetails.Iterations));
+    const iterations = result?.iterationDetails ?? [];
+    return {
+      finished: result?.state === 'Completed',
+      comment: result?.comment ?? '',
+      updatedAt: result?.lastUpdatedDate ? new Date(result.lastUpdatedDate).toISOString() : null,
+      steps: (iterations[iterations.length - 1]?.actionResults ?? []).flatMap((step) => {
+        // Steps inside a shared step have a longer path and no matching step in Apex.
+        if (!/^[0-9a-f]{8}$/i.test(step.actionPath ?? '')) return [];
+        const outcome = step.outcome === 'Passed' ? 'passed' as const : step.outcome === 'Failed' ? 'failed' as const : null;
+        return [{
+          stepId: parseInt(step.actionPath ?? '', 16),
+          outcome,
+          comment: step.comment || step.errorMessage || '',
+        }];
+      }),
+    };
+  }
+
+  /** Returns test points to active, so the case can be tested again. Earlier runs stay. */
+  async resetTestPoints(planId: number, suiteId: number, pointIds: number[]): Promise<void> {
+    const testPlanApi = await (await this.api()).getTestPlanApi();
+    await testPlanApi.updateTestPoints(
+      pointIds.map((id) => ({ id, isActive: true })),
+      this.project,
+      planId,
+      suiteId,
+    );
+  }
+
   /**
-   * Records one manual run of a Test Case: creates the run for its test point, sets the
-   * case and step outcomes, copies attachments onto the result or step, links Bugs,
-   * and completes the run.
+   * Records one manual run of a Test Case: creates the run for its test point, or continues
+   * `existingRun`, sets the case and step outcomes, copies attachments onto the result or
+   * step, links Bugs, and completes the run. A `Paused` run is left unfinished.
    */
   async publishManualTestResult(spec: {
     planId: number;
     suiteId: number;
     testCaseId: number;
     title: string;
-    outcome: 'Passed' | 'Failed';
+    outcome: 'Passed' | 'Failed' | 'Paused';
+    existingRun?: { runId: number; resultId: number };
     comment: string;
     steps: Array<{ stepId: number; outcome: 'Passed' | 'Failed'; comment: string }>;
     attachments: Array<{ fileName: string; content: Buffer; stepId?: number }>;
     bugIds: number[];
   }): Promise<{ runId: number; resultId: number; runUrl: string }> {
+    const testApi = await (await this.api()).getTestApi();
+    const paused = spec.outcome === 'Paused';
+    const { runId, resultId } = spec.existingRun ?? await this.createManualTestRun(spec);
+
+    const completed = paused ? {} : { completedDate: new Date() };
+    await testApi.updateTestResults([{
+      id: resultId,
+      outcome: spec.outcome,
+      state: paused ? 'Paused' : 'Completed',
+      comment: spec.comment || undefined,
+      ...completed,
+      associatedBugs: spec.bugIds.map((id) => ({ id: String(id) })),
+      iterationDetails: [{
+        id: 1,
+        outcome: spec.outcome,
+        ...completed,
+        actionResults: spec.steps.map((step) => ({
+          actionPath: testStepActionPath(step.stepId),
+          iterationId: 1,
+          stepIdentifier: String(step.stepId),
+          outcome: step.outcome,
+          comment: step.comment || undefined,
+          errorMessage: step.outcome === 'Failed' ? step.comment || undefined : undefined,
+        })),
+      }],
+    }], this.project, runId);
+
+    for (const attachment of spec.attachments) {
+      const model = { fileName: attachment.fileName, stream: attachment.content.toString('base64'), attachmentType: 'GeneralAttachment' };
+      if (attachment.stepId === undefined) {
+        await testApi.createTestResultAttachment(model, this.project, runId, resultId);
+      } else {
+        await testApi.createTestIterationResultAttachment(
+          model, this.project, runId, resultId, 1, testStepActionPath(attachment.stepId),
+        );
+      }
+    }
+
+    await testApi.updateTestRun({ state: paused ? 'InProgress' : 'Completed' }, this.project, runId);
+    for (const bugId of spec.bugIds) await this.linkBugToTestResult(bugId, runId, resultId);
+    return { runId, resultId, runUrl: this.testRunUrl(runId, resultId) };
+  }
+
+  private async createManualTestRun(spec: {
+    planId: number;
+    suiteId: number;
+    testCaseId: number;
+    title: string;
+  }): Promise<{ runId: number; resultId: number }> {
     const testPlanApi = await (await this.api()).getTestPlanApi();
     const testApi = await (await this.api()).getTestApi();
-    const orgUrl = this.organization.replace(/\/$/, '');
-
     const points = await testPlanApi.getPointsList(this.project, spec.planId, spec.suiteId, undefined, String(spec.testCaseId));
     const pointId = points?.find((point) => typeof point.id === 'number')?.id;
     if (pointId === undefined) {
       throw new Error(`Test Case ${spec.testCaseId} has no test point in suite ${spec.suiteId}`);
     }
-
     const run = await testApi.createTestRun({
       name: `QA Lab: ${spec.title}`.slice(0, 256),
       plan: { id: String(spec.planId) },
@@ -7485,48 +7648,7 @@ export class AzureDevOpsService {
     if (typeof run?.id !== 'number') throw new Error(`Failed to create a test run for Test Case ${spec.testCaseId}`);
     const [result] = await testApi.getTestResults(this.project, run.id) ?? [];
     if (typeof result?.id !== 'number') throw new Error(`Test run ${run.id} has no result to update`);
-
-    const now = new Date();
-    await testApi.updateTestResults([{
-      id: result.id,
-      outcome: spec.outcome,
-      state: 'Completed',
-      comment: spec.comment || undefined,
-      completedDate: now,
-      associatedBugs: spec.bugIds.map((id) => ({ id: String(id) })),
-      iterationDetails: [{
-        id: 1,
-        outcome: spec.outcome,
-        completedDate: now,
-        actionResults: spec.steps.map((step) => ({
-          actionPath: testStepActionPath(step.stepId),
-          iterationId: 1,
-          stepIdentifier: String(step.stepId),
-          outcome: step.outcome,
-          comment: step.comment || undefined,
-          errorMessage: step.outcome === 'Failed' ? step.comment || undefined : undefined,
-        })),
-      }],
-    }], this.project, run.id);
-
-    for (const attachment of spec.attachments) {
-      const model = { fileName: attachment.fileName, stream: attachment.content.toString('base64'), attachmentType: 'GeneralAttachment' };
-      if (attachment.stepId === undefined) {
-        await testApi.createTestResultAttachment(model, this.project, run.id, result.id);
-      } else {
-        await testApi.createTestIterationResultAttachment(
-          model, this.project, run.id, result.id, 1, testStepActionPath(attachment.stepId),
-        );
-      }
-    }
-
-    await testApi.updateTestRun({ state: 'Completed' }, this.project, run.id);
-    for (const bugId of spec.bugIds) await this.linkBugToTestResult(bugId, run.id, result.id);
-    return {
-      runId: run.id,
-      resultId: result.id,
-      runUrl: `${orgUrl}/${encodeURIComponent(this.project)}/_testManagement/runs?_a=resultSummary&runId=${run.id}&resultId=${result.id}`,
-    };
+    return { runId: run.id, resultId: result.id };
   }
 
   /** Adds the Test Result link Azure DevOps shows on a Bug filed from a run. */

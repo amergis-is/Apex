@@ -215,6 +215,7 @@ export interface AdoTestCaseWriter {
     stepsHtml: string;
     testedById?: number;
   }): Promise<{ id: number; url: string }>;
+  setTestCaseState?(id: number, state: string): Promise<void>;
 }
 
 export interface PublishAdoTestCasesOptions {
@@ -229,6 +230,8 @@ export interface PublishAdoTestCasesOptions {
   /** Test Plan suites QA confirmed, keyed by local case id. */
   selections?: Record<string, QaAdoSuiteSelection>;
   assignedTo?: string;
+  /** Moves each newly created Test Case to Ready. */
+  markReady?: boolean;
   /** Injected writer. Used before the request and token options. */
   ado?: AdoTestCaseWriter;
   req?: Request;
@@ -941,6 +944,10 @@ export async function publishAdoTestCases(
       if (selection) await savePublishedCase(suiteId, entry);
       published.push(entry);
       if (entry.suiteError) failures.push({ localCaseId, message: suiteFailureMessage(entry) });
+      if (options.markReady) {
+        const stateError = await markTestCaseReady(writer, created.id);
+        if (stateError) failures.push({ localCaseId, message: stateError });
+      }
     } catch (error) {
       failures.push({
         localCaseId,
@@ -1117,6 +1124,20 @@ async function applyExistingCaseUpdate(
     return {
       error: `Could not update Test Case ${adoTestCaseId}: ${error instanceof Error ? error.message : String(error)}`,
     };
+  }
+}
+
+/**
+ * Azure DevOps creates a Test Case in its first state only, so Ready needs a second write.
+ * Returns the message to report when it is refused; the Test Case already exists by then.
+ */
+async function markTestCaseReady(writer: AdoTestCaseWriter, testCaseId: number): Promise<string | null> {
+  try {
+    if (!writer.setTestCaseState) throw new Error('this Azure DevOps client cannot change states');
+    await writer.setTestCaseState(testCaseId, 'Ready');
+    return null;
+  } catch (error) {
+    return `Created Test Case ${testCaseId} but could not set it to Ready: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
 
