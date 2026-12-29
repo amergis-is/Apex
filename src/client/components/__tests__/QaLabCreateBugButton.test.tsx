@@ -12,6 +12,7 @@ import {
   useQaLabAssignableUsers,
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
+  useQaLabWorkItemStates,
   useWorkItemTestCases,
 } from '../../hooks/useQaLab';
 import { QaLabView } from '../QaLabView';
@@ -31,6 +32,7 @@ jest.mock('../../hooks/useQaLab', () => {
   return {
     ...actual,
     useQaLabWorkItems: jest.fn(),
+    useQaLabWorkItemStates: jest.fn(),
     useWorkItemTestCases: jest.fn(),
     useQaLabWorkItemDetail: jest.fn(),
     useGenerateTestCasesForPrd: jest.fn(),
@@ -88,6 +90,13 @@ beforeEach(() => {
     isError: false,
     error: null,
   } as unknown as ReturnType<typeof useQaLabWorkItems>);
+
+  jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
 
   jest.mocked(useWorkItemTestCases).mockReturnValue({
     data: { suites: [], sources: [], generation: null, externalSuite: null },

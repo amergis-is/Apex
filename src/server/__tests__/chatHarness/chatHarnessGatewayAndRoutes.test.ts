@@ -49,6 +49,7 @@ import {
   type InteractiveGatewayDependencies,
   type InteractiveGatewaySocket,
 } from '../../services/interactiveGatewayService';
+import { DurableInteractiveTurnError } from '../../services/durableInteractiveTurnService';
 import { createChatHarnessRouter } from '../../routes/chatHarness';
 import {
   isInteractiveGatewayEnabled,
@@ -626,6 +627,55 @@ describe('Chat harness gateway frames & HTTP routes (S7 / TBI-010 / PBI-008)', (
     });
     expect(store.rows.size).toBe(1);
     expect(admitTurn).toHaveBeenCalledTimes(1);
+    handler.dispose();
+  });
+
+  it.each([
+    ['USER_INTERACTIVE_LIMIT', 429],
+    ['INTERACTIVE_V2_STDIO_MCP_UNSUPPORTED', 422],
+  ] as const)('passes a refused turn code %s to the client over HTTP and WebSocket', async (code, status) => {
+    const store = makeInMemoryRepo();
+    const thread = makeThread();
+    const handler = createChatHarnessCommandHandler({
+      repository: store.repo,
+      resolveThreadAccess: async () => ({ access: 'owner', thread }),
+      canWriteThread: async () => true,
+      getUserPermissions: async () => new Set(['chat:create']),
+      resolveAreaProfile: async () => makeResolvedProfile(),
+      resolveToolGrant: async () => ({ ok: true, toolGrant: null }),
+      admitTurn: async () => {
+        throw new DurableInteractiveTurnError(code, status);
+      },
+      trackEvent: jest.fn(),
+    });
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/api/harness',
+      createChatHarnessRouter({
+        commandHandler: handler,
+        resolveThreadAccess: async () => ({ access: 'owner', thread }),
+        getAdoTokenForUser: async () => null,
+      }),
+    );
+
+    const res = await request(app)
+      .post(`/api/harness/threads/${THREAD_ID}/commands`)
+      .send({ commandId: CMD_1, kind: 'send', text: 'Hello' });
+    expect(res.status).toBe(status);
+    expect(res.body).toEqual({ error: code });
+
+    const { socket, frames, sendFromClient } = makeFakeSocket();
+    const { deps } = makeGatewayDeps({
+      onCommand: (body: HarnessCommandBody) =>
+        handler.handle({ userId: USER_ID, threadId: THREAD_ID, body, transport: 'socket' }),
+    });
+    await attachInteractiveThreadStream(socket, THREAD_ID, {}, deps);
+    sendFromClient({ type: 'command', commandId: CMD_2, kind: 'send', text: 'Hello' });
+    await flushAsync();
+
+    expect(frames).toContainEqual({ type: 'error', code, commandId: CMD_2 });
+    expect([...store.rows.values()].map((row) => row.status)).toEqual(['rejected', 'rejected']);
     handler.dispose();
   });
 

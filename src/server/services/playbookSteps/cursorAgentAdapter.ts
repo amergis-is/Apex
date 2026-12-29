@@ -47,6 +47,11 @@ import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
 import {
+  PlaybookRepositoryPinError,
+  resolvePlaybookRepositoryPin,
+  type PlaybookRepository,
+} from './repositoryPin';
+import {
   deadlineFromNow,
   failStepRun,
   failStepRunForHuman,
@@ -115,7 +120,7 @@ function bindPolicySkill<T extends { prompt: string; skillContent?: string }>(
 
 /**
  * Admits the step's agent run on the isolated V2 document worker lane and returns its run id, or
- * null when the router did not reach a worker. The router's in-process fallback is a no-op here:
+ * the reason when the router did not reach a worker. The router's in-process fallback is a no-op here:
  * running the agent on App Service would hide a V2 failure, so the caller fails the step as
  * retryable instead.
  */
@@ -128,7 +133,28 @@ async function routeStepThroughV2(input: {
   skillContent: string;
   skillCompanions: Array<{ path: string; content: string }>;
   policy: PlaybookAgentRunPolicy;
-}): Promise<string | null> {
+  /** Absent when the project has no repository configured, so there is no code to read. */
+  repository?: PlaybookRepository;
+}): Promise<{ runId: string } | { failure: string }> {
+  let failure = 'Apex could not start the agent for this step. Retry the step.';
+  const prepareTurn = async () => {
+    const prepared = await prepareBackgroundWorkflowTurn(input.threadId, input.prompt);
+    if (!input.repository || input.policy.localAgent.customTools !== 'native-read-only') {
+      return prepared;
+    }
+    try {
+      const pin = await resolvePlaybookRepositoryPin(input.repository, prepared.groundedSha);
+      return {
+        ...prepared,
+        groundedSha: pin.groundedSha,
+        ...(pin.promptNote ? { prompt: `${prepared.prompt}\n\n${pin.promptNote}` } : {}),
+      };
+    } catch (error) {
+      // The router reports only that preparation failed, so keep the reason for the step.
+      if (error instanceof PlaybookRepositoryPinError) failure = error.message;
+      throw error;
+    }
+  };
   const decision = await routeBackgroundWorkflow({
     userId: input.userId,
     workflowClass: 'playbook-step',
@@ -140,7 +166,7 @@ async function routeStepThroughV2(input: {
     playbookAgentPolicy: input.policy,
     prepareWorker: async () => bindPolicySkill(
       {
-        ...(await prepareBackgroundWorkflowTurn(input.threadId, input.prompt)),
+        ...(await prepareTurn()),
         model: input.model,
       },
       input.skillContent,
@@ -150,7 +176,7 @@ async function routeStepThroughV2(input: {
     runInProcess: () => undefined,
     reportRecoverablePreparationFailure: () => undefined,
   });
-  return decision.route === 'worker' ? decision.runId : null;
+  return decision.route === 'worker' ? { runId: decision.runId } : { failure };
 }
 
 /** A failed read still runs the step: the agent is told the item could not be read. */
@@ -283,9 +309,9 @@ export async function executeCursorAgentStep(
   };
 
   if (await isV2TransportEnabled(context.initiatorUserId, context.project)) {
-    let v2RunId: string | null;
+    let routed: Awaited<ReturnType<typeof routeStepThroughV2>>;
     try {
-      v2RunId = await routeStepThroughV2({
+      routed = await routeStepThroughV2({
         userId: context.initiatorUserId,
         project: context.project,
         threadId: thread.id,
@@ -294,6 +320,16 @@ export async function executeCursorAgentStep(
         skillContent,
         skillCompanions,
         policy,
+        ...(skillConfig?.skillRepo
+          ? {
+              repository: {
+                provider: skillConfig.skillProvider ?? 'ado',
+                project: context.project,
+                repo: skillConfig.skillRepo,
+                branch: skillConfig.skillBranch ?? 'main',
+              },
+            }
+          : {}),
       });
     } catch (error) {
       await failStepRun({
@@ -302,14 +338,15 @@ export async function executeCursorAgentStep(
       });
       throw error;
     }
-    if (!v2RunId) {
+    if ('failure' in routed) {
       // Same end state as an agent run that failed: parked, retryable by a person.
       await failStepRunForHuman({
         stepRunId: context.stepRunId,
-        reason: 'Apex could not start the agent for this step. Retry the step.',
+        reason: routed.failure,
       });
       return { kind: 'suspended', expiresAt: stepExpiresAt };
     }
+    const v2RunId = routed.runId;
     await suspendStepRun({
       stepRunId: context.stepRunId,
       expiresAt: stepExpiresAt,

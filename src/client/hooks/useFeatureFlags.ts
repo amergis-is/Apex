@@ -38,3 +38,20 @@ export function useFeatureFlag(key: string, project: string | undefined): boolea
   const { flags } = useFeatureFlags(project);
   return flags[key] ?? false;
 }
+
+/**
+ * Evaluates a single user-scoped feature flag (without a selected project, e.g. on ProjectSelector).
+ * On error, enabled resolves to false.
+ */
+export function useUserFeatureFlag(key: string): { enabled: boolean; isLoading: boolean } {
+  const query = useQuery<EvaluateFlagsResponse>({
+    queryKey: ['feature-flags', 'evaluate', 'user'],
+    queryFn: () => apiFetch<EvaluateFlagsResponse>('/api/feature-flags/evaluate?scope=user'),
+    staleTime: 60_000,
+  });
+
+  return {
+    enabled: query.isError ? false : (query.data?.flags?.[key] ?? false),
+    isLoading: query.isLoading,
+  };
+}

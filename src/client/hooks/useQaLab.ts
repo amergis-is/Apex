@@ -20,6 +20,7 @@ import type {
   QaLabAssignableUsers,
   QaLabWorkItemBug,
   QaLabWorkItemList,
+  QaLabWorkItemStates,
   QaLabWorkItemTestCases,
 } from '../../shared/types/qaLab';
 
@@ -39,6 +40,20 @@ export function useQaLabWorkItems(project: string | null) {
       ),
     enabled: isAdoProject,
     staleTime: 60_000,
+  });
+}
+
+/** Every state Azure DevOps allows for each QA Lab work item type in the project. */
+export function useQaLabWorkItemStates(project: string | null) {
+  const isAdoProject = !!project && project.toLowerCase() !== 'apex';
+  return useQuery<QaLabWorkItemStates>({
+    queryKey: ['qa-lab', 'work-items-states', project],
+    queryFn: () =>
+      apiFetch(
+        `/api/interviews/work-items/states?project=${encodeURIComponent(project ?? '')}`,
+      ),
+    enabled: isAdoProject,
+    staleTime: 5 * 60_000,
   });
 }
 

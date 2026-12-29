@@ -818,5 +818,51 @@ describe('S2 chatHarness connection module', () => {
 
       runtime.dispose();
     });
+
+    const refusalCases: Array<[string, string]> = [
+      [
+        'USER_INTERACTIVE_LIMIT',
+        'You already have as many AI turns running or waiting as allowed. Finish or stop one before starting another.',
+      ],
+      ['RUN_NOT_RETRYABLE', "This reply can't be retried. Send your message again."],
+      ['INVALID_REQUESTER_ID', 'Did not reach the agent. Please try again.'],
+    ];
+
+    it.each(refusalCases)('shows user copy for %s from an error frame', async (code, copy) => {
+      const sockets: FakeWebSocket[] = [];
+      const runtime = createChatRuntime(FIXTURE_THREAD_ID, {
+        webSocketFactory: (url) => {
+          const sock = new FakeWebSocket(url);
+          sockets.push(sock);
+          return sock as unknown as WebSocket;
+        },
+        fetchImpl: jest.fn(async () => jsonResponse(makeSnapshot(), 200)) as unknown as typeof fetch,
+      });
+      runtime.start();
+      sockets[0].simulateOpen();
+      await flushMicrotasks();
+      await runtime.send(FIXTURE_CMD_ID_1, 'hello');
+      sockets[0].simulateMessage({ type: 'error', code, commandId: FIXTURE_CMD_ID_1 });
+
+      expect(runtime.getState().lastFailure?.reason).toBe(copy);
+      runtime.dispose();
+    });
+
+    it.each(refusalCases)('shows user copy for %s from the HTTP fallback', async (code, copy) => {
+      const runtime = createChatRuntime(FIXTURE_THREAD_ID, {
+        webSocketFactory: (url) => new FakeWebSocket(url) as unknown as WebSocket,
+        fetchImpl: jest.fn(async (url: RequestInfo | URL) =>
+          String(url).endsWith('/commands')
+            ? jsonResponse({ error: code }, 429)
+            : jsonResponse(makeSnapshot(), 200),
+        ) as unknown as typeof fetch,
+      });
+      runtime.start();
+      await flushMicrotasks();
+      await runtime.send(FIXTURE_CMD_ID_1, 'hello');
+
+      expect(runtime.getState().lastFailure?.reason).toBe(copy);
+      runtime.dispose();
+    });
   });
 });

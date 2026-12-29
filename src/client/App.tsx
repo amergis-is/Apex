@@ -20,6 +20,8 @@ import { ProjectSelector } from './components/ProjectSelector';
 import { AgentHome } from './components/AgentHome';
 import { FoundationSkillUpdateBanner } from './components/FoundationSkillUpdateBanner';
 import { ChatAgentPanel, type StartPanelChatOptions } from './components/ChatAgentPanel';
+import { DesktopLocalAgentBar } from './components/DesktopLocalAgentBar';
+import { getDesktopHomeChatBridge } from './utils/desktopHomeChatBridge';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ToastContainer } from './components/ToastContainer';
 import { useAppShell } from './hooks/useAppShell';
@@ -712,24 +714,26 @@ function App() {
   }, [currentView, selectedProject, syncHomeThreadUrl, location.search, documentLink.link, documentLink.project]);
 
   const handleStartPanelChat = useCallback(async (options?: StartPanelChatOptions) => {
-    if (!can('chat:view') || !can('chat:create')) return;
+    const desktopBridge = getDesktopHomeChatBridge();
+    if (!desktopBridge && (!can('chat:view') || !can('chat:create'))) return;
     setChatOpen(true);
     setFirstMessageError(null);
+    const effectiveProject = selectedProject || (desktopBridge ? 'Desktop' : '');
     if (!options) {
       setActiveThreadId(null);
       setActiveThreadProject(null);
-      sessionStorage.removeItem(`agentHomeThreadId:${selectedProject}`);
+      sessionStorage.removeItem(`agentHomeThreadId:${effectiveProject}`);
       syncHomeThreadUrl(null);
       return;
     }
-    if (!panelRepo || startChat.isPending) return;
+    if ((!desktopBridge && !panelRepo) || startChat.isPending) return;
     const startingLocationKey = locationRef.current.key;
     try {
       const result = await startChat.mutateAsync({
         kickoff: {
-          project: selectedProject,
-          repo: panelRepo.name,
-          branch: panelRepo.defaultBranch ?? 'main',
+          project: effectiveProject,
+          repo: panelRepo?.name ?? 'local',
+          branch: panelRepo?.defaultBranch ?? 'main',
           skillProvider: activeSkillConfig?.skillProvider ?? undefined,
           model: options?.model ?? DEFAULT_MODEL_ID,
           skillSettingsId: activeSkillConfig?.id ?? selectedSkillSettingsId ?? undefined,
@@ -742,11 +746,27 @@ function App() {
         skipAutoKickoff: true,
       });
       setActiveThreadId(result.threadId);
-      setActiveThreadProject(selectedProject);
+      setActiveThreadProject(effectiveProject);
       if (locationRef.current.key === startingLocationKey) {
         syncHomeThreadUrl(result.threadId);
       }
       if (options?.initialMessage) {
+        if (desktopBridge?.sendHomeChatCommand) {
+          const receipt = await desktopBridge.sendHomeChatCommand(result.threadId, {
+            commandId: createChatTurnId(),
+            kind: 'send',
+            text: options.initialMessage,
+            model: options.model ?? DEFAULT_MODEL_ID,
+            ...(options.attachments?.length ? { attachments: options.attachments } : {}),
+          });
+          if (receipt.status === 'rejected') {
+            setFirstMessageError({
+              threadId: result.threadId,
+              message: friendlyChatErrorMessage(receipt.reason ?? null),
+            });
+          }
+          return;
+        }
         const res = await fetch(`/api/harness/threads/${result.threadId}/commands`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -857,6 +877,77 @@ function App() {
   if (isAuthenticated === null) return <div className="app-loading"><ApexLoader size={80} /></div>;
   if (!isAuthenticated) return <Login />;
   if (devAccessDenied) return <DevEnvAccessDenied onLogout={() => { void handleLogout(); }} />;
+
+  const isDesktopApp = typeof window !== 'undefined'
+    && Boolean((window as Window & { apexDesktop?: unknown }).apexDesktop);
+
+  if (isDesktopApp) {
+    const desktopProject = selectedProject || 'Desktop';
+    const desktopActiveThread =
+      activeThread && activeThread.id === activeThreadId ? activeThread : null;
+    return (
+      <ErrorBoundary FallbackComponent={ViewErrorFallback}>
+        <NotificationWrapper can={can}>
+          <div className="app">
+            <AppSidebar
+              currentView="home"
+              collapsed={sidebarCollapsed}
+              onToggleCollapsed={handleToggleSidebar}
+              empty
+              can={can}
+              onNavigateHome={handleNavigateHome}
+              onNavigateCalendar={() => {}}
+              onNavigatePlanning={() => {}}
+              onNavigateCloudCost={() => {}}
+              onNavigateBacklog={() => {}}
+              onNavigateAdmin={() => {}}
+            />
+            <div className={`app-main ${sidebarCollapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}`}>
+              <DesktopLocalAgentBar />
+              <div className="agent-home-keepalive">
+                <AgentHome
+                  selectedProject={desktopProject}
+                  isActive
+                  onHomeViewChange={handleHomeViewChange}
+                  onRestoreThread={handleRestoreHomeThread}
+                />
+                {/* data-testid-exempt — ChatAgentPanel API has no data-testid prop */}
+                <ChatAgentPanel
+                  thread={desktopActiveThread}
+                  activeThreadId={desktopActiveThread?.id ?? null}
+                  isLoadingThread={
+                    Boolean(activeThreadId)
+                    && (isFetchingActiveThread || !desktopActiveThread)
+                  }
+                  isOpen={chatOpen}
+                  onClose={() => setChatOpen(false)}
+                  onNewChat={handleStartPanelChat}
+                  onSelectThread={(id) => {
+                    setActiveThreadId(id || null);
+                    setActiveThreadProject(id ? desktopProject : null);
+                    syncHomeThreadUrl(id || null);
+                  }}
+                  selectedProject={desktopProject}
+                  canStartNewChat={!startChat.isPending}
+                  isStartingNewChat={startChat.isPending}
+                  newChatError={
+                    startChat.error?.message
+                    ?? (firstMessageError?.threadId === activeThreadId
+                      ? firstMessageError.message
+                      : undefined)
+                  }
+                  onClearNewChatError={() => setFirstMessageError(null)}
+                  launchedFromHome
+                  selectedSkillSettingsId={selectedSkillSettingsId}
+                />
+              </div>
+            </div>
+          </div>
+          <ToastContainer />
+        </NotificationWrapper>
+      </ErrorBoundary>
+    );
+  }
 
   if (currentView === 'project-selector') {
     // Restricted users never see the project picker — show a brief loader while redirecting.

@@ -73,6 +73,16 @@ async function stubWorkBoardApis(page: import('@playwright/test').Page) {
           'planning:roadmap',
           'home:view',
         ],
+        roles: ['member'],
+        groups: ['Developer'],
+        userId: 'u1',
+        isSuperAdmin: false,
+        changelogUnread: false,
+        currentChangelogVersion: '0.0.0-e2e',
+        lastSeenChangelogVersion: '0.0.0-e2e',
+        showChangelogOnLogin: false,
+        betaAnnouncementDismissed: true,
+        restrictedAccess: null,
       }),
     });
   });
@@ -171,6 +181,11 @@ test.describe('Work Board native rollout @work-board', () => {
     await suppressSseStreams(page);
     await suppressBetaAnnouncement(page);
     await stubWorkBoardApis(page);
+    // The sample items belong to the Apex project.
+    await page.addInitScript(() => {
+      window.localStorage.setItem('selectedProject', 'Apex');
+      window.localStorage.setItem('selectedAreaPath', 'Apex');
+    });
   });
 
   test('board view loads with columns when user has work-board:view', async ({ page, loginAsPersona }) => {

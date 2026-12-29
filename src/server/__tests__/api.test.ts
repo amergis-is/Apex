@@ -47,9 +47,20 @@ jest.mock('../services/projectCatalogService', () => ({
 }));
 
 jest.mock('../services/projectAccessRequestService', () => ({
+  AccessRequestValidationError: class AccessRequestValidationError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = 'AccessRequestValidationError';
+    }
+  },
+  createFreeTextAccessRequest: jest.fn(),
   createProjectAccessRequests: jest.fn(),
   listCurrentUserAccessRequests: jest.fn(),
   listRequestableProjectsForUser: jest.fn(),
+}));
+
+jest.mock('../services/featureFlagService', () => ({
+  isFeatureEnabled: jest.fn().mockResolvedValue(false),
 }));
 
 jest.mock('../services/workerTierHealthService', () => ({
@@ -300,6 +311,115 @@ describe('API Routes', () => {
 
       expect(response.body).toEqual({ error: 'Unauthorized' });
       expect(mockProjectAccessRequestService.listCurrentUserAccessRequests).not.toHaveBeenCalled();
+    });
+
+    it('creates a free-text access request when flag is on and omits reason from response (VT-13)', async () => {
+      const { isFeatureEnabled } = jest.requireMock('../services/featureFlagService') as { isFeatureEnabled: jest.Mock };
+      isFeatureEnabled.mockResolvedValueOnce(true);
+      mockProjectAccessRequestService.createFreeTextAccessRequest.mockResolvedValue({
+        id: 'ft-1',
+        userId: 'user-1',
+        project: null,
+        status: 'pending',
+        requestedAt: '2026-12-21T12:00:00Z',
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewNote: null,
+      });
+
+      const response = await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ reason: 'Need access for Q1 planning' })
+        .expect(201);
+
+      expect(response.body.requests).toHaveLength(1);
+      expect(response.body.requests[0].project).toBeNull();
+      expect('reason' in response.body.requests[0]).toBe(false);
+      expect(mockProjectAccessRequestService.createFreeTextAccessRequest).toHaveBeenCalledWith(
+        'user-1',
+        'Need access for Q1 planning',
+      );
+    });
+
+    it('returns 500 when free-text create throws an unexpected error (VT-14)', async () => {
+      const { isFeatureEnabled } = jest.requireMock('../services/featureFlagService') as { isFeatureEnabled: jest.Mock };
+      isFeatureEnabled.mockResolvedValueOnce(true);
+      mockProjectAccessRequestService.createFreeTextAccessRequest.mockRejectedValueOnce(new Error('boom'));
+
+      const response = await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ reason: 'Need access' })
+        .expect(500);
+
+      expect(response.body).toEqual({ error: 'Failed to create project access requests' });
+    });
+
+    it('returns null project and no reason on /me for free-text pending rows (VT-15)', async () => {
+      mockProjectAccessRequestService.listCurrentUserAccessRequests.mockResolvedValueOnce([
+        {
+          id: 'ft-1',
+          userId: 'user-1',
+          project: null,
+          status: 'pending',
+          requestedAt: '2026-12-21T12:00:00Z',
+          reviewedBy: null,
+          reviewedAt: null,
+          reviewNote: null,
+        },
+      ]);
+
+      const response = await request(buildAppWithUser(profile))
+        .get('/api/project-access-requests/me')
+        .expect(200);
+
+      expect(response.body.requests[0].project).toBeNull();
+      expect('reason' in response.body.requests[0]).toBe(false);
+    });
+
+    it('rejects mixed shape, invalid text, super admins, unauthenticated, and flag-off free-text (VT-16)', async () => {
+      const { isFeatureEnabled } = jest.requireMock('../services/featureFlagService') as { isFeatureEnabled: jest.Mock };
+
+      // Mixed shape -> 400 (BR-006)
+      await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ projects: ['MaxView'], reason: 'Need access' })
+        .expect(400);
+
+      // Empty / whitespace / over-500 -> 400
+      await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ reason: '   ' })
+        .expect(400);
+
+      await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ reason: 'a'.repeat(501) })
+        .expect(400);
+
+      // Super admin -> 403 on both shapes (BR-009)
+      const superAdminProfile = { oid: 'admin-1', upn: 'ryamiller@amergis.com' };
+      await request(buildAppWithUser(superAdminProfile))
+        .post('/api/project-access-requests')
+        .send({ reason: 'Need access' })
+        .expect(403);
+
+      await request(buildAppWithUser(superAdminProfile))
+        .post('/api/project-access-requests')
+        .send({ projects: ['MaxView'] })
+        .expect(403);
+
+      // Unauthenticated -> 401
+      await request(app)
+        .post('/api/project-access-requests')
+        .send({ reason: 'Need access' })
+        .expect(401);
+
+      // Flag off for { reason } -> 404
+      isFeatureEnabled.mockResolvedValueOnce(false);
+      await request(buildAppWithUser(profile))
+        .post('/api/project-access-requests')
+        .send({ reason: 'Need access' })
+        .expect(404);
     });
   });
 

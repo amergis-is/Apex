@@ -1,0 +1,100 @@
+---
+description: Electron best practices for the Apex desktop shell (security and performance), based on the official Electron checklists
+globs: desktop/**/*.ts,desktop/**/*.mjs,desktop/**/*.html,desktop/package.json,src/client/utils/desktopHomeChatBridge.ts
+alwaysApply: false
+---
+
+# Electron desktop best practices
+
+Applies to the `desktop/` Electron shell and the client code that talks to it through `window.apexDesktop`.
+
+Sources (read these when a rule below is unclear):
+
+- Security: https://www.electronjs.org/docs/latest/tutorial/security
+- Performance: https://www.electronjs.org/docs/latest/tutorial/performance
+
+## Why this matters here
+
+Electron is not a browser. Code in the main process and the local agent worker can read files and run commands. The shell loads the Apex web app from a remote origin (`desktop/src/main/channel.ts`), so a web-app XSS bug must not become code execution on the user's machine. Treat everything the renderer sends as untrusted input.
+
+## Security rules
+
+Do these on every change. The numbers match the Electron security checklist.
+
+### Window and renderer (1, 2, 3, 4, 6, 8, 9, 10)
+
+- Load only `https:` origins in staging and prod. The dev channel may use `http://localhost`.
+- Keep `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true` in `desktop/src/main/window.ts`.
+- Never set `allowRunningInsecureContent`, `experimentalFeatures`, or `enableBlinkFeatures`.
+- Never load remote content in a window that has Node.js access.
+
+### Preload and the bridge (3, 20)
+
+- A sandboxed preload cannot `require` local files. Use type-only imports and inline the channel names in `desktop/src/preload/index.ts`. Keep them equal to `IPC_CHANNELS` in `desktop/src/shared/bridge.ts`.
+- Expose small named functions with `contextBridge.exposeInMainWorld`. Never expose `ipcRenderer`, `ipcRenderer.on`, or `send`.
+- Never pass a renderer callback straight to `ipcRenderer.on`. Wrap it so the renderer gets the payload only, not the `IpcRendererEvent`. See `subscribeHomeChatStream`.
+- When you add a bridge method, update `BRIDGE_METHOD_NAMES` and `bridge.test.ts` in the same change.
+
+### IPC (17)
+
+- Every `ipcMain.handle` must check the sender first. Use `isAllowedIpcSender` in `desktop/src/main/ipc.ts`.
+- Validate the type and shape of every argument. Do not trust the renderer.
+- Do not return secrets, tokens, or file contents the renderer does not need.
+
+### Navigation, windows, and external links (13, 14, 15)
+
+- Block `will-navigate`, `will-redirect`, and new windows unless `decideNavigation` allows them (`desktop/src/main/navigationPolicy.ts`).
+- Compare origins with `new URL(...).origin`. Never use `startsWith` on a URL string.
+- Call `shell.openExternal` only with `https:` URLs. Never pass a URL that came from the renderer, a model, or a file without that check.
+
+### Permissions, CSP, and protocols (5, 7, 18)
+
+- Deny permission requests by default. Allow-list each permission by name (`setPermissionRequestHandler` in `window.ts`).
+- Serve pages with a strict `Content-Security-Policy`. Never use `*`.
+- Prefer a custom protocol over `file://` for local pages. Keep `file://` pages static and with no remote scripts.
+
+### Updates and packaging (16, 19)
+
+- Stay on a current Electron major. Move one major version at a time and read the breaking-changes list.
+- Before packaging, flip fuses with `@electron/fuses`. Turn off `runAsNode` and `nodeCliInspect` unless you need them.
+
+### Apex-specific security rules
+
+- The local agent worker runs with file and shell tools in the folder the user picks. Do not widen its tools or folder without a decision from the team.
+- Do not read secrets from the repo `.env` in a packaged build. Store credentials with Electron `safeStorage` or the OS credential store.
+- Pass a child process only the environment variables it needs. Do not copy all of `process.env` into new code.
+- Never log tokens, API keys, or full prompts.
+
+## Performance rules
+
+Measure first. Profile with Chrome DevTools or tracing, find the slowest step, fix that step, and measure again. Remove temporary timing logs before you merge.
+
+1. **Check a module before you add it.** Measure its load cost with `node --cpu-prof --heap-prof -e "require('<module>')"`. `@cursor/sdk` took about one second to load in our test. Load it only in the agent worker, never in the main process.
+2. **Do startup work late.** Load heavy modules when first used. Start optional work after the window is visible. Warming the agent early is fine because it runs in the worker, not the main process.
+3. **Never block the main process.** Use async `fs` and `child_process`. Do not use synchronous IPC (`sendSync`) or `@electron/remote`. Put CPU-heavy work in a worker thread or a separate process.
+4. **Do not block the renderer.** Use `requestIdleCallback` for small background work and Web Workers for long work. Batch high-rate stream updates so rendering stays smooth.
+5. **Skip polyfills.** Electron's Chromium is known and current. Keep the TypeScript `target` at the newest level Electron supports (`ES2022` today).
+6. **Avoid needless network at startup.** Bundle fonts and static assets that do not change. Do not make the window wait on a request it does not need.
+7. **Bundle before you ship.** Many small `require()` calls are slow, mostly on Windows. Bundle the main process and the worker into few files for packaged builds.
+8. **Remove the default menu if the app has no menu.** Call `Menu.setApplicationMenu(null)` before the `ready` event.
+
+## Review checklist for desktop changes
+
+- Does a new IPC channel check the sender and validate its arguments?
+- Does a new bridge method expose only data, not raw Electron APIs?
+- Does a new link or window path go through `decideNavigation`?
+- Does new code load a heavy module in the main process? If yes, move it to the worker.
+- Does new code use a synchronous `fs` or `child_process` call in the main process?
+
+## Known gaps in the current shell
+
+Fix these before the first packaged release. Update this list when you close one.
+
+- No fuses are set. The worker starts with `child_process.fork` and `ELECTRON_RUN_AS_NODE=1`, so `runAsNode` must stay on. First move the worker to `utilityProcess.fork` (the worker already reads `process.parentPort`), then turn `runAsNode` off.
+- The worker and the MCP client get a copy of all of `process.env`.
+- `readCursorApiKeyFromDotEnv` in `localHomeChatService.ts` reads the repo `.env` with synchronous `fs`. It is a dev-only fallback. Remove it before packaging.
+- Navigation and new-window handlers are set on the main window only. Register them on `web-contents-created` if the app opens more windows or a `<webview>`.
+- `isAllowedIpcSender` compares the sender URL. The Electron docs advise checking `senderFrame.origin`.
+- No app-wide `Content-Security-Policy` is set. In `src/server`, only four download routes in `routes/api.ts` set one.
+- `load-failed.html` loads over `file://`.
+- The app does not call `Menu.setApplicationMenu(null)`, and the build is `tsc` output with no bundle step.

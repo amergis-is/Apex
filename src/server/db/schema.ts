@@ -672,7 +672,8 @@ export const buildAllowlistAudit = pgTable('build_allowlist_audit', {
 export const projectAccessRequests = pgTable('project_access_requests', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: text('user_id').notNull().references(() => appUsers.oid, { onDelete: 'cascade' }),
-  project: text('project').notNull(),
+  project: text('project'),
+  requestReason: text('request_reason'),
   status: text('status').$type<ProjectAccessRequestStatus>().notNull().default('pending'),
   requestedAt: timestamp('requested_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   reviewedBy: text('reviewed_by'),

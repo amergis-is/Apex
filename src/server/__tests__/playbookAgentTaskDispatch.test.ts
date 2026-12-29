@@ -195,6 +195,7 @@ describe('any other Skill runs the agent on its own, as before', () => {
       skillPath: AUTONOMOUS_PATH,
       skillContent: 'body',
       model: 'claude-4',
+      groundedSha: 'a'.repeat(40),
     });
     routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
 

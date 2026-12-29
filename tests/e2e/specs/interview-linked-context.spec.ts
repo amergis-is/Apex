@@ -3,8 +3,8 @@
  * Linked Interview context survives kickoff creation and supports remove/undo.
  */
 import type { Page, Route } from '@playwright/test';
-import { test, expect, SeedApi } from '../support/fixtures';
-import { stubAdoProjects, stubAllAiTraffic } from '../support/api-stubs';
+import { test, expect, SeedApi, E2E_PROJECT, PERSONA_OIDS, selectE2eProject } from '../support/fixtures';
+import { stubAdoProjects, stubAllAiTraffic, stubHarnessThread } from '../support/api-stubs';
 
 const ADR = {
   type: 'adr' as const,
@@ -135,10 +135,22 @@ test.describe('Interview linked context @interview-flow @pipeline @a11y', () => 
   test('VT-10 AC-0: kickoff links persist and remove Undo restores the final set', async ({
     page,
     loginAsPersona,
+    e2eApi,
   }) => {
+    await SeedApi.seedProjectSettings(e2eApi, {
+      project: E2E_PROJECT,
+      friendlyName: 'Linked context',
+      isDefault: true,
+      approvalMode: 'any_one',
+      interviewSkillPath: '.cursor/skills/grill-with-docs/SKILL.md',
+      prdApprovers: [PERSONA_OIDS.qa],
+      designDocApprovers: [PERSONA_OIDS.qa],
+    });
+    await selectE2eProject(page);
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await stubStatefulLinkedContext(page);
+    await stubHarnessThread(page, '*', { harnessArea: 'interview' });
 
     // Let kickoff create a real chat thread while all message/AI traffic remains stubbed.
     await page.route('**/api/chat/threads', async (route) => {
@@ -153,6 +165,7 @@ test.describe('Interview linked context @interview-flow @pipeline @a11y', () => 
 
     // Given an accepted ADR and Design Module staged during Interview kickoff.
     await page.goto('/backlog/interview/new');
+    await page.getByTestId('interview-compose-linked-context-trigger').click();
     const picker = page.getByTestId('linked-context-picker');
     await expect(picker).toBeVisible();
 
@@ -170,6 +183,10 @@ test.describe('Interview linked context @interview-flow @pipeline @a11y', () => 
     await expect(
       page.getByTestId(`linked-context-link-design-module-${DESIGN_MODULE.id}`),
     ).toBeVisible();
+
+    await designModuleFilter.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByTestId('interview-compose-linked-context-count')).toHaveText('2');
 
     await page.getByTestId('interview-compose-title').fill('[E2E] Linked Context Round Trip');
     await page.getByTestId('interview-compose-message').fill(

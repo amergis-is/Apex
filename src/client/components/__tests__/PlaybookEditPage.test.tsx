@@ -4,8 +4,9 @@ import { PlaybookEditPage } from '../PlaybookEditPage';
 
 const mockCan = jest.fn();
 const mockUseDefinition = jest.fn();
+let mockPermissionsLoaded = true;
 jest.mock('../../hooks/useAppShell', () => ({
-  useAppShell: () => ({ can: mockCan }),
+  useAppShell: () => ({ can: mockCan, permissionsLoaded: mockPermissionsLoaded }),
 }));
 
 jest.mock('../../hooks/usePlaybookDefinitions', () => ({
@@ -81,6 +82,15 @@ const connectorDetail = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPermissionsLoaded = true;
+});
+
+it('waits for permissions before it decides to redirect', () => {
+  mockPermissionsLoaded = false;
+  renderPage(false);
+
+  expect(screen.getByText('Loading Playbook editor…')).toBeInTheDocument();
+  expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
 });
 
 it('shows details, versions, advanced draft editing, and the graph-builder link to authors', () => {
