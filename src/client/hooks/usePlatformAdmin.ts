@@ -201,11 +201,11 @@ export function useMyProjectAccessRequests(enabled = true) {
 export function useCreateProjectAccessRequests() {
   const queryClient = useQueryClient();
   return useMutation<ProjectAccessRequest[], Error, CreateProjectAccessRequestsRequest>({
-    mutationFn: async ({ projects }) => {
+    mutationFn: async (payload) => {
       const data = await platformAdminFetch<ProjectAccessRequestsResponse>('/api/project-access-requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projects }),
+        body: JSON.stringify(payload),
       });
       return data.requests;
     },

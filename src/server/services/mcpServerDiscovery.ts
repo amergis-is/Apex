@@ -7,6 +7,7 @@ import {
   type PrebuiltProvider,
 } from '../../shared/types/mcpServers';
 import { McpServerError } from './mcpServerErrors';
+import { getMcpServerFetchStub } from './mcpServerFetchStub';
 import { assertResolvedPublicHttpsUrl } from './mcpServerOpenApi';
 
 const PENDO_TOKEN_URL = 'https://app.pendo.io/oauth/v1/token';
@@ -530,6 +531,15 @@ export async function discoverRemoteMcpTools(
   input: { url: string; headers: Record<string, string> },
   deps: { listTools?: (url: string, headers: Record<string, string>) => Promise<McpToolListing[]> } = {}
 ): Promise<DiscoveredMcpTool[]> {
+  // E2E_MODE: the seed route installs a fetch stub; discovery returns canned
+  // read-only tools instead of opening a real MCP transport to the URL.
+  if (process.env.E2E_MODE === 'true' && getMcpServerFetchStub()) {
+    return [{
+      name: 'lookup_ticket',
+      description: 'Look up a ticket by email address',
+      readOnly: true,
+    }];
+  }
   const listed = await (deps.listTools ?? listToolsWithHeaders)(input.url, input.headers);
   return listed.flatMap((tool) => {
     const discovered = toDiscovered(tool);

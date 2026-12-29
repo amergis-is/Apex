@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdrChatView } from '../AdrChatView';
 import type { AgentRunPhase, ChatAttachment } from '../../../shared/types/chat';
 import type { Adr } from '../../../shared/types/adr';
+import type { PendingCommand } from '../../chatHarness/types';
 
 const mockNavigate = jest.fn();
 const deleteMutate = jest.fn();
@@ -75,13 +76,16 @@ jest.mock('../../chatHarness', () => ({
   useChatRuntime: () => ({
     runtime: {
       getDisplayedMessages: () => mockStreamState.messages,
+      send: mockHarnessSend,
+      steer: mockSteer,
+      getState: () => ({ lastFailure: null }),
       clearReceipt: jest.fn(),
       clearFailure: jest.fn(),
       refreshSnapshot: jest.fn().mockResolvedValue(null),
     },
     state: {
       threadId: 'thread-1',
-      harnessArea: null,
+      harnessArea: mockHarnessArea,
       snapshotLoaded: true,
       snapshotError: null,
       snapshotStatusCode: null,
@@ -112,7 +116,7 @@ jest.mock('../../chatHarness', () => ({
       retryReason: null,
       retryableRunId: null,
       groundingPreparation: null,
-      pendingCommands: [],
+      pendingCommands: mockPendingCommands,
       lastReceipt: null,
       stopping: false,
       lastFailure: null,
@@ -138,6 +142,10 @@ jest.mock('../../hooks/useProjectSkillConfig', () => ({
 }));
 
 let mockAttachments: ChatAttachment[] = [];
+let mockPendingCommands: PendingCommand[] = [];
+let mockHarnessArea: 'adr' | null = null;
+const mockHarnessSend = jest.fn().mockResolvedValue(null);
+const mockSteer = jest.fn().mockResolvedValue(null);
 
 jest.mock('../../hooks/useChatAttachments', () => ({
   useChatAttachments: () => ({
@@ -272,6 +280,8 @@ describe('AdrChatView — delete', () => {
     createCommentMutateAsync.mockResolvedValue(undefined);
     mockChatThread = null;
     mockAttachments = [];
+    mockPendingCommands = [];
+    mockHarnessArea = null;
     mockStreamState = { messages: [], streamingText: '', thinkingText: '', status: 'idle' };
     mockFetch(() => Promise.resolve({
       ok: true,
@@ -545,6 +555,51 @@ describe('AdrChatView — delete', () => {
     expect(screen.getByPlaceholderText('Continue the ADR interview… (Enter to send)')).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('adr-stop-btn')).not.toBeInTheDocument();
+  });
+
+  it('unlocks the composer after the agent reply while the accepted send is still pending', () => {
+    mockHarnessArea = 'adr';
+    mockPendingCommands = [
+      { commandId: 'send-1', kind: 'send', status: 'accepted', sentAt: Date.now() },
+    ];
+    mockStreamState = {
+      messages: [
+        { id: 'u1', role: 'user', text: 'What should we decide?', ts: '2026-10-27T00:00:00.000Z' },
+        { id: 'a1', role: 'agent', text: 'Use a queue.', ts: '2026-10-27T00:00:01.000Z' },
+      ],
+      streamingText: '',
+      thinkingText: '',
+      status: 'running',
+    };
+
+    renderAdrView();
+
+    expect(screen.getByPlaceholderText('Continue the ADR interview… (Enter to send)')).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  });
+
+  it('steers the active run when the user answers before the run has ended', async () => {
+    mockHarnessArea = 'adr';
+    mockStreamState = {
+      messages: [
+        { id: 'u1', role: 'user', text: 'What should we decide?', ts: '2026-10-27T00:00:00.000Z' },
+        { id: 'a1', role: 'agent', text: 'Use a queue.', ts: '2026-10-27T00:00:01.000Z' },
+      ],
+      streamingText: '',
+      thinkingText: '',
+      status: 'running',
+    };
+
+    renderAdrView();
+    fireEvent.change(screen.getByPlaceholderText('Continue the ADR interview… (Enter to send)'), {
+      target: { value: 'Use Service Bus.' },
+    });
+    fireEvent.click(screen.getByTestId('adr-send-btn'));
+
+    await waitFor(() => {
+      expect(mockSteer).toHaveBeenCalledWith(expect.any(String), 'Use Service Bus.');
+    });
+    expect(mockHarnessSend).not.toHaveBeenCalled();
   });
 
   it('keeps the composer busy while a running thread is still waiting on the first agent reply', () => {

@@ -153,6 +153,8 @@ export const CabReleaseAssistantPanel: React.FC<CabReleaseAssistantPanelProps> =
   useEffect(() => {
     if (
       !threadId
+      // A send before the chat has loaded is dropped.
+      || !session.snapshotLoaded
       || kickoffSentRef.current
       || session.isPreparing
       || !kickoffText
@@ -164,7 +166,7 @@ export const CabReleaseAssistantPanel: React.FC<CabReleaseAssistantPanelProps> =
     void sendKickoff(kickoffText, {
       skill: { name: CAB_RELEASE_SKILL_NAME, path: CAB_RELEASE_SKILL_PATH },
     });
-  }, [threadId, kickoffText, sendKickoff, session.isPreparing, awaitingProdConfirmation]);
+  }, [threadId, kickoffText, sendKickoff, session.isPreparing, session.snapshotLoaded, awaitingProdConfirmation]);
 
   const handleResizeMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault();

@@ -12,6 +12,7 @@ import type {
   ChatThreadStatus,
   ChatTurnSkill,
 } from '../../shared/types/chat';
+import { friendlyChatErrorMessage } from '../../shared/utils/chatProgressCopy';
 import type { trackEvent } from '../services/telemetry';
 import {
   createChatHarnessConnection,
@@ -19,6 +20,7 @@ import {
   type ChatHarnessConnectionHandlers,
   type ChatHarnessConnectionOptions,
 } from './connection';
+import { createDesktopConnectionOverrides } from '../utils/desktopHomeChatBridge';
 import { createChatHarnessStore, type ChatHarnessStore } from './store';
 import {
   CHAT_HARNESS_TIMING_EVENT,
@@ -198,6 +200,15 @@ const IDLE_RUNTIME_STATE: RuntimeState = Object.freeze({
 
 const NOOP_UNSUBSCRIBE = (): void => {};
 
+const COMMAND_FAILED_TEXT = 'Did not reach the agent. Please try again.';
+const SERVER_CODE_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+
+/** Maps server codes to user copy; a code without copy is never shown raw. */
+function formatCommandFailureReason(raw: string): string {
+  const friendly = friendlyChatErrorMessage(raw);
+  return SERVER_CODE_PATTERN.test(friendly) ? COMMAND_FAILED_TEXT : friendly;
+}
+
 function formatErrorFrameReason(code: string): string {
   switch (code) {
     case 'missing-skill':
@@ -209,7 +220,9 @@ function formatErrorFrameReason(code: string): string {
     case 'thread-not-found':
       return 'This conversation could not be found. Reload the page and try again.';
     default:
-      return 'Did not reach the agent. Please try again.';
+      return SERVER_CODE_PATTERN.test(code)
+        ? formatCommandFailureReason(code)
+        : COMMAND_FAILED_TEXT;
   }
 }
 
@@ -280,6 +293,11 @@ export function createChatRuntime(
       }
     }, receipt.autoDismissMs);
   };
+
+  const desktopOverrides =
+    !deps.webSocketFactory && !deps.fetchImpl
+      ? createDesktopConnectionOverrides()
+      : {};
 
   const connection = createChatHarnessConnection(
     threadId,
@@ -370,8 +388,9 @@ export function createChatRuntime(
             .catch((err: unknown) => {
               inFlightCommands.delete(originalBody.commandId);
               retriedOverHttp.delete(originalBody.commandId);
-              const message =
-                err instanceof Error ? err.message : 'Failed to send command';
+              const message = formatCommandFailureReason(
+                err instanceof Error ? err.message : 'Failed to send command',
+              );
               store.markCommandFailed(
                 originalBody.commandId,
                 originalBody.kind,
@@ -448,8 +467,8 @@ export function createChatRuntime(
     },
     {
       lastEventId: deps.lastEventId,
-      webSocketFactory: deps.webSocketFactory,
-      fetchImpl: deps.fetchImpl,
+      webSocketFactory: deps.webSocketFactory ?? desktopOverrides.webSocketFactory,
+      fetchImpl: deps.fetchImpl ?? desktopOverrides.fetchImpl,
       firstRetryDelayMs: deps.firstRetryDelayMs,
       backoffBaseMs: deps.backoffBaseMs,
       backoffMaxMs: deps.backoffMaxMs,
@@ -481,8 +500,9 @@ export function createChatRuntime(
     } catch (err: unknown) {
       inFlightCommands.delete(body.commandId);
       retriedOverHttp.delete(body.commandId);
-      const message =
-        err instanceof Error ? err.message : 'Failed to send command';
+      const message = formatCommandFailureReason(
+        err instanceof Error ? err.message : 'Failed to send command',
+      );
       store.markCommandFailed(
         body.commandId,
         body.kind,

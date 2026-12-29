@@ -140,7 +140,10 @@ describe('TBI-002 / VT-13 / VT-14 — evaluation definition seed', () => {
 describe('design doc evaluation definition seed', () => {
   const dir = path.resolve(process.cwd(), 'migrations');
   const file = fs.readdirSync(dir).filter((name) => name.endsWith('_workflow-evaluation-design-doc.sql'));
-  const [up = '', down = ''] = fs.readFileSync(path.join(dir, file[0] ?? ''), 'utf8').split(/-- Down Migration/i);
+  const [up = '', down = ''] = fs
+    .readFileSync(path.join(dir, file[0] ?? ''), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .split(/-- Down Migration/i);
 
   it('seeds one design_doc_human_review row matching the shared rubric and judge schema', () => {
     expect(file).toHaveLength(1);
@@ -163,7 +166,10 @@ describe('design doc evaluation definition seed', () => {
 describe('test cases evaluation definition seed', () => {
   const dir = path.resolve(process.cwd(), 'migrations');
   const file = fs.readdirSync(dir).filter((name) => name.endsWith('_workflow-evaluation-test-cases.sql'));
-  const [up = '', down = ''] = fs.readFileSync(path.join(dir, file[0] ?? ''), 'utf8').split(/-- Down Migration/i);
+  const [up = '', down = ''] = fs
+    .readFileSync(path.join(dir, file[0] ?? ''), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .split(/-- Down Migration/i);
 
   it('seeds one test_cases_human_review row matching the shared rubric and judge schema', () => {
     expect(file).toHaveLength(1);
@@ -188,7 +194,10 @@ describe('test cases evaluation definition seed', () => {
 describe('blind judge definition version 2', () => {
   const dir = path.resolve(process.cwd(), 'migrations');
   const file = fs.readdirSync(dir).filter((name) => name.endsWith('_workflow-evaluation-blind-judge-criteria-scores.sql'));
-  const [up = '', down = ''] = fs.readFileSync(path.join(dir, file[0] ?? ''), 'utf8').split(/-- Down Migration/i);
+  const [up = '', down = ''] = fs
+    .readFileSync(path.join(dir, file[0] ?? ''), 'utf8')
+    .replace(/\r\n/g, '\n')
+    .split(/-- Down Migration/i);
 
   it('seeds the version 2 judge schema from the shared blind-judge schema', () => {
     expect(file).toHaveLength(1);

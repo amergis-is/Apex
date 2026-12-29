@@ -184,7 +184,7 @@
   --bg-page: #1e1e1e;
   --text-primary: #e0e0e0;
   --text-secondary: #b0b0b0;
-  --text-muted: #808080;
+  --text-muted: #949494;
   --border-color: #404040;
   --border-color-light: #505050;
   --accent-color: #5ACCA6;
@@ -200,6 +200,7 @@
      brand fill unchanged. */
   --on-accent: #0B3B2E;
   --on-success: #0B3B2E;
+  --on-error: #1a1a1a;
   --error-color: #ef5350;
   --warning-color: #f59e0b;
   --warning-text: #fbbf24;

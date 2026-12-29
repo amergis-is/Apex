@@ -7,8 +7,54 @@ describe('bridge and IPC sender validation (VT-08)', () => {
   const loadFailedFileUrl = 'file:///C:/app/static/load-failed.html';
 
   it('declares only the allow-listed bridge methods and channels', () => {
-    expect(BRIDGE_METHOD_NAMES).toEqual(['getInfo', 'retryLoad']);
-    expect(Object.values(IPC_CHANNELS)).toEqual(['desktop:getInfo', 'desktop:retryLoad']);
+    expect(BRIDGE_METHOD_NAMES).toEqual([
+      'getInfo',
+      'retryLoad',
+      'getOnboardingState',
+      'signInDemo',
+      'listProjects',
+      'selectProject',
+      'listRepos',
+      'selectRepos',
+      'resetOnboarding',
+      'startHomeChatThread',
+      'getHomeChatThread',
+      'listHomeChatThreads',
+      'deleteHomeChatThread',
+      'flagHomeChatThread',
+      'getHomeChatSnapshot',
+      'sendHomeChatCommand',
+      'subscribeHomeChatStream',
+      'getHomeChatWorkspace',
+      'pickHomeChatWorkspace',
+      'getHomeChatCursorAuth',
+      'signInHomeChatCursor',
+    ]);
+    expect(Object.values(IPC_CHANNELS)).toEqual([
+      'desktop:getInfo',
+      'desktop:retryLoad',
+      'onboarding:getState',
+      'onboarding:signInDemo',
+      'onboarding:listProjects',
+      'onboarding:selectProject',
+      'onboarding:listRepos',
+      'onboarding:selectRepos',
+      'onboarding:reset',
+      'homeChat:startThread',
+      'homeChat:getThread',
+      'homeChat:listThreads',
+      'homeChat:deleteThread',
+      'homeChat:flagThread',
+      'homeChat:getSnapshot',
+      'homeChat:sendCommand',
+      'homeChat:subscribeStream',
+      'homeChat:unsubscribeStream',
+      'homeChat:streamFrame',
+      'homeChat:getWorkspace',
+      'homeChat:pickWorkspace',
+      'homeChat:getCursorAuth',
+      'homeChat:signInCursor',
+    ]);
   });
 
   it('allows IPC from the baked origin and packaged load-failed.html only', () => {

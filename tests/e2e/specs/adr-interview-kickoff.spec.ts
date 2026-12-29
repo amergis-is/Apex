@@ -9,11 +9,16 @@ import {
   SeedApi,
   PERSONA_OIDS,
   E2E_PROJECT,
+  selectE2eProject,
 } from '../support/fixtures';
-import { stubAdoProjects, stubAllAiTraffic } from '../support/api-stubs';
+import { stubAdoProjects, stubAllAiTraffic, stubHarnessThread } from '../support/api-stubs';
 
 const KICKOFF_PROMPT = 'Choose a queue for the order events and name the trade-off.';
 const AGENT_REPLY = 'Use a queue with competing consumers.';
+const REPLIED_MESSAGES = [
+  { id: 'user-1', role: 'user' as const, text: KICKOFF_PROMPT, ts: '2026-10-27T20:00:00.000Z' },
+  { id: 'agent-1', role: 'agent' as const, text: AGENT_REPLY, ts: '2026-10-27T20:00:01.000Z' },
+];
 
 test.describe('ADR interview kickoff composer @interview-flow', () => {
   test.afterEach(async ({ e2eApi }) => {
@@ -25,6 +30,7 @@ test.describe('ADR interview kickoff composer @interview-flow', () => {
     loginAsPersona,
     e2eApi,
   }) => {
+    test.setTimeout(60_000);
     await SeedApi.seedProjectSettings(e2eApi, {
       project: E2E_PROJECT,
       friendlyName: 'ADR kickoff composer',
@@ -32,6 +38,7 @@ test.describe('ADR interview kickoff composer @interview-flow', () => {
       approvalMode: 'any_one',
       adrApprovers: [PERSONA_OIDS.qa],
     });
+    await selectE2eProject(page);
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await page.route('**/api/chat/threads', async (route) => {
@@ -54,18 +61,18 @@ test.describe('ADR interview kickoff composer @interview-flow', () => {
       releaseMessages();
     };
 
+    let kickoffCommandId = '';
+    const harness = await stubHarnessThread(page, '*', {
+      harnessArea: 'adr',
+      beforeReceipt: (command) => {
+        kickoffCommandId = command.commandId;
+        return messagesHeld;
+      },
+    });
+
     await page.route('**/api/chat/threads/*', async (route) => {
       const url = new URL(route.request().url());
       const path = url.pathname;
-      if (route.request().method() === 'POST' && /\/messages$/.test(path)) {
-        await messagesHeld;
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ ok: true, status: 'running' }),
-        });
-        return;
-      }
       if (route.request().method() === 'GET' && /^\/api\/chat\/threads\/[^/]+$/.test(path)) {
         const threadId = path.split('/').pop();
         const replied = threadPhase === 'replied';
@@ -80,22 +87,7 @@ test.describe('ADR interview kickoff composer @interview-flow', () => {
               repo: E2E_PROJECT,
               branch: 'main',
             },
-            messages: replied
-              ? [
-                {
-                  id: 'user-1',
-                  role: 'user',
-                  text: KICKOFF_PROMPT,
-                  ts: '2026-10-27T20:00:00.000Z',
-                },
-                {
-                  id: 'agent-1',
-                  role: 'agent',
-                  text: AGENT_REPLY,
-                  ts: '2026-10-27T20:00:01.000Z',
-                },
-              ]
-              : [],
+            messages: replied ? REPLIED_MESSAGES : [],
             status: replied ? 'running' : 'idle',
             workspaceDir: '/tmp/e2e-adr',
             flagged: false,
@@ -121,11 +113,23 @@ test.describe('ADR interview kickoff composer @interview-flow', () => {
       await page.getByTestId('adr-reviewer-confirm-btn').click();
 
       await expect(page).toHaveURL(/\/adr\/(?!new$)[^/]+$/, { timeout: 20_000 });
-      await expect(page.getByText(KICKOFF_PROMPT)).toBeVisible();
+      // The page resolves the link's project before it loads the ADR.
+      await expect(page.getByText(KICKOFF_PROMPT)).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('adr-preparation-state')).toBeVisible();
 
       threadPhase = 'replied';
       releaseKickoff();
+      // The reply is saved, but the run has not reported its end.
+      harness.update({
+        state: { threadStatus: 'running', activeRunId: 'e2e-run', phase: 'running' },
+        messages: REPLIED_MESSAGES,
+      });
+      // The server echoes the user message with its command id before the reply.
+      harness.sendEvent('echo-1', {
+        type: 'message',
+        message: { ...REPLIED_MESSAGES[0], commandId: kickoffCommandId },
+      });
+      harness.sendEvent('reply-1', { type: 'message', message: REPLIED_MESSAGES[1] });
 
       await expect(page.getByText(AGENT_REPLY)).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId('adr-message-input')).toHaveAttribute(

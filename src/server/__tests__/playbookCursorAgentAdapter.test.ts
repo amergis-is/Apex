@@ -31,6 +31,13 @@ jest.mock('../services/backgroundWorkflowRouter', () => ({
   routeBackgroundWorkflow: (...a: unknown[]) => routeBackgroundWorkflow(...a),
 }));
 
+const readRemoteBranchTip = jest.fn();
+const readRemoteDefaultBranchTip = jest.fn();
+jest.mock('../services/repoCacheService', () => ({
+  readRemoteBranchTip: (...a: unknown[]) => readRemoteBranchTip(...a),
+  readRemoteDefaultBranchTip: (...a: unknown[]) => readRemoteDefaultBranchTip(...a),
+}));
+
 const getSkillConfig = jest.fn();
 jest.mock('../services/projectSettingsService', () => ({
   getSkillConfig: (...a: unknown[]) => getSkillConfig(...a),
@@ -248,6 +255,7 @@ describe('ai-runs-v2-transport', () => {
       skillPath: ALLOWED_SKILL,
       skillContent: 'catalog copy',
       model: 'claude-4',
+      groundedSha: 'a'.repeat(40),
     });
     routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
   });
@@ -300,6 +308,61 @@ describe('ai-runs-v2-transport', () => {
     expect(prepared.skillPath).toBe(routed.playbookAgentPolicy.skill.path);
     expect(prepared.skillSha256).toBe(routed.playbookAgentPolicy.skill.sha256);
     expect(prepared.skillContent.length).toBeGreaterThan(0);
+  });
+
+  describe('when preparation found no commit', () => {
+    beforeEach(() => {
+      jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      prepareBackgroundWorkflowTurn.mockResolvedValue({
+        prompt: 'prepared prompt',
+        skillPath: ALLOWED_SKILL,
+        skillContent: 'catalog copy',
+        model: 'claude-4',
+      });
+      readRemoteBranchTip.mockResolvedValue(null);
+      readRemoteDefaultBranchTip.mockResolvedValue(null);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('hands the worker the default branch commit when the skill branch was deleted', async () => {
+      const sha = 'b'.repeat(40);
+      readRemoteDefaultBranchTip.mockResolvedValue({ branch: 'development', sha });
+
+      await executeCursorAgentStep(context());
+      const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
+
+      expect(prepared.groundedSha).toBe(sha);
+      expect(prepared.prompt).toContain('prepared prompt');
+      expect(prepared.prompt).toContain('default branch "development"');
+    });
+
+    it('fails the step with the reason instead of running the agent without repository tools', async () => {
+      // As the router does: a preparation that throws ends in a failed route.
+      routeBackgroundWorkflow.mockImplementation(
+        async (input: { prepareWorker(): Promise<unknown> }) => {
+          await input.prepareWorker().catch(() => undefined);
+          return { route: 'failed', reason: 'worker-preparation-failed' };
+        },
+      );
+
+      await executeCursorAgentStep(context());
+
+      expect(suspendStepRun).not.toHaveBeenCalled();
+      expect(failStepRunForHuman).toHaveBeenCalledWith({
+        stepRunId: 'step-run-1',
+        reason: expect.stringContaining('Branch "main" does not exist'),
+      });
+    });
+
+    it('does not look for a commit when the project has no repository', async () => {
+      getSkillConfig.mockResolvedValue(null);
+
+      await executeCursorAgentStep(context({ model: 'claude-4' }));
+      await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
+
+      expect(readRemoteBranchTip).not.toHaveBeenCalled();
+    });
   });
 
   it('fails the step as retryable instead of running in process when V2 routing does not reach a worker', async () => {

@@ -254,6 +254,24 @@ export async function readRemoteBranchTip(
   return COMMIT_SHA_RE.test(sha) ? sha.toLowerCase() : null;
 }
 
+/** The remote's default branch and its tip, or null when the remote does not name one. */
+export async function readRemoteDefaultBranchTip(
+  options: RepoCacheIdentity,
+): Promise<{ branch: string; sha: string } | null> {
+  const remote = await resolveGitRemote(options.provider, options.project, options.repo);
+  const output = await git(
+    safeArgs(os.tmpdir(), ['ls-remote', '--symref', remote.url, 'HEAD']),
+    {
+      cwd: os.tmpdir(),
+      timeout: LS_REMOTE_TIMEOUT_MS,
+      env: remote.env,
+    },
+  );
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(output)?.[1];
+  const sha = /^([0-9a-f]{40})\tHEAD$/im.exec(output)?.[1];
+  return branch && sha ? { branch, sha: sha.toLowerCase() } : null;
+}
+
 /** Returns whether the exact pinned commit is present in the local bare cache. */
 export async function hasCachedCommit(
   grounding: Pick<
