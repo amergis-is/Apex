@@ -114,7 +114,7 @@ No server API, profile service, or RBAC changes. Release visibility uses **updat
 ## Repository checks (PR gate)
 
 | Command | Purpose |
-|---------|---------|
+|---------|--------|
 | `npm ci` | Clean install |
 | `npm test` | Unit tests |
 | `npm test -- --testPathPattern=ProfilePage` | Profile theme tests |
