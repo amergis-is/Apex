@@ -1,6 +1,7 @@
 /** The agent's proposal, shown above the message box with the decision the assignee can make. */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FileCheck2 } from 'lucide-react';
+import { changedLines, lineDiff } from '../utils/lineDiff';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
 import type { PlaybookStepChatDraft } from './usePlaybookStepChat';
 import styles from './PlaybookProposalCard.module.css';
@@ -17,6 +18,25 @@ interface PlaybookProposalCardProps {
   onRequestChanges: () => void;
 }
 
+const DIFF_SIGN = { added: '+ ', removed: '- ', same: '  ' } as const;
+
+const ProposalChanges: React.FC<{ before: string; after: string }> = ({ before, after }) => {
+  const lines = useMemo(() => {
+    const diff = lineDiff(before, after);
+    return diff && changedLines(diff);
+  }, [before, after]);
+  if (!lines) return <p className={styles.plain}>The two drafts are too long to compare here.</p>;
+  return (
+    <pre className={styles.diff} {...{ 'data-testid': 'playbook-interactive-proposal-diff' }}>
+      {lines.map((line, index) => (
+        <span key={index} className={styles.diffLine} data-kind={line.kind}>
+          {line.kind === 'gap' ? `… ${line.count} unchanged lines` : `${DIFF_SIGN[line.kind]}${line.text}`}
+        </span>
+      ))}
+    </pre>
+  );
+};
+
 export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
   draft,
   canWrite,
@@ -28,6 +48,10 @@ export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
   onRequestChanges,
 }) => {
   const [open, setOpen] = useState(true);
+  const [comparing, setComparing] = useState(false);
+  const revised = Boolean(
+    draft.previousReport && draft.proposalReport && draft.previousReport !== draft.proposalReport,
+  );
   const title = draft.handoff ? 'Draft proposal' : 'Proposal to approve';
   const canDecide = canWrite && !draft.handoff;
 
@@ -36,6 +60,17 @@ export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
       <div className={styles.header}>
         <FileCheck2 size={16} aria-hidden className={styles.icon} />
         <h3 className={styles.title}>{title}</h3>
+        {revised && open ? (
+          <button
+            type="button"
+            className={styles.toggle}
+            aria-pressed={comparing}
+            onClick={() => setComparing((value) => !value)}
+            {...{ 'data-testid': 'playbook-interactive-proposal-changes' }}
+          >
+            {comparing ? 'Show full text' : 'Show changes'}
+          </button>
+        ) : null}
         <button
           type="button"
           className={styles.toggle}
@@ -48,7 +83,9 @@ export const PlaybookProposalCard: React.FC<PlaybookProposalCardProps> = ({
       </div>
       {open ? (
         <div className={styles.body}>
-          {draft.proposalReport
+          {revised && comparing
+            ? <ProposalChanges before={draft.previousReport} after={draft.proposalReport} />
+            : draft.proposalReport
             ? <MarkdownWithMermaid content={draft.proposalReport} />
             : <pre className={styles.plain}>{draft.proposalText}</pre>}
         </div>

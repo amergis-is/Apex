@@ -36,6 +36,7 @@ import {
 } from '../repoRead/repoServiceReader';
 import { RepoReaderError } from '../repoReader';
 import { checkJudgeOutput } from '../workflowEvaluationJudgeOutput';
+import { createActivityTextBatcher } from './activityTextBatcher';
 import type { ArtifactFile } from './artifactUploader';
 import { isTransientCursorConnectionError } from './transientCursorError';
 import type { ExecuteWorkload, ExecutionOutcome } from './worker';
@@ -571,6 +572,8 @@ function executionSnapshot(
 }
 
 function isSuccessfulWait(result: CursorExecutionResult): boolean {
+  // The turn ended with its answer, but the run did not settle in time, so the core cancelled it.
+  if (result.completedOnTurnEnd && result.waitResult.status === 'cancelled') return true;
   return (
     result.waitResult.status === 'finished'
     || result.waitResult.status === 'completed'
@@ -750,19 +753,24 @@ export function createDocumentExecute(
         signal,
       );
       let sequence = 0;
-      const runCursor = (active: WorkerCursorExecution) =>
-        executeWithAbort(
-          active,
-          () =>
-            executeCursorExecutionCore({
+      const runCursor = async (active: WorkerCursorExecution): Promise<CursorExecutionResult> => {
+        const activity = checkpoints.publishActivity
+          ? createActivityTextBatcher({ send: (event) => checkpoints.publishActivity!(event) })
+          : null;
+        try {
+          const finished = await executeWithAbort(
+            active,
+            () => executeCursorExecutionCore({
               snapshot,
               run: active.run,
+              // Without this a finished step waits for Cursor to close the run.
+              turnEnd: specification.workflowClass === 'playbook-step' ? active.turnEnd : undefined,
               context: {
                 runId: command.runId,
                 sourceInstance: 'ai-runs-v2-document-worker',
               },
               sink: {
-                publish: (_event, envelope) => checkpoints.publishActivity?.(envelope)
+                publish: (_event, envelope) => activity?.publish(envelope)
                   ?? checkpoints.publishProgress(
                     envelope.phase,
                     envelope.status,
@@ -776,8 +784,16 @@ export function createDocumentExecute(
               },
               nextSequence: () => ++sequence,
             }),
-          signal,
-        );
+            signal,
+          );
+          if (activity) await raceOperation(activity.flush(), signal);
+          return finished;
+        } catch (error) {
+          const flushed = activity?.flush().catch(() => undefined);
+          if (!signal.aborted) await flushed;
+          throw error;
+        }
+      };
 
       let result: CursorExecutionResult;
       for (let attempt = 1; ; attempt += 1) {
@@ -862,7 +878,10 @@ export function createDocumentExecute(
       return {
         files,
         durationMs: Math.max(0, now() - startedAt),
-        ...(result.text.trim() ? { detail: result.text.trim().slice(0, 500) } : {}),
+        // A Playbook step already streamed this reply into its log, so a detail would repeat it.
+        ...(reply && specification.workflowClass !== 'playbook-step'
+          ? { detail: reply.slice(0, 500) }
+          : {}),
         ...(usageWithCost ? { usage: usageWithCost } : {}),
       };
     } catch (error) {

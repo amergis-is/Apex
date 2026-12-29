@@ -335,6 +335,8 @@ export interface PlaybookStepRun {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Display names of the people named in this step's output, by user id. */
+  people?: Record<string, string>;
 }
 
 export type PlaybookStepActivityKind = 'prompt' | 'tool' | 'thinking' | 'message' | 'status' | 'error';

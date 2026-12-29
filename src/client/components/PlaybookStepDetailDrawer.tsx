@@ -31,7 +31,7 @@ import type {
 import type { CloudAgentActivityKind } from '../../shared/types/devWorkbench';
 import { usePlaybookStepActivity, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
-import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
+import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex, toolLogTitle } from '../utils/cloudAgentActivityLog';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { absoluteTime, stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
@@ -188,6 +188,8 @@ export const LogConsole: React.FC<{
   liveLabel?: string | null;
   /** Shown instead of "Nothing was logged." when the log is empty and not live. */
   emptyLabel?: string;
+  /** Shown while the log is empty and live. */
+  startingLabel?: string;
 }> = ({
   entries,
   live,
@@ -195,6 +197,7 @@ export const LogConsole: React.FC<{
   showKindFilters = true,
   liveLabel,
   emptyLabel = 'Nothing was logged.',
+  startingLabel = 'The agent is starting. Its work shows here as it happens.',
 }) => {
   const ref = useRef<HTMLOListElement>(null);
   const [follow, setFollow] = useState(true);
@@ -258,7 +261,7 @@ export const LogConsole: React.FC<{
       >
         {shown.length === 0 ? (
           <li className={styles.consoleEmpty}>
-            {live ? 'The agent is starting. Its work shows here as it happens.' : filter === 'all' ? emptyLabel : 'No entries of this kind.'}
+            {live && filter === 'all' ? startingLabel : filter === 'all' ? emptyLabel : 'No entries of this kind.'}
           </li>
         ) : null}
         {shown.map((entry) => {
@@ -328,7 +331,10 @@ export const StepLog: React.FC<{
   );
 
   const entries = useMemo<PlaybookStepActivityEntry[]>(() => {
-    if (isAgent) return activity.data?.entries ?? [];
+    if (isAgent) {
+      return (activity.data?.entries ?? []).map((entry) =>
+        (entry.kind === 'tool' ? { ...entry, title: toolLogTitle(entry.title) } : entry));
+    }
     if (isCloud) {
       const kinds: Record<CloudAgentActivityKind, PlaybookStepActivityKind> = {
         assistant: 'message',
@@ -337,11 +343,12 @@ export const StepLog: React.FC<{
         status: 'status',
         task: 'status',
       };
-      return cloud.events.map((event) => ({
+      // The header already says that the agent is working.
+      return cloud.events.filter((event) => event.title !== 'RUNNING').map((event) => ({
         id: event.id,
         kind: event.status === 'failed' ? 'error' : kinds[event.kind],
         title: cloudActivityTitle(event),
-        detail: event.detail,
+        detail: event.kind === 'tool' ? event.target : event.detail,
         at: '',
       }));
     }
@@ -364,7 +371,7 @@ export const StepLog: React.FC<{
   const agentRun = activity.data?.agentRun;
   const cloudLabel = isCloud && live
     ? (cloudAgentActivityLabel(cloud.events)
-      ?? (cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
+      ?? (cloud.isLoading && cloud.isConnected ? 'Loading the log…' : cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
     : null;
   const phase = isCloud
     ? cloudAgentPhaseIndex(cloud.events.length, live)
@@ -424,7 +431,10 @@ export const StepLog: React.FC<{
         liveLabel={cloudLabel}
         startedAt={step.startedAt}
         showKindFilters={isAgent || isCloud}
-        emptyLabel={awaitingMessage ? 'Nothing yet. Agent replies and tool calls show here.' : undefined}
+        emptyLabel={awaitingMessage
+          ? 'Nothing yet. Agent replies and tool calls show here.'
+          : cloud.isLoading ? 'Loading the log…' : undefined}
+        startingLabel={cloud.isLoading ? 'Loading the log…' : undefined}
       />
     </div>
   );
@@ -441,7 +451,11 @@ const TEAMS_RESULT_LABELS: Record<NotifyTeamsResult | 'not_requested' | 'unknown
 };
 
 /** Who a notify step told, and whether each person also got a Teams message. */
-export const NotifyDeliveries: React.FC<{ output: Record<string, unknown> | null }> = ({ output }) => {
+export const NotifyDeliveries: React.FC<{
+  output: Record<string, unknown> | null;
+  /** Display names by user id. */
+  people?: Record<string, string>;
+}> = ({ output, people }) => {
   const deliveries = Array.isArray(output?.deliveries) ? (output.deliveries as NotifyStepDelivery[]) : [];
   if (deliveries.length === 0) return null;
   return (
@@ -453,7 +467,7 @@ export const NotifyDeliveries: React.FC<{ output: Record<string, unknown> | null
           return (
             <li key={`${delivery.recipientUserId}-${index}`} {...{ 'data-testid': `playbook-step-delivery-${index}` }}>
               <span className={styles.deliveryRecipient} title={delivery.recipientUserId}>
-                {delivery.recipientUserId}
+                {people?.[delivery.recipientUserId] ?? delivery.recipientUserId}
               </span>
               <span className={styles.muted}>{TEAMS_RESULT_LABELS[result]}</span>
             </li>
@@ -524,7 +538,7 @@ export const StepDetails: React.FC<{
         </section>
       ) : null}
 
-      {step.stepType === 'notify' ? <NotifyDeliveries output={step.outputInline} /> : null}
+      {step.stepType === 'notify' ? <NotifyDeliveries output={step.outputInline} people={step.people} /> : null}
 
       <section className={styles.section}>
         <h3>Output summary</h3>

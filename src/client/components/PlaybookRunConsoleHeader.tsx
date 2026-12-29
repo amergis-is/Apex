@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronDown } from 'lucide-react';
 import type { PlaybookRunDetail } from '../../shared/types/playbook';
 import { ArtifactUsageStrip } from './ArtifactUsageStrip';
+import { playbookRunResult, pullRequestLabel } from '../utils/playbookRunResult';
 import { PlaybookRunActions } from './PlaybookRunActions';
 import { PlaybookRunViewSwitch } from './PlaybookRunViewSwitch';
 import { duration } from './PlaybookStepDetailDrawer';
@@ -20,6 +21,7 @@ interface PlaybookRunConsoleHeaderProps {
   now: number;
   view: PlaybookRunView;
   onViewChange: (view: PlaybookRunView) => void;
+  onOpenStep: (stepRunId: string) => void;
 }
 
 export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> = ({
@@ -28,10 +30,13 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
   now,
   view,
   onViewChange,
+  onOpenStep,
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
   const initiator = run.initiatorName?.trim();
+  const result = playbookRunResult(run);
+  const needsWork = run.status === 'completed' && Boolean(result?.changesRequested);
 
   return (
     <header className={styles.header}>
@@ -54,8 +59,8 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
               <span aria-hidden> /</span>
             </nav>
             <h1 className={styles.title} title={run.definitionName}>{run.definitionName}</h1>
-            <span className={styles.statusPill} data-status={run.status}>
-              {runStatusLabel(run.status)}
+            <span className={styles.statusPill} data-status={needsWork ? 'suspended' : run.status}>
+              {needsWork ? 'Completed, changes requested' : runStatusLabel(run.status)}
             </span>
           </div>
           <div className={styles.meta}>
@@ -88,6 +93,44 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
           <PlaybookRunActions run={run} variant="toolbar" />
         </div>
       </div>
+      {result ? (
+        <div
+          className={styles.result}
+          role="region"
+          aria-label="Run result"
+          data-attention={result.changesRequested || result.checksNeedAttention || result.testsNotRun ? 'true' : undefined}
+          {...{ 'data-testid': 'playbook-run-result' }}
+        >
+          {result.verdict ? <strong>Review: {result.verdict}</strong> : null}
+          {result.pullRequestUrl ? (
+            <a
+              href={result.pullRequestUrl}
+              target="_blank"
+              rel="noreferrer"
+              {...{ 'data-testid': 'playbook-run-result-pull-request' }}
+            >
+              {pullRequestLabel(result.pullRequestUrl)}
+            </a>
+          ) : null}
+          {result.issueUrl ? (
+            <a href={result.issueUrl} target="_blank" rel="noreferrer" {...{ 'data-testid': 'playbook-run-result-issue' }}>
+              {result.issueLabel}
+            </a>
+          ) : null}
+          {result.checkSummary ? <span>{result.checkSummary}</span> : null}
+          {result.testsNotRun ? <span>Tests not run: {result.testsNotRun}</span> : null}
+          {result.reviewStepRunId ? (
+            <button
+              type="button"
+              className={styles.resultButton}
+              onClick={() => { if (result.reviewStepRunId) onOpenStep(result.reviewStepRunId); }}
+              {...{ 'data-testid': 'playbook-run-result-open-review' }}
+            >
+              Read the review
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div
         id={detailsId}
         className={styles.details}

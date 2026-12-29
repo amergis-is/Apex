@@ -155,6 +155,10 @@ export interface AgentHarnessPanelProps {
   onChoiceSelect?: (value: string) => void;
   /** Optional message copy / custom class for AgentMessage. */
   messageClassName?: string;
+  /** Shows this name above each agent reply, so the reader sees who wrote it. */
+  agentName?: string;
+  /** Work the agent does under the text it already wrote. It shows as a progress row there. */
+  streamingStatus?: string | null;
   /** Optional loading override. */
   isLoading?: boolean;
   /** Optional load error override. */
@@ -199,6 +203,8 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   showMessageAttachments = false,
   onChoiceSelect,
   messageClassName,
+  agentName,
+  streamingStatus = null,
   isLoading = false,
   loadError,
   onRetryLoad,
@@ -424,6 +430,10 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
     toolGroup: toolGroupTestId,
   };
 
+  const renderAgentHeader = agentName
+    ? () => <span className={styles.agentName}>{agentName}</span>
+    : undefined;
+
   // Live work vs streaming token preview
   const hasRunningTool =
     toolProgress.some((tool) => tool.status === 'running') ||
@@ -495,7 +505,18 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         isRunning={isRunning}
         locked
         className={messageClassName}
+        renderHeader={renderAgentHeader}
       />
+      {streamingStatus && !showLiveWorkBox ? (
+        <p
+          className={chatStyles.activityHeader}
+          role="status"
+          {...{ 'data-testid': `${testIdPrefix}-streaming-status` }}
+        >
+          <span className={chatStyles.activitySpinner} aria-hidden="true" />
+          {streamingStatus}
+        </p>
+      ) : null}
     </div>
   ) : null;
 
@@ -675,6 +696,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
                 isRunning={isRunning}
                 locked={!canWrite}
                 className={messageClassName}
+                renderHeader={renderAgentHeader}
               />
               {slots?.messageActions ? (
                 <div

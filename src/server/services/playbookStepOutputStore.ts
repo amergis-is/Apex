@@ -158,6 +158,8 @@ function safeKeySegment(value: string): string {
 
 const SUMMARY_FIELDS = new Set([
   'agentRunId',
+  'approvedBy',
+  'checkSummary',
   'completedAt',
   'continuation',
   'error',

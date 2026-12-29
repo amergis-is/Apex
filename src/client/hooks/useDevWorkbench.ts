@@ -142,6 +142,8 @@ export function useCloudAgentActivityStream(
   const [events, setEvents] = useState<CloudAgentActivityEvent[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** True until the first event, the end of the stream or an error. */
+  const [isLoading, setIsLoading] = useState(false);
   // Read when a connection fails. A run that ends must not clear and replay its log.
   const liveRef = useRef(live);
   liveRef.current = live;
@@ -150,6 +152,7 @@ export function useCloudAgentActivityStream(
     setEvents([]);
     setIsConnected(false);
     setError(null);
+    setIsLoading(Boolean(sessionId && runId && enabled));
     if (!sessionId || !runId || !enabled) return;
 
     const url = `/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/stream?runId=${encodeURIComponent(runId)}`;
@@ -161,6 +164,7 @@ export function useCloudAgentActivityStream(
     const reconnectLater = (reason: string): void => {
       source?.close();
       setIsConnected(false);
+      setIsLoading(false);
       if (!liveRef.current) {
         setError(reason);
         return;
@@ -183,6 +187,7 @@ export function useCloudAgentActivityStream(
       current.onmessage = (message) => {
         try {
           const payload = JSON.parse(message.data) as CloudAgentActivityStreamEvent;
+          setIsLoading(false);
           if (payload.type === 'activity') {
             failures = 0;
             if (seen.has(payload.event.id)) return;
@@ -208,7 +213,7 @@ export function useCloudAgentActivityStream(
     };
   }, [enabled, runId, sessionId]);
 
-  return { events, isConnected, error };
+  return { events, isConnected, isLoading, error };
 }
 
 export function useStartCloudAgentRun() {

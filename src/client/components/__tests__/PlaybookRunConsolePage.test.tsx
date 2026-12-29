@@ -205,6 +205,44 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.queryByTestId('playbook-run-console-jump')).not.toBeInTheDocument();
   });
 
+  it('moves on with the run after a decision on a step the user picked', () => {
+    const page = () => (
+      <MemoryRouter><PlaybookRunConsolePage project="Apex" runId="run-1" /></MemoryRouter>
+    );
+    const { rerender } = render(page());
+    fireEvent.click(screen.getAllByTestId('playbook-run-console-step')[1]);
+
+    const run = parkedRun();
+    run.status = 'running';
+    run.suspension = null;
+    run.steps[1] = { ...run.steps[1], status: 'completed', outputInline: { decision: 'approved' } };
+    run.steps.push(step({ id: 'row-next', stepId: 'next-node', title: 'Send notes', status: 'running', completedAt: null }));
+    mockRun = { data: run, isPending: false, isError: false };
+    rerender(page());
+
+    expect(screen.getAllByTestId('playbook-run-console-step')[2]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('puts the review verdict at the top of a finished run', () => {
+    const run = parkedRun();
+    run.status = 'completed';
+    run.suspension = null;
+    run.steps = [
+      step({ id: 'row-build', stepId: 'build', outputInline: { pullRequestUrl: 'https://github.com/a/b/pull/362' } }),
+      step({ id: 'row-review', stepId: 'review', title: 'Review', outputInline: { output: 'Verdict: Request changes' } }),
+      step({ id: 'row-end', stepId: 'end' }),
+    ];
+    mockRun = { data: run, isPending: false, isError: false };
+    renderConsole();
+
+    const result = screen.getByTestId('playbook-run-result');
+    expect(result).toHaveTextContent('Review: Request changes');
+    expect(screen.getByText('Completed, changes requested')).toBeInTheDocument();
+    expect(screen.getByTestId('playbook-run-result-pull-request')).toHaveAttribute('href', 'https://github.com/a/b/pull/362');
+    fireEvent.click(screen.getByTestId('playbook-run-result-open-review'));
+    expect(screen.getAllByTestId('playbook-run-console-step')[1]).toHaveAttribute('aria-current', 'step');
+  });
+
   it('reports a run that failed to load', () => {
     mockRun = { data: undefined, isPending: false, isError: true };
     renderConsole();

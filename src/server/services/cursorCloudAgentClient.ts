@@ -22,6 +22,7 @@ import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
 //   isContainerAgentId,
 //   streamCursorContainerCliRun,
 // } from './cursorContainerCliService';
+import { summarizeCursorToolInput } from './cursorExecutionCore';
 import { resolveGitRemote } from './repoCacheService';
 
 export interface BuildLaunchOptions {
@@ -405,11 +406,18 @@ function clip(value: string, max: number): string {
   return `${trimmed.slice(0, max - 1)}…`;
 }
 
-/** Reply and thinking chunks keep a leading or trailing space so the log can join them. */
-function streamChunk(value: string, max: number): string {
-  const collapsed = value.replace(/\s+/g, ' ');
-  if (collapsed.length <= max) return collapsed;
-  return `${collapsed.slice(0, max - 1)}…`;
+const MAX_STREAM_CHUNK_CHARS = 8_000;
+
+/** A chunk can end inside a word, so its spacing stays as sent and the log joins chunks directly. */
+function streamChunk(value: string): string {
+  return value.length <= MAX_STREAM_CHUNK_CHARS ? value : `${value.slice(0, MAX_STREAM_CHUNK_CHARS - 1)}…`;
+}
+
+/** The file, command or search of a tool call, without the rest of its arguments. */
+function toolTarget(args: unknown): string | undefined {
+  const summary = summarizeCursorToolInput(args) as { target?: unknown; args?: { target?: unknown } } | undefined;
+  const target = summary?.target ?? summary?.args?.target;
+  return typeof target === 'string' && target ? target : undefined;
 }
 
 /** One Cursor SDK stream message becomes one drawer row. */
@@ -423,30 +431,36 @@ export function sdkMessageToActivity(
         .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
         .map((block) => block.text)
         .join('');
-      if (!text.trim()) return null;
+      if (!text) return null;
       return {
         id: `assistant:${message.run_id}:${index}`,
         kind: 'assistant',
         title: 'Assistant',
-        detail: streamChunk(text, 500),
+        detail: streamChunk(text),
       };
     }
     case 'thinking':
-      if (!message.text.trim()) return null;
+      if (!message.text) return null;
       return {
         id: `thinking:${message.run_id}:${index}`,
         kind: 'thinking',
         title: 'Thinking',
-        detail: streamChunk(message.text, 500),
+        detail: streamChunk(message.text),
       };
-    case 'tool_call':
+    case 'tool_call': {
+      const target = toolTarget(message.args);
+      const connected = (message.args as { toolName?: unknown } | undefined)?.toolName;
       return {
         id: `tool:${message.call_id}:${message.status}`,
         kind: 'tool',
-        title: message.name,
+        title: message.name === 'mcp' && typeof connected === 'string' && connected
+          ? `mcp:${connected}`
+          : message.name,
         detail: message.status === 'error' ? 'Failed' : message.status === 'completed' ? 'Completed' : 'Running',
         status: message.status === 'error' ? 'failed' : message.status,
+        ...(target ? { target } : {}),
       };
+    }
     case 'status':
       return {
         id: `status:${message.run_id}:${message.status}:${index}`,

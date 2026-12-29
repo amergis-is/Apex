@@ -13,7 +13,7 @@ export type CloudRunActivityRow =
   | { type: 'tools'; id: string; tools: CloudRunToolCall[] };
 
 /** Tool event ids end with the call status, so every update for one call shares the prefix. */
-function toolCallKey(event: CloudAgentActivityEvent): string {
+export function toolCallKey(event: CloudAgentActivityEvent): string {
   const cut = event.id.lastIndexOf(':');
   return cut > 0 ? event.id.slice(0, cut) : event.id;
 }

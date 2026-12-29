@@ -36,7 +36,7 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(6);
+    expect(template.templateVersion).toBe(7);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);

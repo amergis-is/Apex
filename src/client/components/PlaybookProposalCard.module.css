@@ -47,7 +47,7 @@
 
 /* A share of the workspace height, so the conversation keeps its place above the card. */
 .body {
-  max-height: clamp(4rem, 26cqh, 18rem);
+  max-height: clamp(10rem, 42cqh, 36rem);
   overflow: auto;
   color: var(--text-primary);
   font-size: 0.875rem;
@@ -64,6 +64,31 @@
   margin: 0;
   font: inherit;
   white-space: pre-wrap;
+}
+
+.diff {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+}
+
+.diffLine {
+  display: block;
+  padding: 0 8px;
+}
+
+.diffLine[data-kind='added'] {
+  background: color-mix(in srgb, var(--success-color) 14%, transparent);
+}
+
+.diffLine[data-kind='removed'] {
+  background: color-mix(in srgb, var(--error-color) 12%, transparent);
+  text-decoration: line-through;
+}
+
+.diffLine[data-kind='gap'] {
+  color: var(--text-muted);
 }
 
 .error {

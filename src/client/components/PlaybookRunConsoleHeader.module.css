@@ -124,6 +124,8 @@
 
 .back:focus-visible,
 .crumb a:focus-visible,
+.result a:focus-visible,
+.resultButton:focus-visible,
 .detailsToggle:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: 1px;
@@ -134,6 +136,46 @@
   flex: none;
   align-items: center;
   gap: 8px;
+}
+
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.result[data-attention='true'] {
+  border-color: var(--warning-color);
+  background: color-mix(in srgb, var(--warning-color) 10%, transparent);
+}
+
+.result a {
+  color: var(--accent-color);
+  font-weight: 600;
+}
+
+.resultButton {
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.resultButton:hover {
+  background: var(--bg-tertiary);
 }
 
 .details {

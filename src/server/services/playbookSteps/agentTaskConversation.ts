@@ -6,6 +6,7 @@
  */
 import type { ChatMessage } from '../../../shared/types/chat';
 import type { PlaybookStepChatMessage } from '../../../shared/types/playbook';
+import { proposalDisplayText } from '../../../shared/utils/playbookProposalText';
 import { extractOutcome, stripOutcomeInstructions } from './agentOutcome';
 import { splitProposalMarker, stripProposalInstruction } from './proposalMarker';
 
@@ -17,8 +18,14 @@ const MAX_HISTORY_CHARS = 60_000;
  * The assignee's messages and the agent's replies, as the chat shows them. The outcome
  * instructions Apex adds to each prompt, and the OUTCOME line the agent ends with, are left out.
  * Consecutive agent messages in one turn are joined into one reply.
+ *
+ * `hideProposalJson` leaves out the json block a proposal ends with. It is for display only: the
+ * next turn's agent has to see the block it wrote.
  */
-export function threadConversation(messages: readonly ChatMessage[]): PlaybookStepChatMessage[] {
+export function threadConversation(
+  messages: readonly ChatMessage[],
+  { hideProposalJson = false }: { hideProposalJson?: boolean } = {},
+): PlaybookStepChatMessage[] {
   const conversation: PlaybookStepChatMessage[] = [];
   for (const message of messages) {
     if (message.hidden) continue;
@@ -28,7 +35,10 @@ export function threadConversation(messages: readonly ChatMessage[]): PlaybookSt
       continue;
     }
     if (message.role !== 'agent' || message.toolName) continue;
-    const text = splitProposalMarker(extractOutcome(message.text).text).text.trim();
+    const reply = extractOutcome(message.text).text;
+    const text = splitProposalMarker(
+      hideProposalJson ? proposalDisplayText(reply, true) : reply,
+    ).text.trim();
     if (!text) continue;
     const previous = conversation[conversation.length - 1];
     if (previous?.role === 'agent') {

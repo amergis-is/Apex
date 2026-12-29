@@ -81,7 +81,7 @@ describe('useCloudAgentActivityStream', () => {
       });
       source.emit({
         type: 'activity',
-        event: { id: 'a2', kind: 'assistant', title: 'Assistant', detail: 'needed' },
+        event: { id: 'a2', kind: 'assistant', title: 'Assistant', detail: ' needed' },
       });
     });
 

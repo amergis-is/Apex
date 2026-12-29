@@ -57,6 +57,27 @@ function capResult(text: string): { result: string; truncated: boolean } {
   };
 }
 
+/** One line about the CI checks in a pull request review result, or null when it has none. */
+export function pullRequestCheckSummary(text: string): string | null {
+  let checks: unknown;
+  try {
+    checks = (JSON.parse(text) as { checksSummary?: unknown }).checksSummary;
+  } catch {
+    return null;
+  }
+  if (!checks || typeof checks !== 'object') return 'Apex could not read the CI checks of this pull request.';
+  const { total, passed, failed, pending } = checks as Record<string, unknown>;
+  if (![total, passed, failed, pending].every((value) => typeof value === 'number')) return null;
+  if (total === 0) return 'No CI checks ran on this pull request.';
+  const other = Number(total) - Number(passed) - Number(failed) - Number(pending);
+  return [
+    `CI checks: ${passed} of ${total} passed`,
+    ...(failed ? [`${failed} failed`] : []),
+    ...(pending ? [`${pending} still running`] : []),
+    ...(other > 0 ? [`${other} skipped or neutral`] : []),
+  ].join(', ') + '.';
+}
+
 export async function executeConnectorStep(
   context: PlaybookStepExecutionContext,
 ): Promise<PlaybookStepOutcome> {
@@ -74,6 +95,7 @@ export async function executeConnectorStep(
 
   const handler = operation.recordsOnly ? undefined : playbookConnectorHandler(config.integration, config.operation);
   const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
+  let checkSummary: string | null = null;
   let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
   if (!operation.recordsOnly && !handler) {
     return failWith(
@@ -97,6 +119,9 @@ export async function executeConnectorStep(
       if (publishesIssues) {
         issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
       }
+      if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
+        checkSummary = pullRequestCheckSummary(text);
+      }
       response = capResult(text);
     } catch (error) {
       if (publishesIssues && error instanceof RetryableIssueSetError) {
@@ -114,6 +139,7 @@ export async function executeConnectorStep(
     operation: config.operation,
     ...(config.parameters ? { parameters: config.parameters } : {}),
     ...issueFields,
+    ...(checkSummary ? { checkSummary } : {}),
     ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
     recordedAt: new Date().toISOString(),
   });

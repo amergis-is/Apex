@@ -136,6 +136,28 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
     expect(activity?.entries.filter((entry) => entry.kind === 'tool').map((entry) => entry.title)).toEqual(['read', 'write']);
   });
 
+  it('keeps the chat of a finished step, without the proposal json', async () => {
+    getRun.mockResolvedValue({
+      steps: [{
+        id: 'row-1',
+        stepType: 'interactive-agent',
+        status: 'completed',
+        agentRunId: null,
+        resumeToken: 'thread-1',
+        inputInline: { proposalKind: 'github-issues@1' },
+        outputInline: { output: '{}', reportMd: 'Issue' },
+      }],
+    });
+    getThread.mockResolvedValue({ messages: [
+      message({ id: 'u1', role: 'user', text: 'Add export.' }),
+      message({ id: 'a1', role: 'agent', text: 'The brief.\n\n```json\n{"title":"Export"}\n```\n\nREADY FOR APPROVAL' }),
+    ] });
+    const activity = await getPlaybookStepActivity({ project: 'Apex', runId: 'run-1', stepRunId: 'row-1', viewerUserId: 'user-1' });
+    expect(activity?.threadId).toBe('thread-1');
+    expect(activity?.conversation?.map((entry) => entry.text)).toEqual(['Add export.', 'The brief.']);
+    expect(activity?.chat).toBeUndefined();
+  });
+
   it('leaves the chat off an autonomous Agent task', async () => {
     getRun.mockResolvedValue({
       steps: [{ id: 'row-1', stepType: 'cursor-agent', status: 'running', agentRunId: null, outputInline: null }],
@@ -150,6 +172,13 @@ describe('getPlaybookStepActivity for an interactive Agent task', () => {
 describe('promptWithHistory', () => {
   it('gives back the prompt when there is no earlier chat', () => {
     expect(promptWithHistory('Start.', [])).toBe('Start.');
+  });
+
+  it('gives the agent the json it wrote', () => {
+    const prompt = promptWithHistory('Change it.', [
+      message({ id: 'a1', role: 'agent', text: 'Brief.\n\n```json\n{"title":"Export"}\n```\nREADY FOR APPROVAL' }),
+    ]);
+    expect(prompt).toContain('"title":"Export"');
   });
 
   it('puts the earlier chat in front of the new message', () => {

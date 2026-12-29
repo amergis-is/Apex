@@ -104,6 +104,20 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
     graph && focus ? approvalReportSource(run.data?.steps ?? [], graph.edges, focus.stepId) : null,
   );
 
+  // After a decision the page moves on with the run. Without this the finished step would stay open.
+  const picked = run.data?.steps.find((step) => step.id === selectedStepRunId) ?? null;
+  const pickedWaits = Boolean(run.data && picked && personWaitLabel(run.data, picked));
+  const pickedBefore = useRef<{ id: string; waited: boolean } | null>(null);
+  useEffect(() => {
+    const before = pickedBefore.current;
+    if (picked?.status === 'completed' && before?.id === picked.id && before.waited) {
+      setSelectedStepRunId(null);
+    }
+    // The run can stop waiting one refresh before the step shows as completed.
+    const waited = pickedWaits || (before?.id === picked?.id && Boolean(before?.waited));
+    pickedBefore.current = picked ? { id: picked.id, waited } : null;
+  }, [picked, pickedWaits]);
+
   // A failed refresh keeps the last data. Only a run that never loaded replaces the page, because
   // unmounting the workspace would drop what the user is typing.
   if (!run.data) {
@@ -155,6 +169,7 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
         now={now}
         view={view}
         onViewChange={setView}
+        onOpenStep={mapShown ? openFromMap : setSelectedStepRunId}
       />
 
       <div className={styles.views}>

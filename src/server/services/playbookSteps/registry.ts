@@ -169,6 +169,8 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
   issueNumber: z.number().int().positive().optional(),
   issueUrl: z.string().optional(),
   issueLinks: z.string().min(1).optional(),
+  /** One line about the CI checks of the pull request this step read. */
+  checkSummary: z.string().optional(),
   integration: z.string(),
   operation: z.string(),
   parameters: z.record(z.string(), z.string()).optional(),

@@ -138,6 +138,14 @@
   width: 100%;
 }
 
+.agentName {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
 .messageActionsSlot {
   display: flex;
   align-items: center;

@@ -1,4 +1,6 @@
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
+import { friendlyToolActivityLabel } from '../../shared/utils/chatProgressCopy';
+import { toolCallKey } from './cloudRunActivityRows';
 
 /** How many activity rows the log keeps. Merged reply chunks count as one row. */
 const MAX_EVENTS = 500;
@@ -6,12 +8,9 @@ const MAX_EVENTS = 500;
 /** A merged reply stays readable without holding the whole token stream. */
 const MAX_MERGED_DETAIL = 12_000;
 
+/** Chunks are exact slices of the reply and can end inside a word, so they join as they are. */
 function joinStreamText(left: string, right: string): string {
-  if (!left) return right;
-  if (!right) return left;
-  const boundary = /[\s\n]$/.test(left) || /^[\s\n]/.test(right);
-  const punctuation = /^[.,!?;:)\]}]+$/.test(right);
-  const joined = boundary || punctuation ? `${left}${right}` : `${left} ${right}`;
+  const joined = `${left}${right}`;
   if (joined.length <= MAX_MERGED_DETAIL) return joined;
   const body = joined.startsWith('…') ? joined.slice(1) : joined;
   return `…${body.slice(-(MAX_MERGED_DETAIL - 1))}`;
@@ -39,6 +38,19 @@ export function appendCloudActivityEvent(
     });
     return next;
   }
+  if ((event.kind === 'assistant' || event.kind === 'thinking') && !event.detail?.trim()) return [...current];
+  if (event.kind === 'tool') {
+    // A call reports its start and its end. The first row for the call shows both.
+    const key = toolCallKey(event);
+    const index = current.findIndex((row) => row.kind === 'tool' && toolCallKey(row) === key);
+    if (index >= 0) {
+      const next = [...current];
+      const row = current[index];
+      // A replayed start must not reopen a call that has ended.
+      if (event.status !== 'running') next[index] = { ...row, ...event, id: row.id, target: event.target ?? row.target };
+      return next;
+    }
+  }
   if (current.length < MAX_EVENTS) return [...current, event];
   return [...current.slice(current.length - MAX_EVENTS + 1), event];
 }
@@ -53,7 +65,14 @@ const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
   EXPIRED: 'Agent ran out of time',
 };
 
+/** What a tool does, in words. A tool Apex does not know keeps its own name. */
+export function toolLogTitle(toolName: string): string {
+  const label = friendlyToolActivityLabel(toolName);
+  return label === 'Working…' ? toolName : label;
+}
+
 export function cloudActivityTitle(event: CloudAgentActivityEvent): string {
+  if (event.kind === 'tool') return toolLogTitle(event.title);
   return event.kind === 'status' ? RUN_STATE_LABELS[event.title] ?? event.title : event.title;
 }
 
@@ -73,9 +92,9 @@ export function cloudAgentActivityLabel(
       return cloudActivityTitle(event);
     }
     if (event.kind === 'tool') {
-      if (event.status === 'failed') return `${event.title} failed`;
+      if (event.status === 'failed') return `${toolLogTitle(event.title)} failed`;
       if (event.status === 'completed') continue;
-      return `Using ${event.title}`;
+      return event.target ? `${toolLogTitle(event.title)}: ${event.target}` : toolLogTitle(event.title);
     }
     if (event.kind === 'thinking') return 'Thinking';
     if (event.kind === 'assistant') return 'Writing the reply';
