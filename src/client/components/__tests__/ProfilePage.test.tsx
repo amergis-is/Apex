@@ -272,11 +272,18 @@ describe('ProfileThemeSection / NotificationPreferences — TBI-006 / PBI-006', 
     expect(onThemeChange).toHaveBeenCalledWith('dark');
   });
 
+  it('DoD-0 / AC-358: selecting Teal invokes onThemeChange with teal', () => {
+    const { onThemeChange } = renderPage('amergis');
+    fireEvent.click(screen.getByTestId('profile-theme-option-teal'));
+    expect(onThemeChange).toHaveBeenCalledWith('teal');
+  });
+
   it('categorizes themes with radio category filters and exposes neon', () => {
     const { onThemeChange } = renderPage('amergis');
 
     expect(screen.getByTestId('profile-theme-category-classic')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(6);
+    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(7);
+    expect(screen.getByTestId('profile-theme-option-teal')).toBeInTheDocument();
     expect(screen.getByTestId('profile-theme-option-amergis')).toBeInTheDocument();
     expect(screen.queryByTestId('profile-theme-option-neon')).not.toBeInTheDocument();
 

@@ -314,6 +314,46 @@
   --calendar-event-text: #E6FFFA;
 }
 
+/* Deep sea teal classic — darker Ocean surfaces with the same accent family. */
+[data-theme="teal"] {
+  color-scheme: dark;
+  --brand-primary: #2DD4BF;
+  --brand-primary-light: #5EEAD4;
+  --brand-navy: #050F0D;
+  --brand-surface: #0D4A44;
+  --brand-surface-dark: #050F0D;
+  --brand-text-inverse: #E6FFFA;
+  --bg-primary: #050F0D;
+  --bg-secondary: #081A17;
+  --bg-tertiary: #0F332E;
+  --bg-page: #050F0D;
+  --text-primary: #E6FFFA;
+  --text-secondary: #9FC9C1;
+  --text-muted: #5F8A82;
+  --border-color: #164238;
+  --border-color-light: #1F554D;
+  --accent-color: #2DD4BF;
+  --accent-hover: #5EEAD4;
+  --accent-teal: #2DD4BF;
+  --accent-teal-hover: #5EEAD4;
+  --scrollbar-thumb: color-mix(in srgb, var(--accent-color) 50%, var(--border-color-light));
+  --scrollbar-thumb-hover: var(--accent-color);
+  --success-color: #4ADE80;
+  --success-hover: #86EFAC;
+  --on-accent: #04201C;
+  --on-success: #0b1220;
+  --error-color: #ef5350;
+  --warning-color: #f59e0b;
+  --warning-text: #fbbf24;
+  --status-mix: 22%;
+  --shadow-sm: rgba(0, 0, 0, 0.35);
+  --shadow-md: rgba(0, 0, 0, 0.55);
+  --calendar-bg: #081A17;
+  --calendar-event-bg: #0F332E;
+  --calendar-event-border: #2DD4BF;
+  --calendar-event-text: #E6FFFA;
+}
+
 /* Warm ivory classic — soft pearl surfaces with terracotta accent. */
 [data-theme="pearl"] {
   color-scheme: light;

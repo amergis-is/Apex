@@ -4,6 +4,7 @@ export type ThemeMode =
   | 'amergis'
   | 'slate'
   | 'ocean'
+  | 'teal'
   | 'pearl'
   | 'midnight'
   | 'dusk'
@@ -95,6 +96,14 @@ export const THEME_OPTIONS: ThemeOption[] = [
     category: 'classic',
     preview: 'linear-gradient(135deg, #0A1F1C 0%, #134E4A 100%)',
     accents: ['#0A1F1C', '#115E59', '#2DD4BF'],
+  },
+  {
+    value: 'teal',
+    label: 'Teal',
+    description: 'Deep sea teal',
+    category: 'classic',
+    preview: 'linear-gradient(135deg, #050F0D 0%, #0D4A44 100%)',
+    accents: ['#050F0D', '#0D4A44', '#2DD4BF'],
   },
   {
     value: 'pearl',
