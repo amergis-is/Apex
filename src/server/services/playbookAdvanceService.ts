@@ -182,25 +182,6 @@ export async function beginRun(input: {
 }
 
 /**
- * The step the engine is parked at.
- *
- * The most recently created step row, because the chain is linear and each row is written as its
- * step begins — so the newest one is where the engine stopped. This is only ever asked of a run
- * that has already been found settled, which is what makes "newest" unambiguous: nothing is still
- * open, so nothing can be created after it while the question is being answered.
- */
-async function resumePoint(runId: string): Promise<string | undefined> {
-  const [row] = await db
-    .select({ stepId: playbookStepRuns.stepId })
-    .from(playbookStepRuns)
-    .where(eq(playbookStepRuns.runId, runId))
-    .orderBy(desc(playbookStepRuns.createdAt))
-    .limit(1);
-
-  return row?.stepId;
-}
-
-/**
  * Tells the engine to carry a run on, if it should.
  *
  * Never throws. Every caller is on a best-effort path — a route that has already recorded a
@@ -223,7 +204,8 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
   const steps = await db
     .select({ stepId: playbookStepRuns.stepId, status: playbookStepRuns.status, noLiveLease })
     .from(playbookStepRuns)
-    .where(eq(playbookStepRuns.runId, runId));
+    .where(eq(playbookStepRuns.runId, runId))
+    .orderBy(desc(playbookStepRuns.createdAt));
 
   /*
    * One condition, checked once. Anything other than `completed` means the run is not sitting at a
@@ -251,7 +233,9 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
       reason: OPEN_STEP_STATUSES.has(blocking.status) ? 'step-open' : 'step-not-completed',
     };
   }
-  const from = abandoned?.stepId ?? stepId ?? preparedGate?.id ?? (await resumePoint(runId));
+  // The newest step in the rows checked above. Do not query again for it: another caller can start
+  // the next step in between, and resuming that open step would skip its work and its approval.
+  const from = abandoned?.stepId ?? stepId ?? preparedGate?.id ?? steps[0]?.stepId;
   if (!from) return { advanced: false, reason: 'no-resume-point' };
 
   const outcome = await playbookEngine.resume({
