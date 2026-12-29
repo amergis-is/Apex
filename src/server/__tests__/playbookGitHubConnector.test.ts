@@ -29,6 +29,7 @@ import {
   GITHUB_WRITE_OPERATIONS,
   resolveProjectGitHubScope,
   resolveRepository,
+  restoreApprovedPullRequestDocuments,
   type GitHubProjectScope,
 } from '../services/githubConnectorOperations';
 import { playbookConnectorHandler, playbookConnectorHandlerKeys } from '../services/playbookConnectorHandlers';
@@ -468,6 +469,87 @@ describe('GitHub read and write operations', () => {
       if (body === bodyWithLinks) fetchMock.mockResolvedValueOnce(file).mockResolvedValueOnce(asGitHubFile(plan.markdown));
       await expect(read(url, documents)).rejects.toThrow(reason);
       expect(fetchMock.mock.calls.every(([target]) => !String(target).includes('/compare/'))).toBe(true);
+    });
+
+    describe('restoring approved documents after a build', () => {
+      const newSha = 'c'.repeat(40);
+      const branchLinks = [spec, plan].map(({ path }) => `[Doc](${matchedLink(path, 'cursor/export')})`).join('\n');
+      const pullRequest = (overrides: Record<string, unknown> = {}) => respond({
+        number: 9, state: 'open', body: branchLinks, base: { sha: baseSha },
+        head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'acme/api' } }, ...overrides,
+      });
+      const restore = () => restoreApprovedPullRequestDocuments({
+        project: 'Apex', scope: SCOPE, pullRequestUrl: url, ...documents,
+      });
+      const mockCommit = () => fetchMock
+        .mockResolvedValueOnce(respond({ tree: { sha: 'old-tree' } }))
+        .mockResolvedValueOnce(respond({ sha: 'new-tree' }))
+        .mockResolvedValueOnce(respond({ sha: newSha }))
+        .mockResolvedValueOnce(respond({ ref: 'refs/heads/cursor/export' }))
+        .mockResolvedValueOnce(pullRequest({ head: { sha: newSha } }));
+      const writes = () => fetchMock.mock.calls
+        .filter(([, init]) => init?.method !== 'GET')
+        .map(([target, init]) => [init?.method, new URL(String(target)).pathname, JSON.parse(String(init?.body))]);
+
+      it('commits the exact text of a reworded and a missing document in one commit', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(asGitHubFile('# Approved scope\n\nA reworded paragraph.'))
+          .mockResolvedValueOnce(respond({ message: 'Not Found' }, { status: 404 }));
+        mockCommit();
+
+        expect(await restore()).toEqual({ restored: [spec.path, plan.path], linked: [] });
+        expect(writes()).toEqual([
+          ['POST', '/repos/acme/api/git/trees', {
+            base_tree: 'old-tree',
+            tree: [spec, plan].map(({ path, markdown }) => ({ path, mode: '100644', type: 'blob', content: `${markdown}\n` })),
+          }],
+          ['POST', '/repos/acme/api/git/commits', expect.objectContaining({ tree: 'new-tree', parents: [headSha] })],
+          ['PATCH', '/repos/acme/api/git/refs/heads/cursor/export', { sha: newSha, force: false }],
+        ]);
+      });
+
+      it('replaces links to the old commit after it restores a file', async () => {
+        const body = [spec, plan].map(({ path }) => `[Doc](${matchedLink(path)})`).join('\n');
+        fetchMock
+          .mockResolvedValueOnce(pullRequest({ body }))
+          .mockResolvedValueOnce(asGitHubFile('# Reworded'))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        mockCommit().mockResolvedValueOnce(respond({}));
+
+        expect(await restore()).toEqual({ restored: [spec.path], linked: [spec.path, plan.path] });
+        const [method, path, payload] = writes().slice(-1)[0];
+        expect([method, path]).toEqual(['PATCH', '/repos/acme/api/pulls/9']);
+        expect(payload.body).toContain(body);
+        for (const document of [spec, plan]) expect(payload.body).toContain(`(${matchedLink(document.path, 'cursor/export')})`);
+      });
+
+      it('writes nothing when the documents already match and are linked', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(asGitHubFile(`${spec.markdown}\n`))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        expect(await restore()).toEqual({ restored: [], linked: [] });
+        expect(writes()).toEqual([]);
+      });
+
+      it.each([
+        { name: 'a closed PR', overrides: { state: 'closed' } },
+        { name: 'a PR from a fork', overrides: { head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'someone/api' } } } },
+      ])('does not change $name', async ({ overrides }) => {
+        fetchMock.mockResolvedValueOnce(pullRequest(overrides));
+        expect(await restore()).toEqual({ restored: [], linked: [] });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not treat an unreadable file as a missing file', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(respond({ message: 'Server error' }, { status: 500 }))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        await expect(restore()).rejects.toThrow('GitHub answered 500');
+        expect(writes()).toEqual([]);
+      });
     });
 
     it.each([

@@ -49,9 +49,11 @@ const prUrl = `https://github.com/${repo}/pull/503`;
 const baseSha = 'a'.repeat(40);
 const headSha = 'b'.repeat(40);
 const diff = 'diff --git a/export.ts b/export.ts\n+exportFilteredReleases();';
+const restoredSha = 'c'.repeat(40);
+const headRef = 'cursor/requirement';
 const review = `Reviewed ${prUrl} at ${headSha}. Playwright reported passed; CI is still running.`;
-const fileLinks = [specFile, ...planFiles].map(file => `https://github.com/${repo}/blob/${headSha}/${file.path}`);
-const prBody = `Playwright: passed\n${fileLinks.map(link => `[Approved document](${link})`).join('\n')}`;
+const fileLinks = (ref: string) => [specFile, ...planFiles].map(file => `https://github.com/${repo}/blob/${ref}/${file.path}`);
+const prBody = `Playwright: passed\n${fileLinks(headRef).map(link => `[Approved document](${link})`).join('\n')}`;
 
 let scratch: ScratchDatabase;
 let client: pg.Client;
@@ -200,15 +202,28 @@ async function readyForDocumentDecision(runId: string, stepId: 'spec' | 'plan') 
     post(`/runs/${runId}/steps/${task.id}/interactive-decision`, { decision, feedback }, 200);
 }
 
-function mockPullRequestEvidence() {
+function mockPullRequestFiles(sha = headSha, specMarkdown = specFile.markdown) {
   github
     .mockResolvedValueOnce(Response.json({
-      number: 503, body: prBody, html_url: prUrl,
-      head: { sha: headSha }, base: { sha: baseSha },
+      number: 503, state: 'open', body: prBody, html_url: prUrl,
+      head: { sha, ref: headRef, repo: { full_name: repo } }, base: { sha: baseSha },
     }));
-  for (const { markdown } of [specFile, ...planFiles]) {
+  for (const markdown of [specMarkdown, ...planFiles.map(file => file.markdown)]) {
     github.mockResolvedValueOnce(Response.json({ type: 'file', encoding: 'base64', content: Buffer.from(markdown).toString('base64') }));
   }
+}
+
+function mockRestoredCommit() {
+  github
+    .mockResolvedValueOnce(Response.json({ tree: { sha: 'old-tree' } }))
+    .mockResolvedValueOnce(Response.json({ sha: 'new-tree' }))
+    .mockResolvedValueOnce(Response.json({ sha: restoredSha }))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ head: { sha: restoredSha } }));
+}
+
+function mockPullRequestEvidence(sha = headSha) {
+  mockPullRequestFiles(sha);
   github
     .mockResolvedValueOnce(new Response(diff))
     .mockResolvedValueOnce(Response.json({
@@ -241,9 +256,9 @@ async function waitForBlockedCheckpointClaims(count: number) {
 }
 
 it.each([
-  { name: 'one issue', numbers: [137] },
-  { name: 'a primary and related issue', numbers: [211, 389] },
-])('delivers $name with approved files and automated QA in one PR', async ({ numbers }) => {
+  { name: 'one issue', numbers: [137], reworded: false },
+  { name: 'a primary and related issue, after the build agent rewords the spec,', numbers: [211, 389], reworded: true },
+])('delivers $name with approved files and automated QA in one PR', async ({ numbers, reworded }) => {
   const { runId, decide } = await readyForDecision(numbers.length > 1);
   const items = [issue, child].slice(0, numbers.length);
   // These numbers originate only in GitHub's replies, not the proposal or any step output fixture.
@@ -290,14 +305,17 @@ it.each([
   for (const text of [qa, ...links]) expect(delivery.prompt).toContain(text);
   expect(delivery.prompt).toContain('Link the filed issues and approved documents');
   expect(delivery.prompt).toContain('focused Playwright and real-database tests');
-  mockPullRequestEvidence();
-  cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/requirement', prUrl });
+  const reviewedSha = reworded ? restoredSha : headSha;
+  mockPullRequestFiles(headSha, reworded ? '# Specification\nKeep the filters.' : undefined);
+  if (reworded) mockRestoredCommit();
+  mockPullRequestEvidence(reviewedSha);
+  cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: headRef, prUrl });
   await cloud.reconcileRunningCloudAgentRuns();
   await finishTurn(runId, 'deliver');
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
   const { result } = (await step(runId, 'pr-evidence')).output_inline;
   expect(JSON.parse(result)).toMatchObject({
-    headSha, baseSha, diff, body: prBody, diffStatus: 'complete', verifiedDocuments: fileLinks,
+    headSha: reviewedSha, baseSha, diff, body: prBody, diffStatus: 'complete', verifiedDocuments: fileLinks(reviewedSha),
     checksSummary: { pending: 1 },
   });
   const reviewStep = await step(runId, 'pr-review');
@@ -318,12 +336,31 @@ it.each([
     .map(step_id => ({ step_id, status: 'completed' })));
   expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
   expect(cursor.launchCloudAgent).toHaveBeenCalledTimes(1);
-  expect(github.mock.calls.slice(numbers.length).map(([url, opts]) => [String(url), opts?.method])).toEqual([
-    [`https://api.github.com/repos/${repo}/pulls/503`, 'GET'],
-    ...[specFile, ...planFiles].map(({ path }) => [`https://api.github.com/repos/${repo}/contents/${path}?ref=${headSha}`, 'GET']),
-    [`https://api.github.com/repos/${repo}/compare/${baseSha}...${headSha}`, 'GET'],
-    [`https://api.github.com/repos/${repo}/commits/${headSha}/check-runs?per_page=100`, 'GET'],
+  const api = `https://api.github.com/repos/${repo}`;
+  const readFiles = (sha: string) => [
+    [`${api}/pulls/503`, 'GET'],
+    ...[specFile, ...planFiles].map(({ path }) => [`${api}/contents/${path}?ref=${sha}`, 'GET']),
+  ];
+  const deliveryCalls = github.mock.calls.slice(numbers.length);
+  expect(deliveryCalls.map(([url, opts]) => [String(url), opts?.method])).toEqual([
+    ...readFiles(headSha),
+    ...(reworded ? [
+      [`${api}/git/commits/${headSha}`, 'GET'],
+      [`${api}/git/trees`, 'POST'],
+      [`${api}/git/commits`, 'POST'],
+      [`${api}/git/refs/heads/${headRef}`, 'PATCH'],
+      [`${api}/pulls/503`, 'GET'],
+    ] : []),
+    ...readFiles(reviewedSha),
+    [`${api}/compare/${baseSha}...${reviewedSha}`, 'GET'],
+    [`${api}/commits/${reviewedSha}/check-runs?per_page=100`, 'GET'],
   ]);
+  if (reworded) {
+    const [, opts] = deliveryCalls.find(([url]) => String(url).endsWith('/git/trees'))!;
+    expect(JSON.parse(String(opts?.body)).tree).toEqual([
+      { path: specFile.path, mode: '100644', type: 'blob', content: `${specFile.markdown}\n` },
+    ]);
+  }
 }, 60_000);
 
 it('retries delivery after the service key is configured without filing the issue again', async () => {
@@ -367,6 +404,7 @@ it('retries delivery after the service key is configured without filing the issu
     pump.mockRestore();
   }
 
+  mockPullRequestFiles();
   mockPullRequestEvidence();
   cursor.getCloudAgentRun.mockResolvedValue({ status: 'finished', resultText: null, branchName: 'cursor/retry', prUrl });
   await cloud.reconcileRunningCloudAgentRuns();

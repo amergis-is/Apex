@@ -534,6 +534,24 @@ const REVIEW_DIFF_MAX_CHARS = 64_000;
 const REVIEW_BODY_MAX_CHARS = 8_000;
 const GITHUB_COMMIT_SHA = /^[a-f0-9]{40}$/i;
 
+/** Finds documents that the PR description does not link at one of the given branch or commit refs. */
+function unlinkedDocuments(
+  body: string, repository: string, refs: readonly string[], documents: readonly PlaybookDeliveryDocument[],
+): PlaybookDeliveryDocument[] {
+  const links = new Set(body.match(/https:\/\/github\.com\/[^\s()[\]<>`"']+/g) ?? []);
+  return documents.filter(({ path }) =>
+    !refs.some((ref) => links.has(`https://github.com/${repository}/blob/${ref}/${path}`)));
+}
+
+/** True when the file at this commit has the approved text. A path that is not a readable file has not. */
+async function hasApprovedContent(base: string, headSha: string, document: PlaybookDeliveryDocument): Promise<boolean> {
+  const file = await githubApiGet(
+    `${base}/contents/${encodePathSegments(document.path, 'Document path')}?ref=${headSha}`,
+  ) as { type?: unknown; encoding?: unknown; content?: unknown } | null;
+  return file?.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string'
+    && normalizeDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8')) === normalizeDeliveryMarkdown(document.markdown);
+}
+
 async function verifyPullRequestDocuments(input: {
   base: string;
   repository: string;
@@ -544,42 +562,120 @@ async function verifyPullRequestDocuments(input: {
   documents: PlaybookDeliveryDocument[];
 }): Promise<string[]> {
   const { base, repository, pullRequestUrl, body, headSha, headRef, documents } = input;
-  const links = new Set(body.match(/https:\/\/github\.com\/[^\s()[\]<>`"']+/g) ?? []);
   const refs = [headSha, ...(typeof headRef === 'string' && headRef ? [headRef, encodeURIComponent(headRef)] : [])];
-  return Promise.all(documents.map(async ({ path, markdown }) => {
-    const blob = `https://github.com/${repository}/blob/`;
-    const link = refs.map(ref => `${blob}${ref}/${path}`).find(url => links.has(url));
-    if (!link) throw new GitHubConnectorError(`${pullRequestUrl} does not link the approved document ${path} from its PR description.`);
-
-    let file: { type?: unknown; encoding?: unknown; content?: unknown } | null;
+  return Promise.all(documents.map(async (document) => {
+    const { path } = document;
+    if (unlinkedDocuments(body, repository, refs, [document]).length > 0) {
+      throw new GitHubConnectorError(`${pullRequestUrl} does not link the approved document ${path} from its PR description.`);
+    }
+    let approved: boolean;
     try {
-      file = await githubApiGet(`${base}/contents/${encodePathSegments(path, 'Document path')}?ref=${headSha}`) as typeof file;
+      approved = await hasApprovedContent(base, headSha, document);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new GitHubConnectorError(`Could not read the approved document ${path} at ${headSha} in ${pullRequestUrl}: ${reason}`);
     }
-    if (file?.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string'
-      || normalizeDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8')) !== normalizeDeliveryMarkdown(markdown)) {
+    if (!approved) {
       throw new GitHubConnectorError(`${pullRequestUrl} does not contain the approved content for ${path} at ${headSha}.`);
     }
-    return `${blob}${headSha}/${path}`;
+    return `https://github.com/${repository}/blob/${headSha}/${path}`;
   }));
+}
+
+function resolvePullRequest(scope: GitHubProjectScope, rawUrl: string) {
+  const match = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)\/?$/.exec(rawUrl);
+  if (!match || !Number.isSafeInteger(Number(match[3]))) {
+    throw new GitHubConnectorError('Use a GitHub pull request URL: https://github.com/owner/repo/pull/123.');
+  }
+  const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
+  return { owner, repo, number: match[3], base: repoBasePath(owner, repo) };
+}
+
+const PR_HEAD_REFRESH_ATTEMPTS = 5;
+const PR_HEAD_REFRESH_MS = 1_000;
+
+/**
+ * Commits the approved documents to a delivery PR's branch when the build agent reworded or omitted
+ * them, and links them from the PR description. The later evidence step still checks the exact text.
+ *
+ * All files go in one commit and the branch update is not forced, so a commit that lands at the same
+ * time makes this throw instead of being overwritten.
+ */
+export async function restoreApprovedPullRequestDocuments(input: {
+  project: string;
+  pullRequestUrl: string;
+  specification?: string;
+  implementationPlan?: string;
+  scope?: GitHubProjectScope;
+}): Promise<{ restored: string[]; linked: string[] }> {
+  const documents = parseApprovedDeliveryDocuments(input.specification, input.implementationPlan);
+  const unchanged = { restored: [], linked: [] };
+  if (documents.length === 0) return unchanged;
+
+  const scope = input.scope ?? await resolveProjectGitHubScope(input.project);
+  const { owner, repo, number, base } = resolvePullRequest(scope, input.pullRequestUrl);
+  const repository = `${owner}/${repo}`;
+  const pr = await githubApiGet(`${base}/pulls/${number}`) as {
+    state?: unknown; body?: unknown; head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null };
+  } | null;
+  const headSha = pr?.head?.sha;
+  const headRef = pr?.head?.ref;
+  // Only an open PR from this repository has a branch that Apex can add a commit to.
+  if (pr?.state !== 'open' || String(pr.head?.repo?.full_name).toLowerCase() !== repository.toLowerCase()) return unchanged;
+  if (typeof headSha !== 'string' || !GITHUB_COMMIT_SHA.test(headSha) || typeof headRef !== 'string' || !headRef) {
+    throw new GitHubConnectorError(`GitHub did not return the branch and commit of ${input.pullRequestUrl}.`);
+  }
+
+  const approved = await Promise.all(documents.map((document) =>
+    hasApprovedContent(base, headSha, document).catch((error: unknown) => {
+      if (error instanceof GitHubConnectorError && error.status === 404) return false;
+      throw error;
+    })));
+  const changed = documents.filter((_, index) => !approved[index]);
+
+  if (changed.length > 0) {
+    const head = await githubApiGet(`${base}/git/commits/${headSha}`) as { tree: { sha: string } };
+    const tree = await githubApiWrite('POST', `${base}/git/trees`, {
+      base_tree: head.tree.sha,
+      tree: changed.map(({ path, markdown }) => ({
+        path, mode: '100644', type: 'blob', content: `${normalizeDeliveryMarkdown(markdown)}\n`,
+      })),
+    }) as { sha: string };
+    const commit = await githubApiWrite('POST', `${base}/git/commits`, {
+      message: 'docs: use the exact documents approved in the Playbook', tree: tree.sha, parents: [headSha],
+    }) as { sha: string };
+    await githubApiWrite('PATCH', `${base}/git/refs/heads/${encodeRef(headRef, 'Head branch')}`, {
+      sha: commit.sha, force: false,
+    });
+    // GitHub can report the old PR head for a moment, and the evidence step reads files at that head.
+    for (let attempt = 1; attempt <= PR_HEAD_REFRESH_ATTEMPTS; attempt += 1) {
+      const current = await githubApiGet(`${base}/pulls/${number}`) as { head?: { sha?: unknown } } | null;
+      if (current?.head?.sha === commit.sha) break;
+      if (attempt < PR_HEAD_REFRESH_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, PR_HEAD_REFRESH_MS));
+    }
+  }
+
+  // A link to the old commit does not show the restored files, so only a branch link counts after a commit.
+  const body = typeof pr.body === 'string' ? pr.body : '';
+  const refs = [headRef, encodeURIComponent(headRef), ...(changed.length > 0 ? [] : [headSha])];
+  const unlinked = unlinkedDocuments(body, repository, refs, documents);
+  if (unlinked.length > 0) {
+    const list = unlinked.map(({ path }) => `- [${path}](https://github.com/${repository}/blob/${headRef}/${path})`);
+    await githubApiWrite('PATCH', `${base}/pulls/${number}`, {
+      body: `${body.trimEnd()}\n\n## Documents approved in Apex\n\n${list.join('\n')}\n`,
+    });
+  }
+  return { restored: changed.map(({ path }) => path), linked: unlinked.map(({ path }) => path) };
 }
 
 async function getPullRequestReviewInput(context: GitHubOperationContext): Promise<string> {
   const rawUrl = required(context.parameters, 'pullRequestUrl', 'Pull request URL');
   const documents = parseApprovedDeliveryDocuments(context.parameters.specification, context.parameters.implementationPlan);
-  const match = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)\/?$/.exec(rawUrl);
-  if (!match || !Number.isSafeInteger(Number(match[3]))) {
-    throw new GitHubConnectorError('Use a GitHub pull request URL: https://github.com/owner/repo/pull/123.');
-  }
-  const scope = await getScope(context);
-  const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
-  const base = repoBasePath(owner, repo);
-  const pullRequestUrl = `https://github.com/${owner}/${repo}/pull/${match[3]}`;
+  const { owner, repo, number, base } = resolvePullRequest(await getScope(context), rawUrl);
+  const pullRequestUrl = `https://github.com/${owner}/${repo}/pull/${number}`;
   let pr: Record<string, unknown>;
   try {
-    pr = (await githubApiGet(`${base}/pulls/${match[3]}`)) as Record<string, unknown>;
+    pr = (await githubApiGet(`${base}/pulls/${number}`)) as Record<string, unknown>;
     if (!pr || typeof pr !== 'object') throw new GitHubConnectorError('Missing pull request metadata.');
   } catch (error) {
     if (documents.length) throw error;
