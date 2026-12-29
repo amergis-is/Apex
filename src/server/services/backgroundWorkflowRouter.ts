@@ -31,6 +31,7 @@ import {
   cacheOptionsFromGrounding,
   isUsableBareMirror,
 } from './repoRead/mirrorStore';
+import { REPOSITORY_WAIT } from './repoRead/repositoryWait';
 import { workerCanReadWithoutWorkingTree } from './repoRead/workerReadVisibility';
 import {
   sharedReadCheckoutIdentityFromGrounding,
@@ -731,6 +732,7 @@ export function createBackgroundWorkflowRouter(
                 groundedSha: targetGrounding.groundedSha,
                 repository: targetGrounding.repository,
                 provider: targetGrounding.provider === 'azure_devops' ? 'ado' : 'github',
+                repositoryWait: REPOSITORY_WAIT,
               }
             : {}),
         };

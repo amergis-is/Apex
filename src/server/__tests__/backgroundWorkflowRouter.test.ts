@@ -653,6 +653,7 @@ describe('background workflow routing', () => {
         specification: expect.objectContaining({
           groundedSha: expect.any(String),
           repository: expect.any(String),
+          repositoryWait: { limitMs: 120_000, retryMs: 5_000 },
         }),
       }),
     );

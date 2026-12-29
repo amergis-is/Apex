@@ -27,6 +27,7 @@ import * as playbookEngine from './playbookEngine';
 import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecution';
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
+import { prefetchPlaybookRepository } from './playbookSteps/repositoryPrefetch';
 import { drainQueuedRunsAfterTerminal } from './playbookRunService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
@@ -166,6 +167,8 @@ export async function beginRun(input: {
   definitionVersionId: string;
   graph: PlaybookGraph;
 }): Promise<PlaybookAdvanceOutcome & { error?: unknown }> {
+  // Not awaited: the first step starts at once, and the prefetch reports its own errors.
+  void prefetchPlaybookRepository({ project: input.project, graph: input.graph });
   const outcome = await playbookEngine.start({
     runId: input.runId,
     graph: input.graph,

@@ -29,7 +29,9 @@ import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
-import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
+import { describeAgentRunFailure } from './playbookSteps/agentRunFailure';
+import { resumeStepRun } from './playbookSteps/stepRuns';
+import { settleFailedAgentStep } from './playbookSteps/agentStepRecovery';
 import { PLAYBOOK_GUARD_LIMITS, type PlaybookSweepOutcome } from '../../shared/types/playbook';
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
 import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
@@ -129,16 +131,17 @@ async function resumeMissedTerminalEvent(row: {
       threadId: row.threadId,
       failedReason: row.agentRunStatus === 'completed'
         ? undefined
-        : `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
+        : describeAgentRunFailure({ agentRunId: row.agentRunId, status: row.agentRunStatus }).reason,
     });
     // A handoff is already durable. advanceStalledRuns drives the next gate in this same pass.
     return turn !== 'stale';
   }
   if (row.agentRunStatus !== 'completed') {
-    await failStepRun({
+    await settleFailedAgentStep({
       stepRunId: row.stepRunId,
-      retryable: true,
-      reason: `Agent run ended as ${row.agentRunStatus}; found by the reconciliation sweep.`,
+      stepType: row.stepType,
+      agentRunId: row.agentRunId,
+      status: row.agentRunStatus,
     });
     return true;
   }

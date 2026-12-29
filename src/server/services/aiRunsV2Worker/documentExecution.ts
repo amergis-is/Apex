@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import {
   JUDGE_RESULT_FILE,
 } from '../../../shared/types/aiRunV2EvaluationSpec';
 import type { BackgroundWorkflowClass } from '../../../shared/types/backgroundWorkflow';
+import type { AgentRunPhase } from '../../../shared/types/chat';
 import type { RepoReader } from '../../../shared/types/repoReader';
 import {
   computeTurnCostFromSdkUsage,
@@ -33,6 +34,7 @@ import {
   RepoServiceReader,
   resolveRepoReadServiceUrl,
 } from '../repoRead/repoServiceReader';
+import { RepoReaderError } from '../repoReader';
 import { checkJudgeOutput } from '../workflowEvaluationJudgeOutput';
 import type { ArtifactFile } from './artifactUploader';
 import { isTransientCursorConnectionError } from './transientCursorError';
@@ -43,6 +45,8 @@ const ARTIFACT_OUTPUT_PREFIX = 'output/';
 /** One retry for a dropped Cursor connection; any other failure ends the run. */
 const MAX_CURSOR_ATTEMPTS = 2;
 const CURSOR_RETRY_DETAIL = 'Retrying after the Cursor connection dropped';
+/** People see this on the run page while the worker waits for the pinned commit. */
+const REPOSITORY_WAIT_DETAIL = 'Preparing the repository…';
 
 type CreateExecution = (
   snapshot: Readonly<ExecutionSnapshot>,
@@ -60,6 +64,7 @@ export type DocumentExecutionDependencies = Readonly<{
   signInAzure?: () => Promise<void>;
   tempRoot?: string;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }>;
 
 function isExpectedOutputPath(
@@ -470,18 +475,49 @@ async function openDocumentRepository(
 
   const serviceUrl = resolveRepoReadServiceUrl();
   if (serviceUrl) {
-    const reader = new RepoServiceReader({
+    return new RepoServiceReader({
       identity,
       baseUrl: serviceUrl,
       signal,
     });
-    await raceOperation(reader.listDir(''), signal);
-    return reader;
   }
 
   throw new Error(
     'The document worker has no worker-visible repository reader for the pinned SHA',
   );
+}
+
+/**
+ * Returns once the pinned commit can be read. The read service answers `LOCAL_READ_UNAVAILABLE`
+ * while it fetches a commit it has not seen, such as right after a push, or while it starts. Any
+ * other error, or the end of the specification's wait, fails the run. Returns true when it waited.
+ */
+async function waitForRepository(input: {
+  repository: RepoReader;
+  specification: AiRunV2DocumentSpecification;
+  signal: AbortSignal;
+  onWaiting: () => Promise<void>;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const wait = input.specification.repositoryWait;
+  if (!wait) throw new Error('Document specification has a repository and no repository wait');
+  const deadline = input.now() + wait.limitMs;
+  let waited = false;
+  for (;;) {
+    try {
+      await raceOperation(input.repository.listDir(''), input.signal);
+      return waited;
+    } catch (error) {
+      const notReady = error instanceof RepoReaderError && error.code === 'LOCAL_READ_UNAVAILABLE';
+      if (!notReady || input.signal.aborted || input.now() + wait.retryMs > deadline) throw error;
+      if (!waited) {
+        waited = true;
+        await raceOperation(input.onWaiting(), input.signal);
+      }
+      await raceOperation(input.sleep(wait.retryMs), input.signal);
+    }
+  }
 }
 
 function executionSnapshot(
@@ -617,6 +653,8 @@ export function createDocumentExecute(
   const signInAzure = dependencies.signInAzure ?? ensureInsightsAzureLogin;
   const tempRoot = dependencies.tempRoot ?? os.tmpdir();
   const now = dependencies.now ?? Date.now;
+  const sleep = dependencies.sleep
+    ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   return async ({
     specification: unknownSpecification,
@@ -671,6 +709,37 @@ export function createDocumentExecute(
       const repository = readsPinnedRepository
         ? await raceOperation(openRepository(specification, signal), signal)
         : undefined;
+      if (repository) {
+        // Only activity events reach the run page; plain progress checkpoints do not.
+        const showPhase = async (phase: AgentRunPhase, detail?: string): Promise<void> => {
+          const timestamp = new Date(now()).toISOString();
+          const phaseEvent = {
+            phase,
+            status: 'running' as const,
+            ...(detail ? { detail } : {}),
+          };
+          await checkpoints.publishActivity?.({
+            ...phaseEvent,
+            eventId: randomUUID(),
+            threadId: specification.threadId,
+            runId: command.runId,
+            sourceInstance: 'ai-runs-v2-document-worker',
+            sequence: 0,
+            timestamp,
+            type: 'phase',
+            event: { ...phaseEvent, type: 'phase', runId: command.runId, eventTimestamp: timestamp },
+          });
+        };
+        const waited = await waitForRepository({
+          repository,
+          specification,
+          signal,
+          onWaiting: () => showPhase('setup', REPOSITORY_WAIT_DETAIL),
+          now,
+          sleep,
+        });
+        if (waited) await raceOperation(showPhase('analysis'), signal);
+      }
       if (playbookAgentNeedsAzureCli(snapshot)) {
         await raceOperation(signInAzure(), signal);
       }

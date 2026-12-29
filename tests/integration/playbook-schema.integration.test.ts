@@ -211,6 +211,7 @@ describe('VT-01 — migrations create the documented shape', () => {
 
     expect(Object.keys(byName).sort()).toEqual([
       'agent_run_id',
+      'automatic_retry_count',
       'completed_at',
       'created_at',
       'expires_at',

@@ -58,7 +58,10 @@ export const PlaybookAgentRunView: React.FC<PlaybookAgentRunViewProps> = ({ thre
     ? savedConversation(step, session, activity?.conversation ?? [])
     : sessionTranscript(session);
   const conversation = !interactive && messages[0]?.role === 'user' ? messages.slice(1) : messages;
-  let items = conversation.some((item) => item.role === 'agent')
+  // The harness shows the live reply itself. The recorded copy of the same text would repeat it.
+  const replyIsShown = conversation.some((item) => item.role === 'agent')
+    || Boolean(running && session.streamingText);
+  let items = replyIsShown
     ? conversation
     : [...conversation, ...recordedReply(step, activity)];
   // A finished run keeps its work above the last reply. A live run shows it in the live-work box.

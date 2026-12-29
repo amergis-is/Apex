@@ -43,6 +43,20 @@ export function appendCloudActivityEvent(
   return [...current.slice(current.length - MAX_EVENTS + 1), event];
 }
 
+/** Cursor's run states, in words a person can read. */
+const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
+  CREATING: 'Setting up the agent workspace',
+  RUNNING: 'Agent is working',
+  FINISHED: 'Agent finished',
+  ERROR: 'Agent failed',
+  CANCELLED: 'Agent was stopped',
+  EXPIRED: 'Agent ran out of time',
+};
+
+export function cloudActivityTitle(event: CloudAgentActivityEvent): string {
+  return event.kind === 'status' ? RUN_STATE_LABELS[event.title] ?? event.title : event.title;
+}
+
 /**
  * One sentence for the open Cloud agent step. The Playbook stays Waiting until
  * the branch and pull request are recorded, which is later than the reply ending.
@@ -56,7 +70,7 @@ export function cloudAgentActivityLabel(
       return 'Reply finished. Waiting for the branch and pull request.';
     }
     if (event.kind === 'status' && (event.status === 'failed' || event.status === 'cancelled')) {
-      return event.title;
+      return cloudActivityTitle(event);
     }
     if (event.kind === 'tool') {
       if (event.status === 'failed') return `${event.title} failed`;
@@ -65,7 +79,7 @@ export function cloudAgentActivityLabel(
     }
     if (event.kind === 'thinking') return 'Thinking';
     if (event.kind === 'assistant') return 'Writing the reply';
-    if (event.kind === 'task' || event.kind === 'status') return event.title;
+    if (event.kind === 'task' || event.kind === 'status') return cloudActivityTitle(event);
   }
   return null;
 }

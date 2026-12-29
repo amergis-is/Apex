@@ -56,6 +56,8 @@ describe('buildReplayGenerationSpec', () => {
     expect(spec.threadId).toBe('skill-replay:r1:generate');
     expect(spec.prompt).toBe('Generate the PRD');
     expect(spec.groundedSha).toBe('abc123');
+    // This original predates the repository wait, and must still replay.
+    expect(spec.repositoryWait).toEqual({ limitMs: 120_000, retryMs: 5_000 });
     expect(spec.scratchInputs).toEqual([{ path: '.ai-pilot/kickoff-transcript.md', content: '# Transcript' }]);
   });
 

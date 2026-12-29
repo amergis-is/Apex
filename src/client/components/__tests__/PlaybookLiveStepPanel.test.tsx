@@ -25,6 +25,9 @@ jest.mock('../../hooks/useAgentChatSession', () => ({
 }));
 
 const mockUseHarnessModelPicker = jest.fn();
+let mockCloudStream: { events: unknown[]; isConnected: boolean; error: string | null } = {
+  events: [], isConnected: false, error: null,
+};
 jest.mock('../../hooks/useHarnessModelPicker', () => ({
   useHarnessModelPicker: (...args: unknown[]) => mockUseHarnessModelPicker(...args),
 }));
@@ -47,7 +50,7 @@ jest.mock('../../hooks/usePlaybookRuns', () => ({
 }));
 
 jest.mock('../../hooks/useDevWorkbench', () => ({
-  useCloudAgentActivityStream: () => ({ events: [], error: null }),
+  useCloudAgentActivityStream: () => mockCloudStream,
 }));
 
 jest.mock('../MarkdownWithMermaid', () => ({
@@ -729,6 +732,32 @@ describe('PlaybookLiveStepPanel', () => {
       const harness = screen.getByTestId('playbook-cursor-agent-harness');
       expect(harness).toHaveTextContent('The finding.');
       expect(harness).not.toHaveTextContent('Long step prompt.');
+    });
+
+    it('shows the live reply once while the log also holds a copy of it', () => {
+      mockActivityThreadId = 'cursor-thread-42';
+      mockEntries = [
+        { id: 'm1', kind: 'message', title: 'Agent', detail: 'Review: the change is', at: '2026-11-24T19:21:00.000Z' },
+      ];
+      mockUseAgentChatSession.mockReturnValue(sessionState({
+        isRunning: true, streamingText: 'Review: the change is complete.',
+      }));
+      renderPanel(agentStep({ status: 'suspended', outputInline: null, agentRunId: 'agent-run-42' }));
+      expect(screen.getAllByText(/Review: the change is/)).toHaveLength(1);
+    });
+
+    it('says what a build step is doing before its agent sends anything', () => {
+      const build = agentStep({
+        stepType: 'cloud-agent', status: 'suspended', outputInline: null, agentRunId: 'agent-run-8', resumeToken: 'session-8',
+      });
+      const { unmount } = renderPanel(build);
+      expect(screen.getByTestId('playbook-cloud-agent-now')).toHaveTextContent('Starting the agent…');
+      unmount();
+
+      mockCloudStream = { events: [], isConnected: true, error: null };
+      renderPanel(build);
+      expect(screen.getByTestId('playbook-cloud-agent-now')).toHaveTextContent('Setting up the agent workspace…');
+      mockCloudStream = { events: [], isConnected: false, error: null };
     });
 
     it('keeps every message of a chat that has ended', () => {

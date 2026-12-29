@@ -20,6 +20,8 @@ type RunServiceModule = typeof import('../../src/server/services/playbookRunServ
 type RegistryModule = typeof import('../../src/server/services/playbookSteps/registry');
 type ApprovalModule = typeof import('../../src/server/services/playbookSteps/approvalGateAdapter');
 type AdvanceModule = typeof import('../../src/server/services/playbookAdvanceService');
+type RecoveryModule = typeof import('../../src/server/services/playbookSteps/agentStepRecovery');
+type RunActionModule = typeof import('../../src/server/services/playbookRunActionService');
 
 const MIGRATE_TIMEOUT = 600_000;
 const USER_OID = 'feat005-sweep-user';
@@ -36,6 +38,8 @@ let runService: RunServiceModule;
 let registry: RegistryModule;
 let approvals: ApprovalModule;
 let advance: AdvanceModule;
+let recovery: RecoveryModule;
+let runActions: RunActionModule;
 let pool: { end: () => Promise<void> };
 
 async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
@@ -137,6 +141,8 @@ beforeAll(async () => {
   registry = require('../../src/server/services/playbookSteps/registry');
   approvals = require('../../src/server/services/playbookSteps/approvalGateAdapter');
   advance = require('../../src/server/services/playbookAdvanceService');
+  recovery = require('../../src/server/services/playbookSteps/agentStepRecovery');
+  runActions = require('../../src/server/services/playbookRunActionService');
   pool = require('../../src/server/db').default;
   /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -195,10 +201,10 @@ async function grantStepPermissions(userOid: string, stepTypes: string[]): Promi
  * believes in and the engine has never heard of, which is not a state the system can reach: a run
  * row is only ever created by `startRun`, which puts it on the engine in the same call.
  */
-async function startRunMissingItsTerminalEvent(): Promise<{
-  runId: string;
-  stepRunId: string;
-}> {
+async function startRunMissingItsTerminalEvent(
+  end: { status: string; lastError?: string } = { status: 'completed' },
+  workConfig: Record<string, unknown> = {}
+): Promise<{ runId: string; stepRunId: string; agentRunId: string }> {
   definitionCounter += 1;
   const [definition] = await query<{ id: string }>(
     `INSERT INTO playbook_definitions (project, name, created_by)
@@ -224,6 +230,7 @@ async function startRunMissingItsTerminalEvent(): Promise<{
             config: {
               skillPath: '.cursor/skills/app-knowledge/SKILL.md',
               prompt: 'Do the thing',
+              ...workConfig,
             },
           },
         ],
@@ -257,9 +264,13 @@ async function startRunMissingItsTerminalEvent(): Promise<{
   );
 
   // The agent finished; the event announcing it never arrived. That is what the sweep is for.
-  await query(`UPDATE agent_runs SET status = 'completed' WHERE id = $1`, [step.agent_run_id]);
+  await query(`UPDATE agent_runs SET status = $2, last_error = $3 WHERE id = $1`, [
+    step.agent_run_id,
+    end.status,
+    end.lastError ?? null,
+  ]);
 
-  return { runId, stepRunId: step.id };
+  return { runId, stepRunId: step.id, agentRunId: step.agent_run_id };
 }
 
 afterAll(async () => {
@@ -378,6 +389,93 @@ describe('VT-04 — a missed terminal agent-run event is recovered', () => {
 
     expect(outcome.resumed).toBe(0);
     expect(await statusOf(runId, stepRunId)).toEqual(['suspended', 'suspended']);
+  });
+});
+
+describe('an agent run that hit a temporary problem', () => {
+  const SYNCING = 'Repository is syncing the pinned commit. Retry this question in a minute.';
+  const READ_ONLY = { mcpProfile: 'repository-read-only' };
+
+  async function stepRow(stepRunId: string) {
+    const [row] = await query<{
+      status: string;
+      agent_run_id: string | null;
+      automatic_retry_count: number;
+      output_inline: { error?: string; errorDetail?: string } | null;
+    }>(
+      `SELECT status, agent_run_id, automatic_retry_count, output_inline
+       FROM playbook_step_runs WHERE id = $1`,
+      [stepRunId]
+    );
+    return row;
+  }
+
+  const failure = (step: { stepRunId: string; agentRunId: string }) => ({
+    ...step,
+    stepType: 'cursor-agent',
+    status: 'failed',
+  });
+
+  it('starts one new attempt when two instances see the same failure', async () => {
+    const step = await startRunMissingItsTerminalEvent({ status: 'failed', lastError: SYNCING }, READ_ONLY);
+
+    const settled = await Promise.all([
+      recovery.settleFailedAgentStep(failure(step)),
+      recovery.settleFailedAgentStep(failure(step)),
+    ]);
+
+    expect(settled).toContain('retrying');
+    const row = await stepRow(step.stepRunId);
+    expect(row).toMatchObject({ status: 'suspended', automatic_retry_count: 1 });
+    expect(row.agent_run_id).toEqual(expect.any(String));
+    expect(row.agent_run_id).not.toBe(step.agentRunId);
+    expect(await statusOf(step.runId, step.stepRunId)).toEqual(['suspended', 'suspended']);
+  });
+
+  it('asks a person after the last automatic attempt, and their Retry starts a new count', async () => {
+    const step = await startRunMissingItsTerminalEvent({ status: 'failed', lastError: SYNCING }, READ_ONLY);
+
+    for (let attempt = 0; attempt <= recovery.MAX_AUTOMATIC_STEP_RETRIES; attempt += 1) {
+      const { agent_run_id: agentRunId } = await stepRow(step.stepRunId);
+      await query(`UPDATE agent_runs SET status = 'failed', last_error = $2 WHERE id = $1`, [agentRunId, SYNCING]);
+      await sweep.runReconciliationPass({ clock });
+    }
+
+    const parked = await stepRow(step.stepRunId);
+    expect(parked).toMatchObject({
+      status: 'failed_retryable',
+      automatic_retry_count: recovery.MAX_AUTOMATIC_STEP_RETRIES,
+    });
+    expect(parked.output_inline?.error).not.toContain('syncing');
+    expect(parked.output_inline?.errorDetail).toContain(SYNCING);
+
+    await runActions.retryPlaybookStep({
+      runId: step.runId, stepRunId: step.stepRunId, project: PROJECT, actorUserId: USER_OID,
+    });
+    expect(await stepRow(step.stepRunId)).toMatchObject({ status: 'suspended', automatic_retry_count: 0 });
+  });
+
+  it.each([
+    ['a failure that another attempt would repeat', 'Model quota reached.', READ_ONLY],
+    ['a step that may write outside Apex', SYNCING, { ...READ_ONLY, allowExternalWrites: true }],
+  ])('does not retry %s', async (_name, lastError, config) => {
+    const step = await startRunMissingItsTerminalEvent({ status: 'failed', lastError }, config);
+
+    await expect(recovery.settleFailedAgentStep(failure(step))).resolves.toBe('failed');
+
+    expect(await stepRow(step.stepRunId)).toMatchObject({
+      status: 'failed_retryable', agent_run_id: step.agentRunId, automatic_retry_count: 0,
+    });
+  });
+
+  it('does not retry a build step', async () => {
+    const step = await startRunMissingItsTerminalEvent({ status: 'failed', lastError: SYNCING }, READ_ONLY);
+
+    await recovery.settleFailedAgentStep({ ...failure(step), stepType: 'cloud-agent' });
+
+    const row = await stepRow(step.stepRunId);
+    expect(row).toMatchObject({ status: 'failed_retryable', automatic_retry_count: 0 });
+    expect(row.output_inline?.error).toContain('pull request');
   });
 });
 

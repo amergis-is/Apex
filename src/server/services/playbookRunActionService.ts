@@ -173,6 +173,7 @@ async function prepareRetry(runId: string, stepRunId: string): Promise<boolean> 
           outputBlobRef: null,
           expiresAt: null,
           completedAt: null,
+          automaticRetryCount: 0,
           startedAt: nowIso(),
           updatedAt: nowIso(),
         })
@@ -202,7 +203,11 @@ async function prepareRetry(runId: string, stepRunId: string): Promise<boolean> 
   }
 }
 
-async function restoreRetryable(
+/**
+ * Parks a step again when its retry did not start. The step adapter may have marked it `failed`
+ * before it threw, and that status has no Retry button.
+ */
+export async function restoreRetryable(
   runId: string,
   stepRunId: string,
   reason: string
@@ -220,7 +225,7 @@ async function restoreRetryable(
         and(
           eq(playbookStepRuns.id, stepRunId),
           eq(playbookStepRuns.runId, runId),
-          eq(playbookStepRuns.status, 'running')
+          inArray(playbookStepRuns.status, ['running', 'failed'])
         )
       );
     await tx

@@ -31,7 +31,7 @@ import type {
 import type { CloudAgentActivityKind } from '../../shared/types/devWorkbench';
 import { usePlaybookStepActivity, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
-import { cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
+import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { absoluteTime, stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
@@ -258,7 +258,7 @@ export const LogConsole: React.FC<{
       >
         {shown.length === 0 ? (
           <li className={styles.consoleEmpty}>
-            {live ? 'Waiting for the first output…' : filter === 'all' ? emptyLabel : 'No entries of this kind.'}
+            {live ? 'The agent is starting. Its work shows here as it happens.' : filter === 'all' ? emptyLabel : 'No entries of this kind.'}
           </li>
         ) : null}
         {shown.map((entry) => {
@@ -324,6 +324,7 @@ export const StepLog: React.FC<{
     isCloud ? step.resumeToken : null,
     isCloud ? step.agentRunId : null,
     isCloud,
+    { live },
   );
 
   const entries = useMemo<PlaybookStepActivityEntry[]>(() => {
@@ -339,7 +340,7 @@ export const StepLog: React.FC<{
       return cloud.events.map((event) => ({
         id: event.id,
         kind: event.status === 'failed' ? 'error' : kinds[event.kind],
-        title: event.title,
+        title: cloudActivityTitle(event),
         detail: event.detail,
         at: '',
       }));
@@ -362,7 +363,8 @@ export const StepLog: React.FC<{
     && Boolean((step.outputInline as { lastTurnError: string }).lastTurnError);
   const agentRun = activity.data?.agentRun;
   const cloudLabel = isCloud && live
-    ? (cloudAgentActivityLabel(cloud.events) ?? (cloud.error ? null : 'Connecting to the agent…'))
+    ? (cloudAgentActivityLabel(cloud.events)
+      ?? (cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
     : null;
   const phase = isCloud
     ? cloudAgentPhaseIndex(cloud.events.length, live)

@@ -17,14 +17,16 @@
  */
 import { eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
-import { agentRuns, playbookStepRuns } from '../db/schema';
+import { playbookStepRuns } from '../db/schema';
 import { subscribeAllRunEvents } from './pgNotifyService';
 import { advanceRun } from './playbookAdvanceService';
 import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
 import { recordInteractiveTurnFinished } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
-import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
+import { describeAgentRunFailure } from './playbookSteps/agentRunFailure';
+import { resumeStepRun } from './playbookSteps/stepRuns';
+import { settleFailedAgentStep } from './playbookSteps/agentStepRecovery';
 import type {
   AgentRunEventEnvelope,
   AgentRunEventStatus,
@@ -57,6 +59,8 @@ export type TerminalEventOutcome =
   | { handled: 'resumed'; stepRunId: string }
   /** The correlated step failed, because the agent run did. */
   | { handled: 'failed'; stepRunId: string }
+  /** The agent run hit a temporary problem, and Apex started another attempt. */
+  | { handled: 'retrying'; stepRunId: string }
   /** A step was found but had already moved — a duplicate delivery, which is ordinary. */
   | { handled: 'already-moved'; stepRunId: string }
   /** The scorecard workspace is not on this instance yet. The sweep retries it. */
@@ -113,7 +117,11 @@ export async function handleTerminalAgentRunEvent(
       threadId: event.threadId,
       failedReason: event.status === 'completed'
         ? undefined
-        : `Agent run ${event.runId} ended as ${event.status}.`,
+        : describeAgentRunFailure({
+            agentRunId: event.runId,
+            status: event.status,
+            cause: event.detail,
+          }).reason,
     });
     if (turn === 'handed-off') {
       await advanceRun(step.runId, step.stepId);
@@ -158,29 +166,22 @@ export async function handleTerminalAgentRunEvent(
   }
 
   /*
-   * Failed or cancelled. Marked retryable because the agent turn is what failed, not the Playbook:
-   * Cursor work cannot resume mid-turn, so a person decides whether to run it again. That is the
-   * same status FEAT-003 shipped for process death mid-step, and deliberately so — both are "this
-   * step did not finish and nobody can tell it to carry on from where it stopped".
+   * Failed or cancelled. Cursor work cannot resume mid-turn, so the step either starts again after
+   * a temporary problem or is parked for a person to decide.
    */
   if (step.status !== 'suspended') {
     return { handled: 'already-moved', stepRunId: step.id };
   }
 
-  const failedRun = await db.query.agentRuns.findFirst({
-    where: eq(agentRuns.id, event.runId),
-    columns: { lastError: true },
-  });
-  const cause = failedRun?.lastError?.trim() || event.detail?.trim();
-  await failStepRun({
+  const settled = await settleFailedAgentStep({
     stepRunId: step.id,
-    retryable: true,
-    reason: cause
-      ? `Agent run ${event.runId} ended as ${event.status}: ${cause}`
-      : `Agent run ${event.runId} ended as ${event.status}.`,
+    stepType: step.stepType,
+    agentRunId: event.runId,
+    status: event.status,
+    eventDetail: event.detail,
   });
 
-  return { handled: 'failed', stepRunId: step.id };
+  return { handled: settled, stepRunId: step.id };
 }
 
 let unsubscribe: (() => void) | null = null;

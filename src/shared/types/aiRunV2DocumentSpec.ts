@@ -82,6 +82,12 @@ export type AiRunV2DocumentScratchInput = Readonly<{
   content: string;
 }>;
 
+/** How long the worker waits for the repository read service to have the pinned commit. */
+export type AiRunV2RepositoryWait = Readonly<{
+  limitMs: number;
+  retryMs: number;
+}>;
+
 /**
  * Frozen App Service decisions consumed by the document worker.
  *
@@ -108,6 +114,8 @@ export type AiRunV2DocumentSpecification = Readonly<{
   groundedSha?: string;
   repository?: string;
   provider?: SkillProvider;
+  /** Required whenever the run carries a pinned repository; resolved on App Service. */
+  repositoryWait?: AiRunV2RepositoryWait;
   /** Required for `evaluation-judge`, `skill-learning` and `observability-po-digest`; refused for every other workflow. */
   outputSchema?: Record<string, unknown>;
   /** Required for `evaluation-judge` and refused for every other workflow. */
@@ -240,6 +248,16 @@ export function hasRequiredScratchInputs(
   }
 }
 
+function isPositiveInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isRepositoryWait(value: unknown): value is AiRunV2RepositoryWait {
+  if (!value || typeof value !== 'object') return false;
+  const wait = value as Record<string, unknown>;
+  return isPositiveInteger(wait.limitMs) && isPositiveInteger(wait.retryMs);
+}
+
 function isSkillProvider(value: unknown): value is SkillProvider {
   return value === 'ado' || value === 'github';
 }
@@ -346,6 +364,9 @@ export function isAiRunV2DocumentSpecification(
   }
   if (candidate.provider !== undefined && !isSkillProvider(candidate.provider)) {
     return false;
+  }
+  if (candidate.groundedSha !== undefined || candidate.repositoryWait !== undefined) {
+    if (!isRepositoryWait(candidate.repositoryWait)) return false;
   }
   if (
     documentWorkflowRequiresRepository(candidate.workflowClass)

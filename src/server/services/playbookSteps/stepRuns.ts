@@ -428,8 +428,13 @@ export async function completeStepRunIfOpen(input: {
  */
 export async function failStepRun(input: {
   stepRunId: string;
+  /** Fail the step only while it still waits on this agent run. */
+  agentRunId?: string;
   retryable?: boolean;
+  /** What the run page shows. */
   reason?: string;
+  /** The technical text, kept for Details. */
+  detail?: string;
 }): Promise<void> {
   const status: PlaybookStepRunStatus = input.retryable ? 'failed_retryable' : 'failed';
 
@@ -437,13 +442,16 @@ export async function failStepRun(input: {
     .update(playbookStepRuns)
     .set({
       status,
-      ...(input.reason ? { outputInline: { error: input.reason } } : {}),
+      ...(input.reason
+        ? { outputInline: { error: input.reason, ...(input.detail ? { errorDetail: input.detail } : {}) } }
+        : {}),
       completedAt: nowIso(),
       updatedAt: nowIso(),
     })
     .where(
       and(
         eq(playbookStepRuns.id, input.stepRunId),
+        ...(input.agentRunId ? [eq(playbookStepRuns.agentRunId, input.agentRunId)] : []),
         issueSetOwnerWhere(input.stepRunId),
         inArray(playbookStepRuns.status, ['pending', 'running', 'suspended'])
       )
@@ -454,7 +462,7 @@ export async function failStepRun(input: {
   signalRunChanged(updated[0].runId);
   const step = updated[0];
   emitSkillSignalLater(`playbook step ${input.stepRunId}`, () =>
-    stepFailureSignal(input.stepRunId, step, status, input.reason));
+    stepFailureSignal(input.stepRunId, step, status, input.detail ?? input.reason));
 }
 
 async function stepFailureSignal(

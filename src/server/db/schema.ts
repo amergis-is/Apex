@@ -3915,6 +3915,8 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
   outputInline: jsonb('output_inline').$type<Record<string, unknown>>(),
   outputBlobRef: jsonb('output_blob_ref').$type<PlaybookStepBlobRef>(),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }),
+  // Attempts Apex made by itself after a temporary problem. A person's Retry sets it back to zero.
+  automaticRetryCount: integer('automatic_retry_count').notNull().default(0),
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),

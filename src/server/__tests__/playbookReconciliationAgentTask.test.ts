@@ -62,10 +62,13 @@ jest.mock('../services/playbookSteps/agentTaskChat', () => ({
 }));
 
 const resumeStepRun = jest.fn();
-const failStepRun = jest.fn();
+const settleFailedAgentStep = jest.fn();
 jest.mock('../services/playbookSteps/stepRuns', () => ({
   resumeStepRun: (...a: unknown[]) => resumeStepRun(...a),
-  failStepRun: (...a: unknown[]) => failStepRun(...a),
+}));
+
+jest.mock('../services/playbookSteps/agentStepRecovery', () => ({
+  settleFailedAgentStep: (...a: unknown[]) => settleFailedAgentStep(...a),
 }));
 
 jest.mock('../services/playbookRunService', () => ({
@@ -119,7 +122,7 @@ beforeEach(() => {
   recordInteractiveTurnFinished.mockResolvedValue('recorded');
   warnInteractiveExpiring.mockResolvedValue(undefined);
   resumeStepRun.mockResolvedValue(true);
-  failStepRun.mockResolvedValue(undefined);
+  settleFailedAgentStep.mockResolvedValue('failed');
   cursorAgentCompletionOutput.mockResolvedValue({ agentRunId: 'agent-run-1', completedAt: 'x' });
   cloudAgentCompletionOutput.mockResolvedValue({ runId: 'agent-run-1', status: 'completed', pullRequestUrl: null });
   notifyPlaybookRunExpired.mockResolvedValue(undefined);
@@ -138,7 +141,7 @@ describe('a finished agent run found by the sweep', () => {
       failedReason: undefined,
     });
     expect(resumeStepRun).not.toHaveBeenCalled();
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
     expect(cursorAgentCompletionOutput).not.toHaveBeenCalled();
     expect(outcome).toMatchObject({ resumed: 1 });
   });
@@ -149,9 +152,9 @@ describe('a finished agent run found by the sweep', () => {
     await runReconciliationPass({ clock: () => NOW });
 
     expect(recordInteractiveTurnFinished).toHaveBeenCalledWith(
-      expect.objectContaining({ failedReason: expect.stringContaining('found by the reconciliation sweep') }),
+      expect.objectContaining({ failedReason: 'The agent could not finish this step.' }),
     );
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
     expect(resumeStepRun).not.toHaveBeenCalled();
   });
 
@@ -184,14 +187,14 @@ describe('a finished agent run found by the sweep', () => {
     expect(outcome).toMatchObject({ resumed: 1 });
   });
 
-  it('fails an autonomous Agent task retryably when its run did not complete', async () => {
+  it('settles an autonomous Agent task whose run did not complete', async () => {
     sweepFinds([stranded({ outputInline: null, agentRunStatus: 'cancelled' })]);
 
     await runReconciliationPass({ clock: () => NOW });
 
     expect(recordInteractiveTurnFinished).not.toHaveBeenCalled();
-    expect(failStepRun).toHaveBeenCalledWith(
-      expect.objectContaining({ stepRunId: 'step-run-1', retryable: true }),
+    expect(settleFailedAgentStep).toHaveBeenCalledWith(
+      { stepRunId: 'step-run-1', stepType: 'cursor-agent', agentRunId: 'agent-run-1', status: 'cancelled' },
     );
   });
 

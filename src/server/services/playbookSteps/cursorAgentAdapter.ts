@@ -306,7 +306,7 @@ export async function executeCursorAgentStep(
       // Same end state as an agent run that failed: parked, retryable by a person.
       await failStepRunForHuman({
         stepRunId: context.stepRunId,
-        reason: 'The V2 runtime could not prepare this agent run.',
+        reason: 'Apex could not start the agent for this step. Retry the step.',
       });
       return { kind: 'suspended', expiresAt: stepExpiresAt };
     }
