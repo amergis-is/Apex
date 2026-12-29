@@ -12,6 +12,7 @@ jest.mock('../../hooks/usePlaybookRuns', () => ({
   usePlaybookGateDecision: () => idle,
   useInteractiveAgentDecision: () => idle,
   useInteractiveAgentTurn: () => idle,
+  useRefreshPlaybookStep: () => jest.fn(),
   usePlaybookStepActivity: () => ({
     data: { entries: [], agentRun: null, conversation: [] },
     isError: false,

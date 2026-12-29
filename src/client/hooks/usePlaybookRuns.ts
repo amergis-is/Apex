@@ -9,6 +9,7 @@
  * Polling stops once every step is terminal. A view left open on a finished run should not keep
  * asking, and "is anything still moving" is a question the data already answers.
  */
+import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PLAYBOOK_STEP_RUN_OPEN_STATUSES } from '../../shared/types/playbook';
 import type { ChatAttachment } from '../../shared/types/chat';
@@ -146,6 +147,15 @@ export function useInteractiveAgentTurn(project: string, runId: string, stepRunI
       ]);
     },
   });
+}
+
+/** Reads the run and one step's activity again now, instead of at the next poll. */
+export function useRefreshPlaybookStep(project: string, runId: string, stepRunId: string): () => void {
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    void invalidateRunQueries(queryClient, project, runId);
+    void queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] });
+  }, [queryClient, project, runId, stepRunId]);
 }
 
 export interface InteractiveAgentDecisionInput {

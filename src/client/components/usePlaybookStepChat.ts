@@ -5,7 +5,7 @@
  * Turns go through the Playbook endpoint, not the harness send command. That endpoint applies the
  * step's Skill and policy and records the turn on the step.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ChatAttachment } from '../../shared/types/chat';
 import type {
   PlaybookStepActivity,
@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types/playbook';
 import type { HarnessTranscriptItem } from '../chatHarness/types';
 import { useAgentChatSession, type AgentChatSession } from '../hooks/useAgentChatSession';
-import { useInteractiveAgentTurn } from '../hooks/usePlaybookRuns';
+import { useInteractiveAgentTurn, useRefreshPlaybookStep } from '../hooks/usePlaybookRuns';
 
 export interface PlaybookStepChatDraft {
   threadId: string | null;
@@ -58,9 +58,10 @@ interface PendingTurn {
   attachments: ChatAttachment[] | undefined;
   /** Ids on screen when the turn was sent. A user message outside this set is the saved copy. */
   knownIds: ReadonlySet<string>;
-  userCount: number;
   at: string;
 }
+
+const TURN_RECORDED_DELAY_MS = 1_500;
 
 function textField(source: Record<string, unknown> | null | undefined, key: string): string {
   const value = source?.[key];
@@ -88,8 +89,38 @@ export function sessionTranscript(session: Partial<AgentChatSession>): HarnessTr
 }
 
 /**
- * The saved conversation of an interactive task. It comes from the session, or from the activity
- * endpoint while the session has no messages.
+ * Adds the person's saved messages that the live session does not have. The session streams the
+ * agent's replies, but it has the person's messages only after it loads the thread again.
+ */
+function withSavedUserMessages(
+  items: HarnessTranscriptItem[],
+  conversation: readonly PlaybookStepChatMessage[],
+): HarnessTranscriptItem[] {
+  const savedIds = new Set(conversation.map((entry) => entry.id));
+  const itemIds = new Set(items.map((item) => item.id));
+  // A session copy that is not confirmed yet has its own id. Each one stands for one saved message.
+  const unconfirmed = items
+    .filter((item) => item.role === 'user' && !savedIds.has(item.id))
+    .map((item) => item.text.trim());
+  const merged = [...items];
+  for (const entry of conversation) {
+    if (entry.role !== 'user' || itemIds.has(entry.id)) continue;
+    const copy = unconfirmed.indexOf(entry.text.trim());
+    if (copy >= 0) {
+      unconfirmed.splice(copy, 1);
+      continue;
+    }
+    const sentAt = Date.parse(entry.at);
+    const next = merged.findIndex((item) => Date.parse(item.ts) > sentAt);
+    const message: HarnessTranscriptItem = { id: entry.id, role: 'user', text: entry.text, ts: entry.at };
+    merged.splice(next < 0 ? merged.length : next, 0, message);
+  }
+  return merged;
+}
+
+/**
+ * The saved conversation of an interactive task. It comes from the session, with the person's
+ * messages from the activity endpoint, or only from that endpoint while the session has no messages.
  */
 export function savedConversation(
   step: PlaybookStepRun,
@@ -101,10 +132,10 @@ export function savedConversation(
   // text when it is the start of the same message. A joined reply is longer, so it does not match.
   const cleanText = new Map(conversation.map((entry) => [entry.id, entry.text]));
   const saved: HarnessTranscriptItem[] = sessionItems.length > 0
-    ? sessionItems.map((item) => {
+    ? withSavedUserMessages(sessionItems.map((item) => {
       const clean = cleanText.get(item.id);
       return clean && item.text.trim().startsWith(clean) ? { ...item, text: clean } : item;
-    })
+    }), conversation)
     : conversation.map((entry) => ({
       id: entry.id,
       role: entry.role,
@@ -112,8 +143,8 @@ export function savedConversation(
       ts: entry.at,
     }));
 
-  // Apex sends the first message of a proposal chat. The person did not write it, so it stays hidden.
-  const prompt = step.inputInline?.proposalKind ? textField(step.inputInline, 'prompt').trim() : '';
+  // Apex sends the step prompt as the first message. The person did not write it, so it stays hidden.
+  const prompt = textField(step.inputInline, 'prompt').trim();
   const first = saved[0];
   return prompt && first?.role === 'user' && first.text.trim() === prompt ? saved.slice(1) : saved;
 }
@@ -144,22 +175,37 @@ export function usePlaybookStepChat({
   const visible = chatting ? savedConversation(step, live, activity?.conversation ?? []) : [];
   const userMessages = visible.filter((item) => item.role === 'user');
   const lastUser = userMessages[userMessages.length - 1];
-  const pendingSaved = pending !== null && (
-    userMessages.length > pending.userCount
-    || (lastUser !== undefined
-      && lastUser.text.trim() === pending.message.trim()
-      && !pending.knownIds.has(lastUser.id))
-  );
-  const items = pending && !pendingSaved
-    ? [...visible, {
-      id: 'pending-turn',
-      role: 'user' as const,
-      text: pending.message,
-      ts: pending.at,
-      pending: true,
-      attachments: pending.attachments,
-    }]
-    : visible;
+  const pendingSaved = pending !== null && userMessages.some((item) =>
+    !pending.knownIds.has(item.id) && item.text.trim() === pending.message.trim());
+  let items = visible;
+  if (pending && !pendingSaved) {
+    // The reply can arrive before the saved copy of the message, so the message goes above it.
+    const reply = visible.findIndex((item) => item.role === 'agent' && !pending.knownIds.has(item.id));
+    const position = reply < 0 ? visible.length : reply;
+    items = [
+      ...visible.slice(0, position),
+      {
+        id: 'pending-turn',
+        role: 'user' as const,
+        text: pending.message,
+        ts: pending.at,
+        pending: true,
+        attachments: pending.attachments,
+      },
+      ...visible.slice(position),
+    ];
+  }
+
+  // The live session knows that a turn ended before the step's next poll does.
+  const refreshStep = useRefreshPlaybookStep(project, runId, step.id);
+  const endedTurns = live.terminalRevision ?? 0;
+  useEffect(() => {
+    if (!chatting || endedTurns === 0) return undefined;
+    refreshStep();
+    // The server records the turn on the step just after the session ends, so ask once more.
+    const again = setTimeout(refreshStep, TURN_RECORDED_DELAY_MS);
+    return () => clearTimeout(again);
+  }, [chatting, endedTurns, refreshStep]);
 
   const running = Boolean(live.isRunning || step.agentRunId);
   const working = running || turn.isPending;
@@ -200,7 +246,6 @@ export function usePlaybookStepChat({
         message: input.message,
         attachments: input.attachments,
         knownIds: new Set(visible.map((item) => item.id)),
-        userCount: userMessages.length,
         at: new Date().toISOString(),
       });
       turn.mutate(input, {

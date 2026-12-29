@@ -433,7 +433,22 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         (entry.kind === 'tool-group' && entry.tools?.some((tool) => tool.status === 'running')),
     );
 
-  const showLiveWorkBox = (isWorking || Boolean(session.isRetrying)) && (!streamingText || hasRunningTool);
+  // A reply clears the turn's work, but the run can end a few seconds later. With the reply on screen
+  // and no new work, a "working" row would be wrong. New work or progress shows the row again.
+  const replyIsComplete =
+    transcriptItems[transcriptItems.length - 1]?.role === 'agent' &&
+    !isSending &&
+    !isAwaitingAgentResponse &&
+    !session.isRetrying &&
+    !session.progressLabel &&
+    !session.progressPhase &&
+    !session.thinkingText &&
+    activity.length === 0 &&
+    toolProgress.length === 0;
+  const showLiveWorkBox =
+    (isWorking || Boolean(session.isRetrying)) &&
+    !replyIsComplete &&
+    (!streamingText || hasRunningTool);
   const showStreamingPreview = Boolean(streamingText);
 
   const liveWorkBox: React.ReactNode = showLiveWorkBox ? (

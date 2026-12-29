@@ -13,6 +13,7 @@ const mockTurn: { mutate: jest.Mock; isPending: boolean; isError: boolean; error
   mutate: jest.fn(), isPending: false, isError: false, error: null,
 };
 const mockDecision = { mutate: jest.fn(), isPending: false, isError: false, error: null };
+const mockRefreshStep = jest.fn();
 let mockConversation: PlaybookStepChatMessage[] = [];
 let mockActivityThreadId: string | null = null;
 let mockChat: PlaybookStepChatSettings | undefined;
@@ -35,6 +36,7 @@ jest.mock('../../hooks/useHarnessModelPicker', () => ({
 jest.mock('../../hooks/usePlaybookRuns', () => ({
   useInteractiveAgentDecision: () => mockDecision,
   useInteractiveAgentTurn: () => mockTurn,
+  useRefreshPlaybookStep: () => mockRefreshStep,
   usePlaybookGateDecision: () => mockGateDecision,
   usePlaybookStepActivity: () => ({
     data: {
@@ -150,6 +152,7 @@ describe('PlaybookLiveStepPanel', () => {
     mockAgentRun = null;
     Object.assign(mockTurn, { isPending: false, isError: false, error: null });
     mockTurn.mutate.mockReset();
+    mockRefreshStep.mockReset();
     mockDecision.mutate.mockReset();
     mockGateDecision.mutate.mockReset();
     mockUseAgentChatSession.mockReset();
@@ -191,6 +194,71 @@ describe('PlaybookLiveStepPanel', () => {
       expect(thread).toHaveTextContent('Here is the draft.');
       expect(thread).not.toHaveTextContent('READY FOR APPROVAL');
       expect(thread).not.toHaveTextContent('Private notes');
+    });
+
+    describe('when the live session has only the replies of the agent', () => {
+      const replies = [
+        { id: 'a1', role: 'agent', text: 'What do you want to build?', ts: '2026-11-24T19:20:00.000Z' },
+        { id: 'a2', role: 'agent', text: 'One theme or two?', ts: '2026-11-24T19:22:00.000Z' },
+        { id: 'a3', role: 'agent', text: 'What is its name?', ts: '2026-11-24T19:24:00.000Z' },
+      ];
+      const shownIds = () => Array.from(
+        screen.getByTestId('playbook-interactive-conversation').querySelectorAll('[data-message-id]'),
+      ).map((item) => item.getAttribute('data-message-id'));
+
+      it('keeps every message of the person, in the order of the chat', () => {
+        mockConversation = [
+          { id: 'u0', role: 'user', text: 'Ask what to build.', at: '2026-11-24T19:19:00.000Z' },
+          { id: 'a1', role: 'agent', text: 'What do you want to build?', at: '2026-11-24T19:20:00.000Z' },
+          { id: 'u1', role: 'user', text: 'A new theme', at: '2026-11-24T19:21:00.000Z' },
+          { id: 'a2', role: 'agent', text: 'One theme or two?', at: '2026-11-24T19:22:00.000Z' },
+          { id: 'u2', role: 'user', text: 'One is fine', at: '2026-11-24T19:23:00.000Z' },
+        ];
+        mockUseAgentChatSession.mockReturnValue(sessionState({ visibleMessages: replies }));
+        renderPanel(agentStep({ ...draft(3), inputInline: { prompt: 'Ask what to build.' } }));
+        expect(shownIds()).toEqual(['a1', 'u1', 'a2', 'u2', 'a3']);
+      });
+
+      it('shows a message once when the session holds its own copy', () => {
+        mockConversation = [{ id: 'u1', role: 'user', text: 'A new theme', at: '2026-11-24T19:21:00.000Z' }];
+        mockUseAgentChatSession.mockReturnValue(sessionState({
+          visibleMessages: [
+            replies[0],
+            { id: 'command-1', role: 'user', text: 'A new theme', ts: '2026-11-24T19:21:00.000Z' },
+          ],
+        }));
+        renderPanel(agentStep(draft(2)));
+        expect(shownIds()).toEqual(['a1', 'command-1']);
+      });
+
+      it('keeps a new message above the reply that answers it', () => {
+        mockUseAgentChatSession.mockReturnValue(sessionState({ visibleMessages: replies.slice(0, 1) }));
+        const step = agentStep(draft(1));
+        const { rerender } = renderPanel(step);
+        type('A new theme');
+        fireEvent.click(screen.getByTestId('playbook-interactive-send'));
+        expect(shownIds()).toEqual(['a1', 'pending-turn']);
+
+        mockUseAgentChatSession.mockReturnValue(sessionState({ visibleMessages: replies.slice(0, 2) }));
+        rerender(<PlaybookLiveStepPanel project="Apex" runId="run-1" step={step} />);
+        expect(shownIds()).toEqual(['a1', 'pending-turn', 'a2']);
+
+        mockConversation = [{ id: 'u1', role: 'user', text: 'A new theme', at: '2026-11-24T19:21:00.000Z' }];
+        rerender(<PlaybookLiveStepPanel project="Apex" runId="run-1" step={step} />);
+        expect(shownIds()).toEqual(['a1', 'u1', 'a2']);
+      });
+
+      it('shows no working row under a finished reply, and reads the step again when the turn ends', () => {
+        mockUseAgentChatSession.mockReturnValue(sessionState({ visibleMessages: replies, isRunning: true }));
+        const step = agentStep({ ...draft(3), agentRunId: 'agent-run-1' });
+        const { rerender } = renderPanel(step);
+        expect(screen.queryByTestId('playbook-interactive-streaming')).not.toBeInTheDocument();
+        expect(mockRefreshStep).not.toHaveBeenCalled();
+
+        mockUseAgentChatSession.mockReturnValue(sessionState({ visibleMessages: replies, terminalRevision: 1 }));
+        rerender(<PlaybookLiveStepPanel project="Apex" runId="run-1" step={step} />);
+        expect(mockRefreshStep).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('shows an empty chat, then a working reply while a turn runs', () => {
