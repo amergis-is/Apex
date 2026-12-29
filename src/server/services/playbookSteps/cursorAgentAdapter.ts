@@ -1,9 +1,9 @@
 /**
- * The `cursor-agent` step type (the Agent task).
+ * The `cursor-agent` step type (autonomous Agent task).
  *
- * This file is the autonomous mode. When the pinned Skill declares `skill-type: interactive`,
- * `executeCursorAgentStep` hands the step to `agentTaskChat.ts` instead, which chats with an
- * assignee and resumes on approval. Everything below describes the autonomous mode.
+ * Interactive human-in-the-loop agent tasks use the separate `interactive-agent` step type in
+ * `agentTaskChat.ts`, which runs on `ai-runs-interactive`. Autonomous `cursor-agent` steps run on
+ * the isolated V2 document worker so bursts of Playbook runs never saturate the interactive pool.
  *
  * Its one hard rule is negative: it must never await the agent run's completion. A process-resident
  * waiter is precisely what the engine was adopted to eliminate, so the adapter enqueues, records the
@@ -42,11 +42,14 @@ import {
   loadStoredProjectSkill,
   projectSkillVersionIdFromPath,
 } from '../playbookProjectSkillService';
-import { agentTaskModeOfSkill } from '../playbookAgentTaskMode';
-import { startAgentTaskChat } from './agentTaskChat';
 import { parseStepInput } from './descriptorValidation';
 import { promptWithOutcomes } from './agentOutcome';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
+import {
+  PlaybookRepositoryPinError,
+  resolvePlaybookRepositoryPin,
+  type PlaybookRepository,
+} from './repositoryPin';
 import {
   deadlineFromNow,
   failStepRun,
@@ -83,11 +86,6 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
 }
 
 /**
- * Admits the step's agent run on the V2 document lane and returns its run id, or null when the
- * router did not reach a worker. The router's in-process fallback is a no-op here: running the
- * agent on App Service would hide a V2 failure, so the caller fails the step as retryable instead.
- */
-/**
  * The V2 specification must carry the same Skill bytes the policy was hashed from.
  * `prepareBackgroundWorkflowTurn` loads a catalog copy, and that copy can differ from the
  * App Service file the policy already pinned. The worker then refuses the run.
@@ -119,6 +117,12 @@ function bindPolicySkill<T extends { prompt: string; skillContent?: string }>(
   };
 }
 
+/**
+ * Admits the step's agent run on the isolated V2 document worker lane and returns its run id, or
+ * the reason when the router did not reach a worker. The router's in-process fallback is a no-op here:
+ * running the agent on App Service would hide a V2 failure, so the caller fails the step as
+ * retryable instead.
+ */
 async function routeStepThroughV2(input: {
   userId: string;
   project: string;
@@ -128,7 +132,28 @@ async function routeStepThroughV2(input: {
   skillContent: string;
   skillCompanions: Array<{ path: string; content: string }>;
   policy: PlaybookAgentRunPolicy;
-}): Promise<string | null> {
+  /** Absent when the project has no repository configured, so there is no code to read. */
+  repository?: PlaybookRepository;
+}): Promise<{ runId: string } | { failure: string }> {
+  let failure = 'The V2 runtime could not prepare this agent run.';
+  const prepareTurn = async () => {
+    const prepared = await prepareBackgroundWorkflowTurn(input.threadId, input.prompt);
+    if (!input.repository || input.policy.localAgent.customTools !== 'native-read-only') {
+      return prepared;
+    }
+    try {
+      const pin = await resolvePlaybookRepositoryPin(input.repository, prepared.groundedSha);
+      return {
+        ...prepared,
+        groundedSha: pin.groundedSha,
+        ...(pin.promptNote ? { prompt: `${prepared.prompt}\n\n${pin.promptNote}` } : {}),
+      };
+    } catch (error) {
+      // The router reports only that preparation failed, so keep the reason for the step.
+      if (error instanceof PlaybookRepositoryPinError) failure = error.message;
+      throw error;
+    }
+  };
   const decision = await routeBackgroundWorkflow({
     userId: input.userId,
     workflowClass: 'playbook-step',
@@ -140,7 +165,7 @@ async function routeStepThroughV2(input: {
     playbookAgentPolicy: input.policy,
     prepareWorker: async () => bindPolicySkill(
       {
-        ...(await prepareBackgroundWorkflowTurn(input.threadId, input.prompt)),
+        ...(await prepareTurn()),
         model: input.model,
       },
       input.skillContent,
@@ -150,7 +175,7 @@ async function routeStepThroughV2(input: {
     runInProcess: () => undefined,
     reportRecoverablePreparationFailure: () => undefined,
   });
-  return decision.route === 'worker' ? decision.runId : null;
+  return decision.route === 'worker' ? { runId: decision.runId } : { failure };
 }
 
 /** A failed read still runs the step: the agent is told the item could not be read. */
@@ -229,19 +254,6 @@ export async function executeCursorAgentStep(
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
 
-  // The Skill decides how an Agent task runs. An interactive Skill opens a chat with the assignee
-  // and waits for approval; any other Skill, or none, runs the agent on its own below. Each chat
-  // turn adds the outcome instruction itself, so the opening context carries the bare prompt.
-  if (agentTaskModeOfSkill(skillContent) === 'interactive') {
-    return startAgentTaskChat({
-      context,
-      config,
-      skillContent,
-      skillConfig,
-      prompt: await withWorkItemSection(config.prompt, context),
-    });
-  }
-
   const prompt = await withWorkItemSection(stepPrompt, context);
 
   const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
@@ -293,9 +305,9 @@ export async function executeCursorAgentStep(
   };
 
   if (await isV2TransportEnabled(context.initiatorUserId, context.project)) {
-    let v2RunId: string | null;
+    let routed: Awaited<ReturnType<typeof routeStepThroughV2>>;
     try {
-      v2RunId = await routeStepThroughV2({
+      routed = await routeStepThroughV2({
         userId: context.initiatorUserId,
         project: context.project,
         threadId: thread.id,
@@ -304,6 +316,16 @@ export async function executeCursorAgentStep(
         skillContent,
         skillCompanions,
         policy,
+        ...(skillConfig?.skillRepo
+          ? {
+              repository: {
+                provider: skillConfig.skillProvider ?? 'ado',
+                project: context.project,
+                repo: skillConfig.skillRepo,
+                branch: skillConfig.skillBranch ?? 'main',
+              },
+            }
+          : {}),
       });
     } catch (error) {
       await failStepRun({
@@ -312,14 +334,15 @@ export async function executeCursorAgentStep(
       });
       throw error;
     }
-    if (!v2RunId) {
+    if ('failure' in routed) {
       // Same end state as an agent run that failed: parked, retryable by a person.
       await failStepRunForHuman({
         stepRunId: context.stepRunId,
-        reason: 'The V2 runtime could not prepare this agent run.',
+        reason: routed.failure,
       });
       return { kind: 'suspended', expiresAt: stepExpiresAt };
     }
+    const v2RunId = routed.runId;
     await suspendStepRun({
       stepRunId: context.stepRunId,
       expiresAt: stepExpiresAt,

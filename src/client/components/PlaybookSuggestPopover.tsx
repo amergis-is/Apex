@@ -4,8 +4,17 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Loader2, Plus, Sparkles, X } from 'lucide-react';
+import type { PlaybookGraph } from '../../shared/types/playbook';
+import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
 import { stepMeta } from './playbookStepCatalog';
 import styles from './PlaybookSuggestPopover.module.css';
+
+/** Set when the prompt-to-subgraph planner is on. The popover then proposes a whole subgraph. */
+export interface PlaybookPlannerProps {
+  graph: PlaybookGraph;
+  selectedNodeId: string | null;
+  onApplyPlan: (plan: PlaybookSubgraphPlan) => void;
+}
 
 export interface PlaybookStepSuggestion {
   stepType: string;
@@ -29,6 +38,7 @@ interface PlaybookSuggestPopoverProps {
   project: string;
   definitionId: string;
   onApply: (suggestions: PlaybookStepSuggestion[]) => void;
+  planner?: PlaybookPlannerProps;
   onClose: () => void;
   'data-testid'?: string;
 }
@@ -45,12 +55,14 @@ export const PlaybookSuggestPopover: React.FC<PlaybookSuggestPopoverProps> = ({
   project,
   definitionId,
   onApply,
+  planner,
   onClose,
   'data-testid': testId = 'playbook-recommend-form',
 }) => {
   const [goal, setGoal] = useState('');
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [plan, setPlan] = useState<PlaybookSubgraphPlan | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -76,7 +88,26 @@ export const PlaybookSuggestPopover: React.FC<PlaybookSuggestPopoverProps> = ({
     if (!text.trim()) return;
     setPending(true);
     setResult(null);
+    setPlan(null);
     try {
+      if (planner) {
+        const response = await fetch('/api/playbooks/plan-subgraph', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            project,
+            definitionId,
+            goal: text,
+            graph: planner.graph,
+            selectedNodeId: planner.selectedNodeId ?? undefined,
+          }),
+        });
+        const body = await response.json() as PlaybookSubgraphPlan & { error?: string };
+        if (response.ok) setPlan(body);
+        else setResult({ kind: 'error', reason: body.error ?? 'No plan could be made.' });
+        return;
+      }
       const response = await fetch(
         `/api/playbooks/definitions/${encodeURIComponent(definitionId)}/recommend?project=${encodeURIComponent(project)}`,
         {
@@ -170,13 +201,61 @@ export const PlaybookSuggestPopover: React.FC<PlaybookSuggestPopoverProps> = ({
             {...{ 'data-testid': "playbook-recommend-suggest" }}
           >
             {pending ? <Loader2 size={14} aria-hidden className={styles.spin} /> : <Sparkles size={14} aria-hidden />}
-            Suggest
+            {plan ? 'Refine' : 'Suggest'}
           </button>
         </div>
       </form>
 
       {result && result.kind !== 'suggestions' ? (
         <p className={result.kind === 'error' ? styles.error : styles.gap} role="status">{result.reason}</p>
+      ) : null}
+
+      {plan && planner ? (
+        <section className={styles.results} aria-label="Planned steps" {...{ 'data-testid': 'playbook-plan-preview' }}>
+          <p className={styles.resultsLead}>{plan.explanation}</p>
+          {plan.issues.length > 0 ? (
+            <div role="alert" className={styles.error} {...{ 'data-testid': 'playbook-plan-issues' }}>
+              <p>Apex cannot add this plan yet. Refine the goal and try again.</p>
+              <ul>
+                {plan.issues.map((issue, index) => (
+                  <li key={`${issue.nodeId}-${index}`}>
+                    {issue.nodeId ? `Step "${issue.nodeId}": ` : ''}{issue.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {plan.nodes.length === 0 ? (
+            <p className={styles.gap} role="status">The plan has no new steps.</p>
+          ) : (
+            <ol className={styles.cards}>
+              {plan.nodes.map((node, index) => {
+                const meta = stepMeta(node.stepType);
+                const Icon = meta.icon;
+                return (
+                  <li key={node.id} className={styles.card} data-group={meta.group}>
+                    <span className={styles.cardIndex} aria-hidden>{index + 1}</span>
+                    <span className={styles.cardIcon} aria-hidden><Icon size={15} /></span>
+                    <span className={styles.cardText}>
+                      <span className={styles.cardTitle}>{node.title ?? node.stepType}</span>
+                      <span className={styles.cardReason}>{node.stepType}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          <button
+            type="button"
+            className={`${styles.primary} ${styles.applyAll}`}
+            disabled={plan.issues.length > 0 || plan.nodes.length === 0}
+            onClick={() => planner.onApplyPlan(plan)}
+            {...{ 'data-testid': 'playbook-plan-accept' }}
+          >
+            {`Add ${plan.nodes.length} ${plan.nodes.length === 1 ? 'step' : 'steps'}`}
+            <ArrowRight size={14} aria-hidden />
+          </button>
+        </section>
       ) : null}
 
       {suggestions.length ? (

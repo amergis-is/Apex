@@ -1,32 +1,39 @@
 /**
- * The interactive side of the `cursor-agent` step (the Agent task).
+ * The `interactive-agent` step type (human-in-the-loop Agent task).
  *
- * An Agent task whose Skill declares `skill-type: interactive` does not run on its own. The step
- * opens one thread, parks, and stays parked while the assignee chats. Each turn is its own agent
- * run on that thread. A finished turn updates the proposal and does not resume the Playbook. The
- * step completes only when the assignee approves a proposal that passes both checks.
+ * Unlike autonomous `cursor-agent` steps (which run on the isolated V2 document worker), an
+ * `interactive-agent` step opens one thread on `ai-runs-interactive`, parks, and stays parked
+ * while the assignee chats through the shared Chat Harness. Each turn is its own agent run on that
+ * thread. A finished turn updates the proposal and does not resume the Playbook. The step completes
+ * only when the assignee approves a proposal that passes its checks.
  *
- * `executeCursorAgentStep` decides the mode from the pinned Skill and calls `startAgentTaskChat`.
- * Every later call here finds its step by the draft kept on the row, so an autonomous task that
- * shares the step type is never touched.
+ * Every later call here finds its step by the draft kept on the row, so an autonomous `cursor-agent`
+ * step is never touched.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { skillNameFromPath } from '../../../shared/skillPaths';
 import { db } from '../../db/drizzle';
-import { playbookRuns, playbookStepRuns } from '../../db/schema';
+import { playbookRuns, playbookStepRuns, playbookTeamsThreads } from '../../db/schema';
 import { enqueue } from '../agentRunLifecycleService';
-import { routeBackgroundWorkflow } from '../backgroundWorkflowRouter';
+import { durableInteractiveTurnService } from '../durableInteractiveTurnService';
 import { getDefaultModel } from '../appSettingsService';
-import { cancelRun, closeThread, createThread, getThread, prepareBackgroundWorkflowTurn } from '../chatAgentService';
+import { cancelRun, closeThread, createThread, getThread } from '../chatAgentService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { createNotification } from '../notificationService';
+import { sendTeamsProposal, sendTeamsText } from '../teamsBotService';
+import { buildProposalCardTokens } from '../playbookGateCardToken';
 import {
   loadPlaybookSkillCompanions,
   loadPlaybookSkillContent,
+  PlaybookExecutionCapabilityError,
   playbookSkillPath,
   resolvePlaybookAgentRunPolicy,
 } from '../playbookExecutionCapabilityService';
-import { agentTaskOutputKind } from '../playbookAgentTaskMode';
+import {
+  PlaybookMcpCapabilityError,
+  resolvePlaybookMcpCapability,
+} from '../playbookMcpCapabilityService';
 import { apexUserIdForEmail } from '../playbookAssigneeService';
 import { loadStoredProjectSkill, projectSkillVersionIdFromPath } from '../playbookProjectSkillService';
 import { getSkillConfig } from '../projectSettingsService';
@@ -38,7 +45,6 @@ import type { PlaybookAgentRunPolicy } from '../../../shared/types/playbookExecu
 import { insertMessage } from '../chatThreadRepository';
 import { extractOutcome, promptWithOutcomes } from './agentOutcome';
 import { promptWithProposalInstruction } from './proposalMarker';
-import { promptWithHistory } from './agentTaskConversation';
 import { readV2ScorecardFiles } from './v2StepArtifacts';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import {
@@ -47,7 +53,8 @@ import {
   isInteractiveStepDraft,
   type InteractiveStepDraft,
 } from './interactiveProposal';
-import { resolveDeadlineMs } from './registry';
+import { assertSkillAllowed, resolveDeadlineMs } from './registry';
+import { workItemPromptSection } from './workItemContext';
 import {
   deadlineFromNow,
   failStepRun,
@@ -57,7 +64,10 @@ import {
   type PlaybookStepOutcome,
 } from './stepRuns';
 
-const STEP_TYPE = 'cursor-agent';
+const STEP_TYPE = 'interactive-agent';
+const LEGACY_CHAT_STEP_TYPE = 'cursor-agent';
+const isChatStepType = (stepType: string): boolean =>
+  stepType === STEP_TYPE || stepType === LEGACY_CHAT_STEP_TYPE;
 const V2_TRANSPORT_FLAG = 'ai-runs-v2-transport';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -104,36 +114,34 @@ async function isV2TransportEnabled(userId: string, project: string): Promise<bo
   return isFeatureEnabled(V2_TRANSPORT_FLAG, { userId, project });
 }
 
-async function routeTurnThroughV2(input: {
+async function routeTurnThroughInteractive(input: {
   userId: string;
-  project: string;
   threadId: string;
+  message: string;
   prompt: string;
   model: string;
   skillContent: string;
   skillCompanions: Array<{ path: string; content: string }>;
   policy: PlaybookAgentRunPolicy;
 }): Promise<string | null> {
-  const decision = await routeBackgroundWorkflow({
+  const accepted = await durableInteractiveTurnService.admit({
+    turnId: randomUUID(),
+    threadId: input.threadId,
     userId: input.userId,
     workflowClass: 'playbook-step',
-    destinationRun: { runType: 'chat', runId: input.threadId, project: input.project },
-    agentRunId: randomUUID(),
-    threadId: input.threadId,
+    text: input.message,
+    promptOverride: input.prompt,
+    modelOverride: input.model,
+    frozenSkillOverride: {
+      name: skillNameFromPath(input.policy.skill.path) ?? 'playbook-skill',
+      path: input.policy.skill.path,
+      sha256: input.policy.skill.sha256,
+      content: input.skillContent,
+      ...(input.skillCompanions.length ? { companions: input.skillCompanions } : {}),
+    },
     playbookAgentPolicy: input.policy,
-    prepareWorker: async () => ({
-      ...(await prepareBackgroundWorkflowTurn(input.threadId, input.prompt)),
-      model: input.model,
-      skillPath: input.policy.skill.path,
-      skillContent: input.skillContent,
-      skillSha256: input.policy.skill.sha256,
-      skillCompanions: input.skillCompanions,
-      playbookAgentPolicy: input.policy,
-    }),
-    runInProcess: () => undefined,
-    reportRecoverablePreparationFailure: () => undefined,
   });
-  return decision.route === 'worker' ? decision.runId : null;
+  return accepted?.runId ?? null;
 }
 
 async function lastReply(threadId: string): Promise<{ text: string; outcome?: string } | null> {
@@ -206,7 +214,75 @@ async function turnReply(
 }
 
 /**
- * Opens the chat for an Agent task whose Skill is interactive. The caller has already validated
+ * Entry point for the `interactive-agent` step type. Validates skill & capability policy, then
+ * opens the interactive chat with the assigned user.
+ */
+export async function executeInteractiveAgentStep(
+  context: PlaybookStepExecutionContext,
+): Promise<PlaybookStepOutcome> {
+  const config = parseStepInput<CursorAgentStepConfig>(STEP_TYPE, context.config);
+  if (config.skillPath) assertSkillAllowed(STEP_TYPE, config.skillPath);
+  const skillPath = playbookSkillPath(config.skillPath);
+  const mcpCapability = resolvePlaybookMcpCapability(config.mcpProfile);
+  if (config.mcpProfile !== undefined && mcpCapability.mode !== 'read') {
+    throw new PlaybookMcpCapabilityError(context.stepId, config.mcpProfile, mcpCapability.mode);
+  }
+
+  const skillConfig = await getSkillConfig(context.project);
+  const versionId = projectSkillVersionIdFromPath(skillPath);
+  const stored = versionId ? await loadStoredProjectSkill(versionId) : null;
+  const skillContent = stored?.content ?? await loadPlaybookSkillContent(skillPath);
+  const resolvedPolicy = resolvePlaybookAgentRunPolicy({
+    nodeId: context.stepId,
+    skillPath,
+    skillContent,
+    mcpProfile: config.mcpProfile,
+    repository: skillConfig?.skillRepo ?? context.project,
+    provider: skillConfig?.skillProvider,
+    enforce: true,
+    ...(stored && versionId
+      ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
+      : {}),
+  });
+  const frozenPolicy = context.graph?.nodes.find(
+    (node) => node.id === context.stepId,
+  )?.agentPolicy;
+  if (
+    frozenPolicy
+    && (
+      frozenPolicy.skill.path !== resolvedPolicy.skill.path
+      || frozenPolicy.skill.sha256 !== resolvedPolicy.skill.sha256
+      || (
+        (frozenPolicy.bundleSha256 ?? resolvedPolicy.bundleSha256) !== undefined
+        && frozenPolicy.bundleSha256 !== resolvedPolicy.bundleSha256
+      )
+    )
+  ) {
+    throw new PlaybookExecutionCapabilityError(
+      `The published capability policy for step "${context.stepId}" no longer matches its Skill.`,
+    );
+  }
+
+  let prompt = config.prompt;
+  try {
+    const section = await workItemPromptSection(context);
+    if (section) prompt = `${prompt}\n\n${section}`;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    prompt = `${prompt}\n\n## Azure DevOps work item\n\nApex could not read the work item for this run: ${reason}`;
+  }
+
+  return startAgentTaskChat({
+    context,
+    config,
+    skillContent,
+    skillConfig,
+    prompt,
+  });
+}
+
+/**
+ * Opens the chat for an `interactive-agent` step. The caller has already validated
  * the Skill, resolved the policy and compared it with the one frozen at publish.
  */
 export async function startAgentTaskChat(input: {
@@ -257,7 +333,7 @@ export async function startAgentTaskChat(input: {
     proposalOutcome: null,
     proposalOk: false,
     proposalReason: null,
-    kind: agentTaskOutputKind(input.skillContent),
+    kind: null,
     outcomes: config.outcomes ?? [],
     lastTurnError: null,
   };
@@ -300,7 +376,20 @@ export async function startAgentTaskChat(input: {
       body: 'A Playbook run is waiting for you to chat with an agent and approve its result.',
       link: `/playbooks/runs/${context.runId}`,
     },
-    { dedupeKey: `playbook-interactive-open:${context.stepRunId}` },
+    {
+      dedupeKey: `playbook-interactive-open:${context.stepRunId}`,
+      // Records which Teams message asked for the chat, so a text reply can find this step.
+      onTeamsSent: async ({ activityId, conversationId }) => {
+        await db.insert(playbookTeamsThreads).values({
+          teamsActivityId: activityId,
+          conversationId,
+          userOid: assigneeUserId,
+          runId: context.runId,
+          stepRunId: context.stepRunId,
+          chatThreadId: thread.id,
+        }).onConflictDoNothing();
+      },
+    },
   ).catch((error: unknown) => {
     console.warn(`[playbook] interactive open notice failed for ${context.stepRunId}:`, error);
   });
@@ -345,7 +434,7 @@ export async function sendInteractiveTurn(input: {
   const message = input.message.trim();
   if (!message) throw new AgentTaskChatError('A chat message is required.');
   const row = await loadOpenStep(input.stepRunId, input.runId);
-  if (!row || row.stepType !== STEP_TYPE || row.status !== 'suspended') {
+  if (!row || !isChatStepType(row.stepType) || row.status !== 'suspended') {
     throw new AgentTaskChatError('This step is not waiting for a chat turn.');
   }
   const draft = draftOf(row.outputInline);
@@ -417,15 +506,12 @@ async function launchInteractiveTurn(input: {
 
   let agentRunId: string | null = null;
   const viaV2 = await isV2TransportEnabled(input.userId, row.project);
-  const sentAt = nowIso();
   if (viaV2) {
-    // A V2 turn is a new agent with no memory, so it is given the chat so far.
-    const earlier = await getThread(threadId);
-    agentRunId = await routeTurnThroughV2({
+    agentRunId = await routeTurnThroughInteractive({
       userId: input.userId,
-      project: row.project,
       threadId,
-      prompt: promptWithHistory(prompt, earlier?.messages ?? []),
+      message,
+      prompt,
       model,
       skillContent,
       skillCompanions,
@@ -464,10 +550,6 @@ async function launchInteractiveTurn(input: {
     .returning({ id: playbookStepRuns.id });
   if (claimed.length === 0) {
     throw new AgentTaskChatError('A turn is already running.');
-  }
-  // The in-process path writes the assignee's message itself. A V2 worker does not.
-  if (viaV2) {
-    await recordThreadMessage(threadId, { id: stableMessageId(`${agentRunId}:prompt`), role: 'user', text: message, ts: sentAt });
   }
 }
 
@@ -510,7 +592,53 @@ export async function recordInteractiveTurnFinished(input: {
       eq(playbookStepRuns.agentRunId, input.agentRunId),
     ))
     .returning({ id: playbookStepRuns.id });
+  if (updated.length > 0) void postTurnToTeams(input.stepRunId, next, reply?.text ?? null, failedReason);
   return updated.length > 0;
+}
+
+const TEAMS_REPLY_MAX_CHARS = 1500;
+
+/**
+ * Posts one finished turn into the assignee's Teams chat. A failed turn sends its reason. A
+ * proposal sends its text without the marker line. Fire and forget: sendTeamsText never rejects.
+ */
+async function postTurnToTeams(
+  stepRunId: string,
+  next: InteractiveStepDraft,
+  replyText: string | null,
+  failedReason: string | undefined,
+): Promise<void> {
+  try {
+    const body = failedReason ?? next.proposalText ?? replyText;
+    if (!body) return;
+    const clipped = body.length > TEAMS_REPLY_MAX_CHARS
+      ? `${body.slice(0, TEAMS_REPLY_MAX_CHARS - 1).trimEnd()}…`
+      : body;
+    if (!failedReason && next.proposalText && next.proposalOk) {
+      const [scope] = await db
+        .select({ runId: playbookStepRuns.runId, project: playbookRuns.project })
+        .from(playbookStepRuns)
+        .innerJoin(playbookRuns, eq(playbookRuns.id, playbookStepRuns.runId))
+        .where(eq(playbookStepRuns.id, stepRunId))
+        .limit(1);
+      const tokens = scope
+        ? buildProposalCardTokens({ project: scope.project, runId: scope.runId, stepRunId })
+        : null;
+      if (tokens) {
+        await sendTeamsProposal(next.assigneeUserId, { text: clipped, tokens });
+        return;
+      }
+      // No signing secret: the card cannot carry working buttons, so the text points to the run console.
+      await sendTeamsText(
+        next.assigneeUserId,
+        `${clipped}\n\nThe agent proposed a result. Approve or reject it in the run console.`,
+      );
+      return;
+    }
+    await sendTeamsText(next.assigneeUserId, clipped);
+  } catch (error) {
+    console.warn(`[playbook] could not post the turn of step ${stepRunId} to Teams:`, error);
+  }
 }
 
 /**
@@ -525,7 +653,7 @@ export async function decideInteractiveProposal(input: {
   feedback?: string;
 }): Promise<{ outcome: 'recorded' | 'already-decided'; stepId?: string }> {
   const row = await loadOpenStep(input.stepRunId, input.runId);
-  if (!row || row.stepType !== STEP_TYPE) {
+  if (!row || !isChatStepType(row.stepType)) {
     throw new AgentTaskChatError('That step is not an interactive Agent task.');
   }
   if (row.status !== 'suspended') return { outcome: 'already-decided' };
@@ -609,7 +737,7 @@ export async function closeInteractiveThreads(steps: ReadonlyArray<{
   outputInline?: unknown;
 }>): Promise<void> {
   for (const step of steps) {
-    if (step.stepType !== STEP_TYPE || !step.resumeToken) continue;
+    if (!isChatStepType(step.stepType) || !step.resumeToken) continue;
     if (!isInteractiveStepDraft(step.outputInline)) continue;
     await cancelRun(step.resumeToken).catch((error: unknown) => {
       console.warn(`[playbook] interactive turn cancel failed for ${step.resumeToken}:`, error);
@@ -631,7 +759,7 @@ export async function warnInteractiveExpiring(now: Date): Promise<void> {
     })
     .from(playbookStepRuns)
     .where(and(
-      eq(playbookStepRuns.stepType, STEP_TYPE),
+      inArray(playbookStepRuns.stepType, [STEP_TYPE, LEGACY_CHAT_STEP_TYPE]),
       eq(playbookStepRuns.status, 'suspended'),
     ));
   for (const row of rows) {

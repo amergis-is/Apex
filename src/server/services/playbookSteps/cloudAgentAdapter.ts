@@ -3,12 +3,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
-import {
-  appUsers,
-  playbookDefinitionVersions,
-  playbookDefinitions,
-  playbookRuns,
-} from '../../db/schema';
+import { appUsers } from '../../db/schema';
 import type { CloudAgentStepConfig } from '../../../shared/types/playbook';
 import { AzureDevOpsService } from '../azureDevOps';
 import {
@@ -33,17 +28,6 @@ const STEP_TYPE = 'cloud-agent';
 
 function deadlineFromNow(deadlineMs: number): string {
   return new Date(Date.now() + deadlineMs).toISOString();
-}
-
-/** The person who created the Playbook. Its pull requests open under their name. */
-async function playbookAuthorId(runId: string): Promise<string | null> {
-  const [row] = await db.select({ createdBy: playbookDefinitions.createdBy })
-    .from(playbookRuns)
-    .innerJoin(playbookDefinitionVersions, eq(playbookDefinitionVersions.id, playbookRuns.definitionVersionId))
-    .innerJoin(playbookDefinitions, eq(playbookDefinitions.id, playbookDefinitionVersions.definitionId))
-    .where(eq(playbookRuns.id, runId))
-    .limit(1);
-  return row?.createdBy ?? null;
 }
 
 export async function executeCloudAgentStep(
@@ -78,7 +62,6 @@ export async function executeCloudAgentStep(
       where: eq(appUsers.oid, context.initiatorUserId),
       columns: { email: true },
     });
-    const authorId = await playbookAuthorId(context.runId);
     const started = await startCloudAgentRun({
       userId: context.initiatorUserId,
       project: context.project,
@@ -86,7 +69,9 @@ export async function executeCloudAgentStep(
       ...(config.model?.trim() ? { model: config.model.trim() } : {}),
       ...(config.prompt?.trim() ? { playbookPrompt: config.prompt } : {}),
       isSuperAdmin: Boolean(user?.email && isSuperAdminEmail(user.email)),
-      ...(authorId ? { pullRequestAuthorId: authorId } : {}),
+      // Apex authors the commits and the pull request. The initiator is added as a reviewer.
+      apexAuthored: true,
+      autoAddInitiatorAsReviewer: true,
       item: {
         workItemType: workItemType!,
         state: state!,

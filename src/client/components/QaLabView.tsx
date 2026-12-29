@@ -19,6 +19,7 @@ import {
   usePublishAdoTestSuite,
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
+  useQaLabWorkItemStates,
   useWorkItemTestCases,
 } from '../hooks/useQaLab';
 import { env } from '../config/env';
@@ -49,6 +50,7 @@ const TESTABLE_TYPES = new Set([
   'Product Backlog Item',
   'Technical Backlog Item',
   'Bug',
+  'Production Issue',
 ]);
 
 const WORK_ITEM_TYPE_OPTIONS: { value: string; label: string }[] = [
@@ -57,7 +59,21 @@ const WORK_ITEM_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'Product Backlog Item', label: 'PBI' },
   { value: 'Technical Backlog Item', label: 'TBI' },
   { value: 'Bug', label: 'Bug' },
+  { value: 'Production Issue', label: 'Production Issue' },
 ];
+
+/** Work item types whose allowed states the State filter can list. */
+const WORK_ITEM_STATE_TYPES = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+  'Production Issue',
+] as const;
+
+/** Sentinel for the assignee filter: show only items with no assignee. */
+const UNASSIGNED_FILTER = '__unassigned__';
 
 type FilterKey = 'tier' | 'type';
 
@@ -178,6 +194,8 @@ interface CaseSelection {
 /** Reviewer comments and single-case regenerations for an ADO-native suite. */
 interface CaseReviewInfo {
   suiteId: string;
+  /** Azure DevOps project of the suite, for choosing who owns a Bug. */
+  project: string;
   commentsByCase: Map<string, QaLabCaseComment[]>;
   regenerationByCase: Map<string, QaLabCaseRegeneration>;
 }
@@ -449,6 +467,7 @@ const TestCaseCard: React.FC<TestCaseCardProps> = ({ testCase, expanded, onToggl
 
           {canRun && review && (
             <QaLabCaseRun
+              project={review.project}
               suiteId={review.suiteId}
               localCaseId={testCase.id}
               open={runOpen}
@@ -588,6 +607,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
   const [search, setSearch] = useState('');
   const [workItemType, setWorkItemType] = useState('');
   const [workItemState, setWorkItemState] = useState('');
+  const [workItemAssignee, setWorkItemAssignee] = useState('');
   const [filters, setFilters] = useState<Partial<Record<FilterKey, string>>>({});
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -651,6 +671,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     isError: isWorkItemListError,
     error: workItemListError,
   } = useQaLabWorkItems(project);
+  const { data: workItemStates, isError: isWorkItemStatesError } = useQaLabWorkItemStates(project);
   const { data, isLoading, isError, error, refetch } = useWorkItemTestCases(
     project,
     selectedWorkItemId,
@@ -666,21 +687,40 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
   );
 
   const stateOptions = useMemo(() => {
+    const statesByType = workItemStates?.statesByType;
+    if (statesByType) {
+      const allowed = workItemType
+        ? (statesByType[workItemType] ?? [])
+        : WORK_ITEM_STATE_TYPES.flatMap((type) => statesByType[type] ?? []);
+      return Array.from(new Set(allowed.filter(Boolean))).sort();
+    }
     const source = workItemType
       ? testableItems.filter((item) => item.workItemType === workItemType)
       : testableItems;
     return Array.from(new Set(source.map((item) => item.state).filter(Boolean))).sort();
-  }, [testableItems, workItemType]);
+  }, [testableItems, workItemType, workItemStates?.statesByType]);
+
+  const assigneeOptions = useMemo(
+    () => Array.from(
+      new Set(testableItems.map((item) => item.assignedTo).filter((name): name is string => !!name)),
+    ).sort((left, right) => left.localeCompare(right)),
+    [testableItems],
+  );
 
   const visibleWorkItems = useMemo(() => {
     const term = search.trim().toLowerCase();
     return testableItems.filter((item) => {
       if (workItemType && item.workItemType !== workItemType) return false;
       if (workItemState && item.state !== workItemState) return false;
+      if (workItemAssignee === UNASSIGNED_FILTER) {
+        if (item.assignedTo) return false;
+      } else if (workItemAssignee && item.assignedTo !== workItemAssignee) {
+        return false;
+      }
       if (!term) return true;
       return item.title.toLowerCase().includes(term) || String(item.id).includes(term);
     });
-  }, [testableItems, search, workItemType, workItemState]);
+  }, [testableItems, search, workItemType, workItemState, workItemAssignee]);
 
   const selectedWorkItem = useMemo(
     () => testableItems.find((item) => item.id === selectedWorkItemId) ?? null,
@@ -867,8 +907,8 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
     const regenerationByCase = new Map<string, QaLabCaseRegeneration>(
       (caseReviewData?.regenerations ?? []).map((run) => [run.localCaseId, run]),
     );
-    return { suiteId: reviewSuiteId, commentsByCase, regenerationByCase };
-  }, [reviewSuiteId, caseReviewData]);
+    return { suiteId: reviewSuiteId, project, commentsByCase, regenerationByCase };
+  }, [reviewSuiteId, project, caseReviewData]);
 
   const adoCandidates = useAdoGenerationCandidates(
     project,
@@ -1096,6 +1136,31 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
               ))}
             </select>
           </label>
+          {isWorkItemStatesError && (
+            <p
+              className={styles.sidebarStatesNotice}
+              role="note"
+              {...{ 'data-testid': 'qa-lab-work-item-states-warning' }}
+            >
+              Could not load all states. Showing states from the loaded work items.
+            </p>
+          )}
+          <label className={`${styles.sidebarFilterLabel} ${styles.sidebarFilterWide}`}>
+            Assigned to
+            <select
+              className={styles.sidebarFilterSelect}
+              value={workItemAssignee}
+              onChange={(event) => setWorkItemAssignee(event.target.value)}
+              aria-label="Filter by assignee"
+              {...{ 'data-testid': 'qa-lab-filter-work-item-assignee' }}
+            >
+              <option value="">Everyone</option>
+              <option value={UNASSIGNED_FILTER}>Unassigned</option>
+              {assigneeOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <input
           type="search"
@@ -1138,7 +1203,7 @@ export const QaLabView: React.FC<QaLabViewProps> = ({ project }) => {
           )}
           {!isLoadingWorkItems && !isWorkItemListError && visibleWorkItems.length === 0 && (
             <li className={styles.sidebarEmpty}>
-              {search.trim() || workItemType || workItemState
+              {search.trim() || workItemType || workItemState || workItemAssignee
                 ? 'No matching work items.'
                 : 'No work items in this project.'}
             </li>

@@ -811,7 +811,9 @@ describe('useAgentChatSession', () => {
     });
 
     await waitFor(() => {
-      expect(result.current.sendError).toBe('RUN_NOT_RETRYABLE');
+      expect(result.current.sendError).toBe(
+        "This reply can't be retried. Send your message again.",
+      );
     });
     expect(mockClearRetryableRunId).not.toHaveBeenCalled();
   });

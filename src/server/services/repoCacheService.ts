@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { SkillProvider } from '../../shared/types/projectSettings';
 import type { RunGrounding } from '../../shared/types/runGrounding';
 import { git, safeArgs } from '../utils/asyncGit';
+import { adoCredentialIfConfigured } from './adoAuthProvider';
 import { resolveDataRoot } from '../utils/dataDir';
 import {
   USER_FACING_REPO_CACHE_LEASE_WAIT_MS,
@@ -125,11 +126,19 @@ function authEnvironment(username: string, secret: string): Record<string, strin
   };
 }
 
-export function resolveGitRemote(
+function bearerEnvironment(token: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.extraHeader',
+    GIT_CONFIG_VALUE_0: `Authorization: Bearer ${token}`,
+  };
+}
+
+export async function resolveGitRemote(
   provider: SkillProvider,
   project: string,
   repo: string,
-): GitRemote {
+): Promise<GitRemote> {
   if (provider === 'github') {
     const slash = repo.indexOf('/');
     const configuredOrg = process.env.GITHUB_ORG?.trim() || '';
@@ -156,13 +165,14 @@ export function resolveGitRemote(
   }
 
   const orgUrl = (process.env.ADO_ORG || '').replace(/\/+$/, '');
-  const secret = process.env.ADO_PAT || '';
-  if (!orgUrl || !secret) {
+  const credential = await adoCredentialIfConfigured();
+  if (!orgUrl || !credential) {
     throw new Error('ADO_ORG and ADO_PAT must be set for repo checkout');
   }
+  const secret = credential.kind === 'pat' ? credential.pat : credential.token;
   return {
     url: `${orgUrl}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}`,
-    env: authEnvironment('pat', secret),
+    env: credential.kind === 'pat' ? authEnvironment('pat', secret) : bearerEnvironment(secret),
     secret,
   };
 }
@@ -227,7 +237,7 @@ const COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 export async function readRemoteBranchTip(
   options: RepoCacheOptions,
 ): Promise<string | null> {
-  const remote = resolveGitRemote(options.provider, options.project, options.repo);
+  const remote = await resolveGitRemote(options.provider, options.project, options.repo);
   const cacheDir = getRepoCacheDir(options);
   const workDir = cacheExists(cacheDir) ? cacheDir : os.tmpdir();
   const ref = `refs/heads/${options.branch}`;
@@ -242,6 +252,24 @@ export async function readRemoteBranchTip(
   const line = output.split(/\r?\n/).find((row) => row.includes(`\t${ref}`));
   const sha = line?.split('\t', 1)[0]?.trim() ?? '';
   return COMMIT_SHA_RE.test(sha) ? sha.toLowerCase() : null;
+}
+
+/** The remote's default branch and its tip, or null when the remote does not name one. */
+export async function readRemoteDefaultBranchTip(
+  options: RepoCacheIdentity,
+): Promise<{ branch: string; sha: string } | null> {
+  const remote = await resolveGitRemote(options.provider, options.project, options.repo);
+  const output = await git(
+    safeArgs(os.tmpdir(), ['ls-remote', '--symref', remote.url, 'HEAD']),
+    {
+      cwd: os.tmpdir(),
+      timeout: LS_REMOTE_TIMEOUT_MS,
+      env: remote.env,
+    },
+  );
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(output)?.[1];
+  const sha = /^([0-9a-f]{40})\tHEAD$/im.exec(output)?.[1];
+  return branch && sha ? { branch, sha: sha.toLowerCase() } : null;
 }
 
 /** Returns whether the exact pinned commit is present in the local bare cache. */
@@ -746,7 +774,7 @@ async function refreshWarmMirrorUnderLease(
 ): Promise<RepoCacheResult> {
   const { signal: abortSignal, assertOwned } = lease;
   const cacheDir = getRepoCacheDir(options);
-  const remote = resolveGitRemote(options.provider, options.project, options.repo);
+  const remote = await resolveGitRemote(options.provider, options.project, options.repo);
   const startedAt = Date.now();
   let stale = false;
   let baseSha: string;
@@ -813,7 +841,7 @@ export async function refreshRepoCacheUnderLease(
 ): Promise<RepoCacheResult> {
   const { signal: abortSignal, assertOwned } = lease;
   const cacheDir = getRepoCacheDir(options);
-  const remote = resolveGitRemote(options.provider, options.project, options.repo);
+  const remote = await resolveGitRemote(options.provider, options.project, options.repo);
   const startedAt = Date.now();
   const repoLabel = `${options.provider}/${options.repo}@${options.branch}`;
   const mirrorHit = cacheExists(cacheDir);
@@ -955,7 +983,7 @@ export async function fetchPinnedCommit(
         markRepoCacheUsed(cacheDir);
         return true;
       }
-      const remote = resolveGitRemote(
+      const remote = await resolveGitRemote(
         options.provider,
         options.project,
         options.repo,
@@ -1044,7 +1072,7 @@ export function repairRepoCache(options: RepoCacheOptions): Promise<RepoCacheRes
       if (!cacheExists(cacheDir)) {
         throw new Error('Repository cache is unavailable for in-place repair');
       }
-      const remote = resolveGitRemote(options.provider, options.project, options.repo);
+      const remote = await resolveGitRemote(options.provider, options.project, options.repo);
       const repoLabel = `${options.provider}/${options.repo}@${options.branch}`;
       const startedAt = Date.now();
       const currentMarker = readRepairMarker(cacheDir);

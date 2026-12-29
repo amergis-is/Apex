@@ -1,4 +1,5 @@
 import { AzureDevOpsService } from '../services/azureDevOps';
+import { resetAdoConnectionCache } from '../services/adoConnection';
 import * as azdev from 'azure-devops-node-api';
 import { retryWithBackoff } from '../utils/retry';
 
@@ -18,6 +19,7 @@ describe('AzureDevOpsService - Delete Operations', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAdoConnectionCache();
 
     // Set environment variables FIRST
     process.env = {

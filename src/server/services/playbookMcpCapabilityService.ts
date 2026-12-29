@@ -52,17 +52,22 @@ export function resolvePlaybookMcpCapability(profile: unknown): PlaybookMcpCapab
   };
 }
 
+/**
+ * A cursor-agent step that stays inside Apex: a read-only profile and no external writes. Such a
+ * step needs no approval gate. Setting `allowExternalWrites` removes that exemption.
+ */
 export function isReadOnlyCursorAgentNode(
   node: PlaybookGraph['nodes'][number],
 ): boolean {
-  return node.stepType === 'cursor-agent'
+  return (node.stepType === 'cursor-agent' || node.stepType === 'interactive-agent')
+    && node.config?.allowExternalWrites !== true
     && resolvePlaybookMcpCapability(node.config?.mcpProfile).mode === 'read';
 }
 
-/** Publish-time project-wide rule for every cursor-agent node, interactive or not. */
+/** Publish-time project-wide rule for every cursor-agent and interactive-agent node. */
 export function assertCursorAgentsUseReadOnlyMcp(graph: PlaybookGraph): void {
   for (const node of graph.nodes) {
-    if (node.stepType !== 'cursor-agent') continue;
+    if (node.stepType !== 'cursor-agent' && node.stepType !== 'interactive-agent') continue;
     const profile = typeof node.config?.mcpProfile === 'string'
       ? node.config.mcpProfile
       : undefined;

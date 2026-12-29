@@ -1,4 +1,6 @@
 import * as azdev from 'azure-devops-node-api';
+import { adoAuthorizationHeader } from './adoAuthProvider';
+import { adoConnection } from './adoConnection';
 import type {
   AdoProject,
   AdoRepo,
@@ -13,7 +15,6 @@ import {
 } from '../../shared/skillPaths';
 
 const ORG_URL = process.env.ADO_ORG || '';
-const PAT = process.env.ADO_PAT || '';
 /** Bound ADO code-search HTTP calls so MCP tools cannot hang the agent stream forever. */
 const ADO_FETCH_TIMEOUT_MS =
   Number(process.env.ADO_FETCH_TIMEOUT_MS) > 0
@@ -58,12 +59,11 @@ const skillDetailCache = makeCache<SkillDetail>();
 const fileContentCache = makeCache<string>();
 const codeSearchCache = makeCache<RepoCodeSearchResult[]>();
 
-function getConnection(): azdev.WebApi {
-  if (!ORG_URL || !PAT) {
+async function getConnection(): Promise<azdev.WebApi> {
+  if (!ORG_URL) {
     throw new Error('ADO_ORG and ADO_PAT must be set');
   }
-  const auth = azdev.getPersonalAccessTokenHandler(PAT);
-  return new azdev.WebApi(ORG_URL, auth, { socketTimeout: 30000 });
+  return adoConnection(ORG_URL, { socketTimeout: 30000 });
 }
 
 /** Parse YAML frontmatter from a markdown string. Only handles simple key: value pairs. */
@@ -107,7 +107,7 @@ export async function listProjects(): Promise<AdoProject[]> {
   const cached = projectCache.get('all');
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const coreApi = await conn.getCoreApi();
   const projects = await coreApi.getProjects();
 
@@ -126,7 +126,7 @@ export async function listRepos(project: string): Promise<AdoRepo[]> {
   const cached = repoCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
   const repos = await gitApi.getRepositories(project);
 
@@ -150,7 +150,7 @@ export async function listBranches(
   const cached = branchCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
   const repos = await listRepos(project);
   const repoObj = repos.find(
@@ -181,7 +181,7 @@ export async function listSkills(
   const cached = skillListCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
 
   // Resolve default branch if not provided
@@ -271,7 +271,7 @@ export async function getSkill(
   const cached = skillDetailCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
 
   let resolvedBranch = branch;
@@ -374,7 +374,7 @@ export async function getSkillFile(
   const cached = fileContentCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
 
   let resolvedBranch = branch;
@@ -427,7 +427,7 @@ export async function listRepoDir(
   const cached = dirListCache.get(cacheKey);
   if (cached) return cached;
 
-  const conn = getConnection();
+  const conn = await getConnection();
   const gitApi = await conn.getGitApi();
 
   let resolvedBranch = branch;
@@ -476,7 +476,7 @@ export async function searchRepoCode(
   const cached = codeSearchCache.get(cacheKey);
   if (cached) return cached;
 
-  if (!ORG_URL || !PAT) {
+  if (!ORG_URL) {
     throw new Error('ADO_ORG and ADO_PAT must be set');
   }
 
@@ -500,7 +500,7 @@ export async function searchRepoCode(
     },
   };
 
-  const authHeader = `Basic ${Buffer.from(`:${PAT}`).toString('base64')}`;
+  const authHeader = await adoAuthorizationHeader();
   const response = await fetch(url, {
     method: 'POST',
     headers: {

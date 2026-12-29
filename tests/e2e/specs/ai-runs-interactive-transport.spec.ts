@@ -1,37 +1,79 @@
+import type { WebSocketRoute } from '@playwright/test';
 import {
   E2E_PROJECT,
   expect,
   PERSONA_OIDS,
   test,
 } from '../support/fixtures';
-import { stubAdoProjects, suppressSseStreams } from '../support/api-stubs';
+import {
+  stubAdoProjects,
+  suppressBetaAnnouncement,
+  suppressSseStreams,
+} from '../support/api-stubs';
+import type {
+  HarnessCommandBody,
+  HarnessReceipt,
+  HarnessThreadSnapshot,
+  HarnessThreadState,
+} from '../../../src/shared/types/chatHarness';
 
 /**
- * Task 7 — Durable interactive transport cutover contract.
+ * Task 7 — Durable interactive transport cutover contract (Chat Harness).
  *
- * Proves the client/server boundary for `ai-runs-v2-transport` with mocked
- * actor/Redis boundaries. Does not require or change Azure.
+ * Proves the client/server boundary for `ai-runs-v2-transport` on the
+ * governed InterviewChatView harness runtime with mocked snapshot, command,
+ * and WebSocket boundaries. Does not require or change Azure.
  *
- * 1. Flag off → legacy `{ ok: true }`
- * 2. Flag on → `{ turnId, runId, status, interactiveClass }`
- * 3. Queued then Dispatched labels (no position/wait estimate)
- * 4. WS failure → SSE without resending the user message
- * 5. Failed-run retry keeps one user bubble
- * 6. Unsupported stdio MCP → 422, no App Service AI work
- * 7. Global saturation stays queued
- * 8. Third per-user turn → 429 USER_INTERACTIVE_LIMIT
+ * 1. Closed WebSocket → one HTTP command
+ * 2. Accepted send → friendly queued then dispatched status
+ * 3. WebSocket closed → HTTP command fallback sends once and reconnect stream delivers reply
+ * 4. Failed-run retry keeps one user bubble
+ * 5. Unsupported stdio MCP → 422, no queued status
+ * 6. Global saturation stays queued
+ * 7. Third per-user turn → 429 USER_INTERACTIVE_LIMIT
  */
 
 const TURN_ID = '20000000-0000-4000-8000-000000000001';
 const RUN_ID = '50000000-0000-4000-8000-000000000001';
 const RUN_ID_2 = '50000000-0000-4000-8000-000000000002';
 
+function makeThreadState(
+  overrides: Partial<HarnessThreadState> = {},
+): HarnessThreadState {
+  return {
+    threadStatus: 'idle',
+    activeRunId: null,
+    phase: 'idle',
+    harnessArea: 'interview',
+    pendingCommands: [],
+    latestSummary: null,
+    canWrite: true,
+    ...overrides,
+  };
+}
+
+function makeReceipt(
+  command: Pick<HarnessCommandBody, 'commandId' | 'kind'>,
+  runId: string,
+): HarnessReceipt {
+  return {
+    commandId: command.commandId,
+    kind: command.kind,
+    status: 'accepted',
+    runId,
+    updatedAt: '2026-08-07T00:00:01.000Z',
+  };
+}
+
 async function stubInterviewSurface(
   page: Parameters<typeof stubAdoProjects>[0],
   interviewId: string,
   threadId: string,
-  messages: unknown[] = [],
+  messages: HarnessThreadSnapshot['messages'] = [],
+  stateOverrides: Partial<HarnessThreadState> = {},
 ): Promise<void> {
+  await suppressBetaAnnouncement(page);
+
   await page.route(`**/api/interviews/${interviewId}`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -53,6 +95,10 @@ async function stubInterviewSurface(
   });
 
   await page.route(`**/api/chat/threads/${threadId}`, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -66,7 +112,8 @@ async function stubInterviewSurface(
           model: 'auto',
         },
         messages,
-        status: messages.length ? 'idle' : 'idle',
+        status: stateOverrides.threadStatus ?? 'idle',
+        activeRunId: stateOverrides.activeRunId ?? null,
         workspaceDir: `/tmp/${threadId}`,
         flagged: false,
         createdAt: '2026-08-07T00:00:00.000Z',
@@ -74,10 +121,27 @@ async function stubInterviewSurface(
       }),
     });
   });
+
+  await page.route(
+    `**/api/harness/threads/${threadId}/snapshot`,
+    async (route) => {
+      const snapshot: HarnessThreadSnapshot = {
+        messages,
+        state: makeThreadState(stateOverrides),
+        latestSummary: null,
+        canWrite: true,
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(snapshot),
+      });
+    },
+  );
 }
 
 test.describe('durable interactive transport cutover @ai-runs-v2-transport', () => {
-  test('flag off preserves the legacy { ok: true } response path', async ({
+  test('closed WebSocket sends one command over HTTP', async ({
     page,
     loginAsPersona,
   }) => {
@@ -94,108 +158,41 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
     const threadId = 'thread-legacy-flag-off';
     await stubInterviewSurface(page, interviewId, threadId);
 
-    let messagePosts = 0;
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      messagePosts += 1;
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true }),
-      });
-    });
+    // Close WS so the harness falls back to HTTP POST /commands.
+    if (typeof page.routeWebSocket === 'function') {
+      await page.routeWebSocket(
+        `**/api/interactive/threads/${threadId}/stream*`,
+        (ws) => {
+          ws.close();
+        },
+      );
+    }
+
+    let commandPosts = 0;
+    await page.route(
+      `**/api/harness/threads/${threadId}/commands`,
+      async (route) => {
+        commandPosts += 1;
+        const command = route.request().postDataJSON() as HarnessCommandBody;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            makeReceipt(command, command.kind === 'retry' ? RUN_ID_2 : RUN_ID),
+          ),
+        });
+      },
+    );
 
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('Legacy path');
-    await page.getByTestId('interview-chat-composer').press('Enter');
+    await page.getByTestId('interview-message-input').fill('Legacy path');
+    await page.getByTestId('interview-message-input').press('Enter');
 
-    await expect.poll(() => messagePosts).toBe(1);
+    await expect.poll(() => commandPosts).toBe(1);
   });
 
-  test('flag on returns turnId/runId/status/interactiveClass and shows Queued then Dispatched', async ({
-    page,
-    loginAsPersona,
-  }) => {
-    const serverAvailable = await page.request
-      .get('/health')
-      .then((response) => response.ok())
-      .catch(() => false);
-    test.skip(!serverAvailable, 'Requires the local Apex E2E server');
-
-    await stubAdoProjects(page);
-    await suppressSseStreams(page);
-
-    const interviewId = 'interview-durable-accept';
-    const threadId = 'thread-durable-accept';
-    await stubInterviewSurface(page, interviewId, threadId);
-
-    let acceptedBody: Record<string, unknown> | null = null;
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      acceptedBody = {
-        turnId: TURN_ID,
-        runId: RUN_ID,
-        status: 'queued',
-        interactiveClass: 'fast',
-      };
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify(acceptedBody),
-      });
-    });
-
-    await page.route(`**/api/chat/threads/${threadId}/stream*`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        body: [
-          `data: ${JSON.stringify({
-            type: 'phase',
-            phase: 'queued',
-            status: 'pending',
-            runId: RUN_ID,
-            detail: 'Queued — waiting for available worker',
-          })}`,
-          '',
-          `data: ${JSON.stringify({
-            type: 'phase',
-            phase: 'dispatched',
-            status: 'started',
-            runId: RUN_ID,
-            detail: 'Starting…',
-          })}`,
-          '',
-        ].join('\n'),
-      });
-    });
-
-    await loginAsPersona('ba');
-    await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('Durable turn');
-    await page.getByTestId('interview-chat-composer').press('Enter');
-
-    await expect.poll(() => acceptedBody).not.toBeNull();
-    expect(acceptedBody).toEqual({
-      turnId: TURN_ID,
-      runId: RUN_ID,
-      status: 'queued',
-      interactiveClass: 'fast',
-    });
-
-    await expect(page.getByTestId('agent-run-status-queued')).toHaveText(
-      'Starting…',
-      { timeout: 15_000 },
-    );
-    await expect(page.getByTestId('agent-run-status-queued')).not.toContainText(
-      'waiting',
-    );
-    await expect(page.getByTestId('agent-run-status-dispatched')).toHaveText(
-      'Starting…',
-      { timeout: 15_000 },
-    );
-  });
-
-  test('WebSocket failure switches to SSE without sending another message', async ({
+  test('accepted send shows friendly queued then dispatched status', async ({
     page,
     loginAsPersona,
   }) => {
@@ -205,78 +202,182 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
       .catch(() => false);
     test.skip(!serverAvailable, 'Requires the local Apex E2E server');
     test.skip(
-      typeof (page as unknown as { routeWebSocket?: unknown }).routeWebSocket !==
-        'function',
+      typeof page.routeWebSocket !== 'function',
       'Requires Playwright WebSocket routing support',
     );
 
     await stubAdoProjects(page);
     await suppressSseStreams(page);
-    await page.addInitScript(() => {
-      (window as unknown as { __APEX_INTERACTIVE_WS__?: boolean }).__APEX_INTERACTIVE_WS__ =
-        true;
-    });
+
+    const interviewId = 'interview-durable-accept';
+    const threadId = 'thread-durable-accept';
+    await stubInterviewSurface(page, interviewId, threadId);
+
+    let activeWs: WebSocketRoute | null = null;
+    await page.routeWebSocket(
+      `**/api/interactive/threads/${threadId}/stream*`,
+      (ws) => {
+        activeWs = ws;
+        ws.send(JSON.stringify({ type: 'state', state: makeThreadState() }));
+        ws.onMessage((raw) => {
+          const msg = JSON.parse(String(raw)) as { type?: string } & HarnessCommandBody;
+          if (msg.type === 'command' && msg.kind === 'send') {
+            ws.send(
+              JSON.stringify({
+                type: 'receipt',
+                receipt: makeReceipt(msg, RUN_ID),
+              }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'state',
+                state: makeThreadState({
+                  threadStatus: 'running',
+                  activeRunId: RUN_ID,
+                  phase: 'starting',
+                }),
+              }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'event',
+                id: 'evt-queued',
+                data: {
+                  type: 'phase',
+                  phase: 'queued',
+                  status: 'pending',
+                  runId: RUN_ID,
+                  detail: 'Queued — waiting for available worker',
+                },
+              }),
+            );
+          }
+        });
+      },
+    );
+
+    await loginAsPersona('ba');
+    await page.goto(`/backlog/interview/${interviewId}`);
+    await page.getByTestId('interview-message-input').fill('Durable turn');
+    await page.getByTestId('interview-message-input').press('Enter');
+
+    await expect(page.getByTestId('agent-run-status-queued')).toHaveText(
+      'Starting…',
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId('agent-run-status-queued')).not.toContainText(
+      'waiting',
+    );
+
+    activeWs!.send(
+      JSON.stringify({
+        type: 'event',
+        id: 'evt-dispatched',
+        data: {
+          type: 'phase',
+          phase: 'dispatched',
+          status: 'running',
+          runId: RUN_ID,
+          detail: 'Starting…',
+        },
+      }),
+    );
+
+    await expect(page.getByTestId('agent-run-status-dispatched')).toHaveText(
+      'Starting…',
+      { timeout: 15_000 },
+    );
+  });
+
+  test('WebSocket failure switches to HTTP command fallback without sending another message', async ({
+    page,
+    loginAsPersona,
+  }) => {
+    const serverAvailable = await page.request
+      .get('/health')
+      .then((response) => response.ok())
+      .catch(() => false);
+    test.skip(!serverAvailable, 'Requires the local Apex E2E server');
+    test.skip(
+      typeof page.routeWebSocket !== 'function',
+      'Requires Playwright WebSocket routing support',
+    );
+
+    await stubAdoProjects(page);
+    await suppressSseStreams(page);
 
     const interviewId = 'interview-ws-sse-fallback';
     const threadId = 'thread-ws-sse-fallback';
     await stubInterviewSurface(page, interviewId, threadId);
 
-    let messagePosts = 0;
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      messagePosts += 1;
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          turnId: TURN_ID,
-          runId: RUN_ID,
-          status: 'queued',
-          interactiveClass: 'fast',
-        }),
-      });
-    });
-
+    let commandPosts = 0;
     await page.routeWebSocket(
       `**/api/interactive/threads/${threadId}/stream*`,
       (ws) => {
-        ws.close();
+        if (commandPosts === 0) {
+          ws.close();
+          return;
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'state',
+            state: makeThreadState({
+              threadStatus: 'running',
+              activeRunId: RUN_ID,
+              phase: 'running',
+            }),
+          }),
+        );
+        ws.send(
+          JSON.stringify({
+            type: 'event',
+            id: 'evt-recovered-msg',
+            data: {
+              type: 'message',
+              message: {
+                id: 'assistant-1',
+                role: 'assistant',
+                text: 'Recovered over reconnect',
+                ts: '2026-08-07T00:00:02.000Z',
+              },
+            },
+          }),
+        );
+        ws.send(
+          JSON.stringify({
+            type: 'event',
+            id: 'evt-recovered-done',
+            data: { type: 'done', runId: RUN_ID },
+          }),
+        );
       },
     );
 
-    let sseOpened = false;
-    await page.route(`**/api/chat/threads/${threadId}/stream*`, async (route) => {
-      sseOpened = true;
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        body: [
-          `data: ${JSON.stringify({
-            type: 'message',
-            message: {
-              id: 'assistant-1',
-              role: 'assistant',
-              text: 'Recovered over SSE',
-              ts: '2026-08-07T00:00:02.000Z',
-            },
-          })}`,
-          '',
-          `data: ${JSON.stringify({ type: 'done', runId: RUN_ID })}`,
-          '',
-        ].join('\n'),
-      });
-    });
+    await page.route(
+      `**/api/harness/threads/${threadId}/commands`,
+      async (route) => {
+        commandPosts += 1;
+        const command = route.request().postDataJSON() as HarnessCommandBody;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            makeReceipt(command, command.kind === 'retry' ? RUN_ID_2 : RUN_ID),
+          ),
+        });
+      },
+    );
 
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('Transport only');
-    await page.getByTestId('interview-chat-composer').press('Enter');
+    await page.getByTestId('interview-message-input').fill('Transport only');
+    await page.getByTestId('interview-message-input').press('Enter');
 
-    await expect.poll(() => messagePosts).toBe(1);
-    await expect.poll(() => sseOpened).toBe(true);
-    await expect(page.getByText('Recovered over SSE')).toHaveCount(1, {
+    await expect.poll(() => commandPosts).toBe(1);
+    await expect(page.getByText('Recovered over reconnect')).toHaveCount(1, {
       timeout: 20_000,
     });
-    expect(messagePosts).toBe(1);
+    expect(commandPosts).toBe(1);
   });
 
   test('failed-run retry keeps one user bubble', async ({
@@ -288,6 +389,10 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
       .then((response) => response.ok())
       .catch(() => false);
     test.skip(!serverAvailable, 'Requires the local Apex E2E server');
+    test.skip(
+      typeof page.routeWebSocket !== 'function',
+      'Requires Playwright WebSocket routing support',
+    );
 
     await stubAdoProjects(page);
     await suppressSseStreams(page);
@@ -296,74 +401,98 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
     const threadId = 'thread-retry-one-bubble';
     const userMessage = {
       id: TURN_ID,
-      role: 'user',
+      role: 'user' as const,
       text: 'Original question',
       ts: '2026-08-07T00:00:00.000Z',
     };
-    await stubInterviewSurface(page, interviewId, threadId, [userMessage]);
-
-    let retryPosts = 0;
-    let messagePosts = 0;
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      messagePosts += 1;
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true }),
-      });
+    await stubInterviewSurface(page, interviewId, threadId, [userMessage], {
+      threadStatus: 'running',
+      activeRunId: RUN_ID,
+      phase: 'running',
     });
-    await page.route(
-      `**/api/chat/threads/${threadId}/runs/${RUN_ID}/retry`,
-      async (route) => {
-        retryPosts += 1;
-        await route.fulfill({
-          status: 202,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            turnId: TURN_ID,
-            runId: RUN_ID_2,
-            status: 'queued',
-            interactiveClass: 'fast',
+
+    let retryCommands = 0;
+    let sendCommands = 0;
+    let activeWs: WebSocketRoute | null = null;
+    await page.routeWebSocket(
+      `**/api/interactive/threads/${threadId}/stream*`,
+      (ws) => {
+        ws.send(
+          JSON.stringify({
+            type: 'state',
+            state: makeThreadState({
+              threadStatus: 'running',
+              activeRunId: RUN_ID,
+              phase: 'running',
+            }),
           }),
+        );
+        activeWs = ws;
+        ws.onMessage((raw) => {
+          const msg = JSON.parse(String(raw)) as { type?: string } & HarnessCommandBody;
+          if (msg.type === 'command' && msg.kind === 'retry') {
+            retryCommands += 1;
+            ws.send(
+              JSON.stringify({
+                type: 'receipt',
+                receipt: makeReceipt(msg, RUN_ID_2),
+              }),
+            );
+          }
+          if (msg.type === 'command' && msg.kind === 'send') {
+            sendCommands += 1;
+          }
         });
       },
     );
 
-    await page.route(`**/api/chat/threads/${threadId}/stream*`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        body: [
-          `data: ${JSON.stringify({
-            type: 'error',
-            error: 'Actor failed',
-            runId: RUN_ID,
-          })}`,
-          '',
-          `data: ${JSON.stringify({ type: 'done', runId: RUN_ID })}`,
-          '',
-        ].join('\n'),
-      });
-    });
+    await page.route(
+      `**/api/harness/threads/${threadId}/commands`,
+      async (route) => {
+        const body = route.request().postDataJSON() as { kind?: string };
+        if (body.kind === 'retry') retryCommands += 1;
+        if (body.kind === 'send') sendCommands += 1;
+        const command = route.request().postDataJSON() as HarnessCommandBody;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(
+            makeReceipt(command, command.kind === 'retry' ? RUN_ID_2 : RUN_ID),
+          ),
+        });
+      },
+    );
 
     await loginAsPersona('ba');
+    const snapshotLoaded = page.waitForResponse(
+      `**/api/harness/threads/${threadId}/snapshot`,
+    );
     await page.goto(`/backlog/interview/${interviewId}`);
+    await snapshotLoaded;
+    // The composer is hidden until the viewer is known to be the author.
+    await expect(page.getByTestId('interview-message-input')).toBeVisible();
 
-    await expect(page.getByText('Original question')).toHaveCount(1);
-    await expect(page.getByTestId('chat-run-terminal')).toBeVisible({
+    await expect(page.getByText('Original question')).toHaveCount(1, {
+      timeout: 15_000,
+    });
+    await expect.poll(() => activeWs !== null).toBe(true);
+    activeWs!.send(
+      JSON.stringify({
+        type: 'event',
+        id: 'evt-fail-1',
+        data: { type: 'error', error: 'Actor failed', runId: RUN_ID },
+      }),
+    );
+    await expect(page.getByTestId('chat-run-terminal')).toHaveText('Error: Actor failed', {
       timeout: 15_000,
     });
 
     const retryButton = page.getByTestId('interview-retry-message');
-    if (!(await retryButton.isVisible().catch(() => false))) {
-      test.skip(
-        true,
-        'Retry control missing: expected interview-retry-message after durable run failure',
-      );
-    }
+    await expect(retryButton).toBeEnabled();
     await retryButton.click();
-    await expect.poll(() => retryPosts).toBe(1);
-    expect(messagePosts).toBe(0);
+    await expect.poll(() => retryCommands).toBe(1);
+    expect(sendCommands).toBe(0);
+    await expect(page.getByText('Original question')).toHaveCount(1);
   });
 
   test('unsupported stdio MCP returns 422 and starts no App Service AI work', async ({
@@ -383,27 +512,42 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
     const threadId = 'thread-stdio-mcp';
     await stubInterviewSurface(page, interviewId, threadId);
 
-    let messagePosts = 0;
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      messagePosts += 1;
-      await route.fulfill({
-        status: 422,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          error: 'INTERACTIVE_V2_STDIO_MCP_UNSUPPORTED',
-        }),
-      });
-    });
+    if (typeof page.routeWebSocket === 'function') {
+      await page.routeWebSocket(
+        `**/api/interactive/threads/${threadId}/stream*`,
+        (ws) => {
+          ws.close();
+        },
+      );
+    }
+
+    let commandPosts = 0;
+    await page.route(
+      `**/api/harness/threads/${threadId}/commands`,
+      async (route) => {
+        commandPosts += 1;
+        await route.fulfill({
+          status: 422,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: 'INTERACTIVE_V2_STDIO_MCP_UNSUPPORTED',
+          }),
+        });
+      },
+    );
 
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('stdio MCP pill');
-    await page.getByTestId('interview-chat-composer').press('Enter');
+    await page.getByTestId('interview-message-input').fill('stdio MCP pill');
+    await page.getByTestId('interview-message-input').press('Enter');
 
-    await expect.poll(() => messagePosts).toBe(1);
-    await expect(page.getByText('INTERACTIVE_V2_STDIO_MCP_UNSUPPORTED')).toBeVisible({
-      timeout: 10_000,
-    });
+    await expect.poll(() => commandPosts).toBe(1);
+    await expect(
+      page.getByTestId('interview-repo-not-ready'),
+    ).toContainText(
+      "This tool connection runs locally and isn't supported in chat. Choose a different tool.",
+      { timeout: 10_000 },
+    );
     await expect(page.getByTestId('agent-run-status-queued')).toHaveCount(0);
   });
 
@@ -416,6 +560,10 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
       .then((response) => response.ok())
       .catch(() => false);
     test.skip(!serverAvailable, 'Requires the local Apex E2E server');
+    test.skip(
+      typeof page.routeWebSocket !== 'function',
+      'Requires Playwright WebSocket routing support',
+    );
 
     await stubAdoProjects(page);
     await suppressSseStreams(page);
@@ -424,40 +572,51 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
     const threadId = 'thread-saturation-queued';
     await stubInterviewSurface(page, interviewId, threadId);
 
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      await route.fulfill({
-        status: 202,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          turnId: TURN_ID,
-          runId: RUN_ID,
-          status: 'queued',
-          interactiveClass: 'fast',
-        }),
-      });
-    });
-
-    await page.route(`**/api/chat/threads/${threadId}/stream*`, async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/event-stream',
-        body: [
-          `data: ${JSON.stringify({
-            type: 'phase',
-            phase: 'queued',
-            status: 'pending',
-            runId: RUN_ID,
-            detail: 'Queued — waiting for available worker',
-          })}`,
-          '',
-        ].join('\n'),
-      });
-    });
+    await page.routeWebSocket(
+      `**/api/interactive/threads/${threadId}/stream*`,
+      (ws) => {
+        ws.send(JSON.stringify({ type: 'state', state: makeThreadState() }));
+        ws.onMessage((raw) => {
+          const msg = JSON.parse(String(raw)) as { type?: string } & HarnessCommandBody;
+          if (msg.type === 'command' && msg.kind === 'send') {
+            ws.send(
+              JSON.stringify({
+                type: 'receipt',
+                receipt: makeReceipt(msg, RUN_ID),
+              }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'state',
+                state: makeThreadState({
+                  threadStatus: 'running',
+                  activeRunId: RUN_ID,
+                  phase: 'starting',
+                }),
+              }),
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'event',
+                id: 'evt-sat-queued',
+                data: {
+                  type: 'phase',
+                  phase: 'queued',
+                  status: 'pending',
+                  runId: RUN_ID,
+                  detail: 'Queued — waiting for available worker',
+                },
+              }),
+            );
+          }
+        });
+      },
+    );
 
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('Saturated');
-    await page.getByTestId('interview-chat-composer').press('Enter');
+    await page.getByTestId('interview-message-input').fill('Saturated');
+    await page.getByTestId('interview-message-input').press('Enter');
 
     await expect(page.getByTestId('agent-run-status-queued')).toHaveText(
       'Starting…',
@@ -483,23 +642,36 @@ test.describe('durable interactive transport cutover @ai-runs-v2-transport', () 
     const threadId = 'thread-user-cap';
     await stubInterviewSurface(page, interviewId, threadId);
 
-    await page.route(`**/api/chat/threads/${threadId}/messages`, async (route) => {
-      await route.fulfill({
-        status: 429,
-        contentType: 'application/json',
-        body: JSON.stringify({ error: 'USER_INTERACTIVE_LIMIT' }),
-      });
-    });
+    if (typeof page.routeWebSocket === 'function') {
+      await page.routeWebSocket(
+        `**/api/interactive/threads/${threadId}/stream*`,
+        (ws) => {
+          ws.close();
+        },
+      );
+    }
+
+    await page.route(
+      `**/api/harness/threads/${threadId}/commands`,
+      async (route) => {
+        await route.fulfill({
+          status: 429,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'USER_INTERACTIVE_LIMIT' }),
+        });
+      },
+    );
 
     await loginAsPersona('ba');
     await page.goto(`/backlog/interview/${interviewId}`);
-    await page.getByTestId('interview-chat-composer').fill('Third turn');
-    await page.getByTestId('interview-chat-composer').press('Enter');
+    await page.getByTestId('interview-message-input').fill('Third turn');
+    await page.getByTestId('interview-message-input').press('Enter');
 
     await expect(
-      page.getByText(
-        'You already have two active AI turns. Finish or stop one before starting another.',
-      ),
-    ).toBeVisible({ timeout: 10_000 });
+      page.getByTestId('interview-repo-not-ready'),
+    ).toContainText(
+      'You already have as many AI turns running or waiting as allowed. Finish or stop one before starting another.',
+      { timeout: 10_000 },
+    );
   });
 });

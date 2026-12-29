@@ -1,5 +1,11 @@
 import { Readable } from 'stream';
 import * as azdev from 'azure-devops-node-api';
+import {
+  adoAuthMode,
+  adoAuthorizationHeader,
+  adoAuthorizationHeaderIfConfigured,
+} from './adoAuthProvider';
+import { adoConnection } from './adoConnection';
 import { WorkItemErrorPolicy, WorkItemExpand } from 'azure-devops-node-api/interfaces/WorkItemTrackingInterfaces';
 import {
   GitVersionType,
@@ -69,6 +75,35 @@ const MAX_TEST_PLANS = 200;
 export const MAX_SUITE_CASE_INDEX_ENTRIES = 5_000;
 const SUITE_CASE_INDEX_CONCURRENCY = 8;
 const TESTED_BY_FORWARD = 'Microsoft.VSTS.Common.TestedBy-Forward';
+
+const WORK_ITEM_STATE_TYPES = [
+  'Epic',
+  'Feature',
+  'Product Backlog Item',
+  'Technical Backlog Item',
+  'Bug',
+  'Production Issue',
+] as const;
+const WORK_ITEM_STATES_CACHE_TTL_MS = 10 * 60 * 1000;
+const workItemStatesCache = new Map<
+  string,
+  { expiresAt: number; statesByType: Record<string, string[]> }
+>();
+const workItemStatesInFlight = new Map<string, Promise<Record<string, string[]>>>();
+
+/** Clears the per-project allowed-states cache. Used by tests. */
+export function resetWorkItemStatesCache(): void {
+  workItemStatesCache.clear();
+  workItemStatesInFlight.clear();
+}
+
+function cloneWorkItemStates(
+  statesByType: Record<string, string[]>,
+): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(statesByType).map(([workItemType, states]) => [workItemType, [...states]]),
+  );
+}
 
 function decodeEntities(text: string): string {
   return text
@@ -184,7 +219,8 @@ export function placeableSuitePaths(suites: TestSuite[]): QaAdoTestSuiteOption[]
 }
 
 export class AzureDevOpsService {
-  private connection: azdev.WebApi;
+  private connectionOptions: { bearerToken?: string; socketTimeout: number };
+  private perUserClient: azdev.WebApi | null = null;
   private organization: string;
   private project: string;
   private areaPath: string;
@@ -207,27 +243,36 @@ export class AzureDevOpsService {
     }
 
     this.organization = orgUrl;
-    // When a per-user bearer token is supplied, authenticate as the logged-in
-    // Azure AD user so ADO CreatedBy/ChangedBy reflect that person. Otherwise fall
-    // back to the shared service PAT (reads, background jobs, local dev).
-    let authHandler;
-    if (opts?.bearerToken) {
-      authHandler = azdev.getBearerHandler(opts.bearerToken);
-    } else {
-      if (!pat) {
-        throw new Error(
-          'Missing required environment variables: ADO_ORG and ADO_PAT must be provided'
-        );
-      }
-      authHandler = azdev.getPersonalAccessTokenHandler(pat);
+    // In PAT mode with no per-user token, a missing PAT is a configuration error,
+    // so fail here rather than on the first call. Entra modes resolve their token per call.
+    if (!opts?.bearerToken && adoAuthMode() === 'pat' && !pat) {
+      throw new Error(
+        'Missing required environment variables: ADO_ORG and ADO_PAT must be provided'
+      );
     }
     // Revision queries need a long socket timeout (the client default is 30s).
     // Callers that must answer quickly, such as the App Service health probe,
     // pass a shorter socketTimeout so a stalled ADO call cannot hold the request.
-    const options = {
+    // When a per-user bearer token is supplied, ADO CreatedBy/ChangedBy reflect that user.
+    this.connectionOptions = {
+      bearerToken: opts?.bearerToken,
       socketTimeout: opts?.socketTimeout ?? 120_000,
     };
-    this.connection = new azdev.WebApi(orgUrl, authHandler, options);
+  }
+
+  /**
+   * Returns a WebApi client that reuses VsoClient's resource-location cache.
+   * Per-user bearer tokens are cached on this instance for the lifetime of the request;
+   * server credentials are cached in `adoConnection` and rotate automatically on Entra refresh.
+   */
+  private async api(): Promise<azdev.WebApi> {
+    if (this.connectionOptions.bearerToken) {
+      if (!this.perUserClient) {
+        this.perUserClient = await adoConnection(this.organization, this.connectionOptions);
+      }
+      return this.perUserClient;
+    }
+    return adoConnection(this.organization, this.connectionOptions);
   }
 
   private async getWorkItemsInBatches(
@@ -273,7 +318,7 @@ export class AzureDevOpsService {
 
   /** Returns all ADO projects in the organization that the PAT has access to. */
   async getProjects(): Promise<{ id: string; name: string; description: string }[]> {
-    const coreApi = await this.connection.getCoreApi();
+    const coreApi = await (await this.api()).getCoreApi();
     const projects = await coreApi.getProjects();
     return (projects || []).map((p) => ({
       id: p.id || '',
@@ -285,7 +330,7 @@ export class AzureDevOpsService {
   /** Returns all teams for a given ADO project. */
   async getProjectTeams(project: string): Promise<{ id: string; name: string }[]> {
     if (!project) throw new Error('project is required');
-    const coreApi = await this.connection.getCoreApi();
+    const coreApi = await (await this.api()).getCoreApi();
     const teams = await coreApi.getTeams(project);
     return (teams || []).map((t) => ({
       id: t.id || '',
@@ -297,12 +342,11 @@ export class AzureDevOpsService {
   async getAreaPaths(project: string): Promise<string[]> {
     if (!project) throw new Error('project is required');
     const orgUrl = this.organization.replace(/\/$/, '');
-    const pat = process.env.ADO_PAT || '';
-    const token = Buffer.from(`:${pat}`).toString('base64');
+    const authorization = await adoAuthorizationHeader();
     const url = `${orgUrl}/${encodeURIComponent(project)}/_apis/wit/classificationnodes/areas?$depth=10&api-version=7.1`;
 
     const res = await fetch(url, {
-      headers: { Authorization: `Basic ${token}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: authorization, 'Content-Type': 'application/json' },
     });
     if (!res.ok) throw new Error(`ADO area paths returned ${res.status}`);
     const data = await res.json() as { name?: string; children?: unknown[] };
@@ -344,7 +388,7 @@ export class AzureDevOpsService {
     }>;
   }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const queryResult = await witApi.queryByWiql(
         { query: params.wiql },
         { project: this.project },
@@ -406,7 +450,7 @@ export class AzureDevOpsService {
     targetId: number;
   }>> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const result = await witApi.queryByWiql({ query: wiql }, { project: this.project });
       return (result.workItemRelations ?? [])
         .filter((relation) =>
@@ -432,7 +476,7 @@ export class AzureDevOpsService {
     fields: Record<string, any>;
   }>> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const revisions = await witApi.getRevisions(workItemId, undefined, undefined, undefined, this.project);
       if (!revisions || revisions.length === 0) return [];
 
@@ -458,11 +502,17 @@ export class AzureDevOpsService {
    * No area-path and no due-date filter — those belong to the calendar query.
    */
   async listProjectBacklogWorkItems(): Promise<{
-    items: Array<{ id: number; title: string; state: string; workItemType: string }>;
+    items: Array<{
+      id: number;
+      title: string;
+      state: string;
+      workItemType: string;
+      assignedTo: string | null;
+    }>;
     truncated: boolean;
   }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const project = this.project.replace(/'/g, "''");
       const wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${project}' AND ([System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue') ORDER BY [System.ChangedDate] DESC`;
       const top = 20_000;
@@ -485,6 +535,7 @@ export class AzureDevOpsService {
         'System.Title',
         'System.State',
         'System.WorkItemType',
+        'System.AssignedTo',
       ]);
 
       return {
@@ -496,14 +547,73 @@ export class AzureDevOpsService {
             title: String(wi.fields?.['System.Title'] ?? ''),
             state: String(wi.fields?.['System.State'] ?? ''),
             workItemType: String(wi.fields?.['System.WorkItemType'] ?? ''),
+            assignedTo: wi.fields?.['System.AssignedTo']?.displayName ?? null,
           })),
       };
     });
   }
 
+  /**
+   * Allowed states for each QA Lab work item type in this project, read live
+   * from Azure DevOps. A type the project does not define (404) is skipped.
+   * Results are cached per project for 10 minutes; failures are not cached.
+   * Concurrent first requests for one project share a single lookup.
+   */
+  async listProjectWorkItemStates(): Promise<Record<string, string[]>> {
+    const cached = workItemStatesCache.get(this.project);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cloneWorkItemStates(cached.statesByType);
+    }
+    const pending = workItemStatesInFlight.get(this.project);
+    if (pending) {
+      return pending.then(cloneWorkItemStates);
+    }
+    const promise = retryWithBackoff(async () => {
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
+      const entries = await Promise.all(
+        WORK_ITEM_STATE_TYPES.map(async (workItemType) => {
+          try {
+            const states = await witApi.getWorkItemTypeStates(this.project, workItemType);
+            const names = (states ?? [])
+              .map((state) => state?.name)
+              .filter((name): name is string => typeof name === 'string' && name.length > 0);
+            return [workItemType, [...new Set(names)]] as const;
+          } catch (error: unknown) {
+            const status =
+              (error as { statusCode?: number; status?: number } | null)?.statusCode ??
+              (error as { status?: number } | null)?.status;
+            if (status === 404) {
+              return null;
+            }
+            throw error;
+          }
+        }),
+      );
+      const statesByType: Record<string, string[]> = {};
+      for (const entry of entries) {
+        if (entry) {
+          statesByType[entry[0]] = [...entry[1]];
+        }
+      }
+      workItemStatesCache.set(this.project, {
+        expiresAt: Date.now() + WORK_ITEM_STATES_CACHE_TTL_MS,
+        statesByType,
+      });
+      return statesByType;
+    });
+    workItemStatesInFlight.set(this.project, promise);
+    try {
+      return cloneWorkItemStates(await promise);
+    } finally {
+      if (workItemStatesInFlight.get(this.project) === promise) {
+        workItemStatesInFlight.delete(this.project);
+      }
+    }
+  }
+
   async getWorkItems(from?: string, to?: string): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Build WIQL query to include Product Backlog Items, Technical Backlog Items, Epics, Features, and Bugs
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Epic' OR [System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue')`;
@@ -634,7 +744,7 @@ export class AzureDevOpsService {
   async getWorkItemsByIds(ids: number[]): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
       if (ids.length === 0) return [];
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const fields = [
         'System.Id', 'System.Title', 'System.State', 'System.AssignedTo',
         'System.WorkItemType', 'System.ChangedDate', 'System.CreatedDate',
@@ -684,7 +794,7 @@ export class AzureDevOpsService {
     rootId: number,
   ): Promise<import('../../shared/types/qaLab').QaAdoGenerationContext | null> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const wiql = `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${rootId}) AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (Recursive)`;
       const queryResult = await witApi.queryByWiql(
         { query: wiql },
@@ -753,7 +863,7 @@ export class AzureDevOpsService {
   async getWorkItemHierarchy(rootId: number): Promise<import('../../shared/types/calendarWorkItemAssistant').WorkItemHierarchyNode[]> {
     return retryWithBackoff(async () => {
       const { DESCRIPTION_SUPPORTED_TYPES, ACCEPTANCE_CRITERIA_SUPPORTED_TYPES } = await import('../../shared/types/calendarWorkItemAssistant');
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Recursive WIQL: all descendants (including root at depth 0)
       const wiql = `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${rootId}) AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (Recursive)`;
@@ -830,7 +940,7 @@ export class AzureDevOpsService {
   }>> {
     return retryWithBackoff(async () => {
       if (ids.length === 0) return [];
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const fields = [
         'System.Id', 'System.Rev', 'System.State', 'System.WorkItemType',
         'System.ChangedDate', 'System.Description',
@@ -865,7 +975,7 @@ export class AzureDevOpsService {
     historyMessage: string,
   ): Promise<{ newRev: number }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const patch: any[] = [];
 
@@ -908,7 +1018,7 @@ export class AzureDevOpsService {
 
   async calculateCycleTime(workItemId: number): Promise<CycleTimeData | undefined> {
     try {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       
       // Get all revisions to track state changes
       const revisions = await witApi.getRevisions(workItemId, undefined, undefined, undefined, this.project);
@@ -983,7 +1093,7 @@ export class AzureDevOpsService {
 
   async updateDueDate(id: number, dueDate: string | null, reason?: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const patchDocument: any[] = [];
 
@@ -1024,7 +1134,7 @@ export class AzureDevOpsService {
 
   async updateWorkItemField(id: number, field: string, value: any): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Map friendly field names to Azure DevOps field names
       const fieldMap: Record<string, string> = {
@@ -1078,7 +1188,7 @@ export class AzureDevOpsService {
    */
   async addWorkItemComment(workItemId: number, text: string): Promise<{ id: number }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const comment = await witApi.addComment(
         { text } as any,
         this.project,
@@ -1091,7 +1201,7 @@ export class AzureDevOpsService {
   /** The identity that created a work item, to mention in a comment. */
   async getWorkItemCreatorIdentity(id: number): Promise<{ id: string; displayName: string } | null> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const workItem = await witApi.getWorkItem(id, ['System.CreatedBy'], undefined, undefined, this.project);
       const createdBy = workItem?.fields?.['System.CreatedBy'] as { id?: string; displayName?: string } | undefined;
       return createdBy?.id && createdBy.displayName ? { id: createdBy.id, displayName: createdBy.displayName } : null;
@@ -1108,18 +1218,18 @@ export class AzureDevOpsService {
     const wanted = trimmed.toLowerCase();
     // Azure DevOps names a project group "[Project]\Group Name"; people type the part after it.
     const bareName = (displayName: string) => displayName.trim().replace(/^\[[^\]]*\]\\/, '');
-    const coreApi = await this.connection.getCoreApi();
+    const coreApi = await (await this.api()).getCoreApi();
     const teams = await coreApi.getTeams(this.project, undefined, 1000);
     const team = (teams ?? []).find((item) => item.name?.trim().toLowerCase() === wanted);
     if (team?.id && team.name) return { id: team.id, displayName: team.name };
 
-    const pat = process.env.ADO_PAT;
-    if (!pat) return null;
+    const authorization = await adoAuthorizationHeaderIfConfigured();
+    if (!authorization) return null;
     const org = this.organization.replace(/\/$/, '');
     const response = await fetch(`${org}/_apis/IdentityPicker/Identities?api-version=5.0-preview.1`, {
       method: 'POST',
       headers: {
-        Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+        Authorization: authorization,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -1147,7 +1257,7 @@ export class AzureDevOpsService {
    */
   async addTagToWorkItem(id: number, tag: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const workItem = await witApi.getWorkItem(id, ['System.Tags'], undefined, undefined, this.project);
       const existing: string = workItem.fields?.['System.Tags'] ?? '';
       const currentTags = existing.split(';').map(t => t.trim()).filter(Boolean);
@@ -1160,7 +1270,7 @@ export class AzureDevOpsService {
   /** Remove a tag from System.Tags. No-ops if the tag is absent. Case-insensitive match. */
   async removeTagFromWorkItem(id: number, tag: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const workItem = await witApi.getWorkItem(id, ['System.Tags'], undefined, undefined, this.project);
       const existing: string = workItem.fields?.['System.Tags'] ?? '';
       const currentTags = existing.split(';').map(t => t.trim()).filter(Boolean);
@@ -1172,7 +1282,7 @@ export class AzureDevOpsService {
 
   async healthCheck(): Promise<boolean> {
     try {
-      const coreApi = await this.connection.getCoreApi();
+      const coreApi = await (await this.api()).getCoreApi();
       await coreApi.getProject(this.project);
       return true;
     } catch (error) {
@@ -1208,7 +1318,7 @@ export class AzureDevOpsService {
 
   async getDueDateChangeHistory(workItemIds: number[]): Promise<DueDateChange[]> {
     try {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const allChanges: DueDateChange[] = [];
 
       // Process items in batches to avoid overwhelming the API
@@ -1319,7 +1429,7 @@ export class AzureDevOpsService {
         developerFilter
       });
       
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       
       // Include all schedulable work item types that can have a due date.
       // NOTE: Do NOT add date filters to WIQL – ADO WIQL date literals are unreliable.
@@ -1426,7 +1536,7 @@ export class AzureDevOpsService {
 
   async getEpicChildren(epicId: number): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query for all work items that are descendants of this Epic (recursive query to get Features AND their PBIs)
       const wiql = `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${epicId}) AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (Recursive)`;
@@ -1535,7 +1645,7 @@ export class AzureDevOpsService {
 
   async getFeatureChildren(featureId: number): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query for all work items that are descendants of this Feature (recursive query to get PBIs/TBIs)
       const wiql = `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${featureId}) AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (Recursive)`;
@@ -1647,7 +1757,7 @@ export class AzureDevOpsService {
 
   async getTeamMembers(teamName: string): Promise<string[]> {
     try {
-      const coreApi = await this.connection.getCoreApi();
+      const coreApi = await (await this.api()).getCoreApi();
       
       // Get team members
       const teamMembers = await coreApi.getTeamMembersWithExtendedProperties(
@@ -1670,7 +1780,7 @@ export class AzureDevOpsService {
 
   async getTeamMembersWithEmails(teamName: string): Promise<Array<{ name: string; email: string }>> {
     try {
-      const coreApi = await this.connection.getCoreApi();
+      const coreApi = await (await this.api()).getCoreApi();
 
       const teamMembers = await coreApi.getTeamMembersWithExtendedProperties(
         this.project,
@@ -1691,6 +1801,28 @@ export class AzureDevOpsService {
   }
 
   /**
+   * People who can be assigned a work item in this project: the members of every
+   * team, once each, sorted by name. A team that cannot be read is skipped.
+   */
+  async listProjectAssignableUsers(): Promise<Array<{ name: string; email: string }>> {
+    const teams = await this.getProjectTeams(this.project);
+    const byEmail = new Map<string, { name: string; email: string }>();
+    const memberLists = await Promise.all(
+      teams
+        .filter((team) => team.name)
+        .map((team) => this.getTeamMembersWithEmails(team.name)),
+    );
+    for (const members of memberLists) {
+      for (const member of members) {
+        if (member.email && !byEmail.has(member.email)) {
+          byEmail.set(member.email, member);
+        }
+      }
+    }
+    return Array.from(byEmail.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
    * Analyzes work item history to determine if developers hit their due dates.
    * Criteria: 
    * - Hit = Work item transitions from "In Progress" to completion state on or before the due date without any due date changes
@@ -1698,7 +1830,7 @@ export class AzureDevOpsService {
    */
   async getDueDateHitRate(from?: string, to?: string, developerFilter?: string): Promise<DueDateHitRateStats[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Build WIQL query to get PBIs, Technical Backlog Items, and Bugs with due dates
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue') AND [Microsoft.VSTS.Scheduling.DueDate] <> ''`;
@@ -2026,7 +2158,7 @@ export class AzureDevOpsService {
 
   async getWorkItemRelations(workItemId: number): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Get the work item with relations - must explicitly expand relations
       const workItem = await witApi.getWorkItem(
@@ -2157,7 +2289,7 @@ export class AzureDevOpsService {
     reason: string | null;
   }>> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       
       // Get all revisions of the work item
       const revisions = await witApi.getRevisions(workItemId);
@@ -2219,7 +2351,7 @@ export class AzureDevOpsService {
 
   async getWorkItemComments(workItemId: number): Promise<string> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       
       try {
         // Get comments for the work item
@@ -2269,7 +2401,7 @@ export class AzureDevOpsService {
     version?: number;
   }>> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const commentsResult = await witApi.getComments(this.project, workItemId);
       const comments = commentsResult?.comments ?? [];
       if (!comments.length) return [];
@@ -2303,7 +2435,7 @@ export class AzureDevOpsService {
     comments: Array<{ createdBy?: string; createdDate?: string; text: string }>;
   } | null> {
     const item = await retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       return witApi.getWorkItem(workItemId, undefined, undefined, WorkItemExpand.Relations, this.project);
     });
     if (!item?.id || !item.fields) return null;
@@ -2365,7 +2497,7 @@ export class AzureDevOpsService {
   async getReleaseVersions(): Promise<string[]> {
     return retryWithBackoff(async () => {
       try {
-        const witApi = await this.connection.getWorkItemTrackingApi();
+        const witApi = await (await this.api()).getWorkItemTrackingApi();
 
         // Query all Features and Epics to extract release tags
         let wiql = `SELECT [System.Id], [System.Tags] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Epic')`;
@@ -2439,7 +2571,7 @@ export class AzureDevOpsService {
    */
   async getWorkItemsByRelease(releaseVersion: string): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query Features and Epics with the release tag
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND ([System.WorkItemType] = 'Feature' OR [System.WorkItemType] = 'Epic') AND [System.Tags] CONTAINS 'Release:${releaseVersion}'`;
@@ -2566,7 +2698,7 @@ export class AzureDevOpsService {
    */
   async getReleaseEpicById(epicId: number): Promise<{ id: number; title: string; state: string; tags: string } | null> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const wi = await witApi.getWorkItem(
         epicId,
         ['System.Title', 'System.State', 'System.Tags'],
@@ -2590,7 +2722,7 @@ export class AzureDevOpsService {
    */
   async findWorkItemsWithReleaseTag(releaseVersion: string): Promise<number[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.Tags] CONTAINS 'Release:${releaseVersion}'`;
       if (this.areaPath) {
         wiql += ` AND [System.AreaPath] = '${this.areaPath}'`;
@@ -2606,7 +2738,7 @@ export class AzureDevOpsService {
    */
   async renameReleaseTagOnWorkItem(workItemId: number, oldVersion: string, newVersion: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const wi = await witApi.getWorkItem(workItemId, ['System.Tags'], undefined, undefined, this.project);
       const currentTags = (wi?.fields?.['System.Tags'] as string) || '';
 
@@ -2636,7 +2768,7 @@ export class AzureDevOpsService {
    */
   async releaseNameExists(name: string, excludeEpicId: number): Promise<boolean> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const escapedName = name.replace(/'/g, "''");
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.WorkItemType] = 'Epic' AND [System.Tags] CONTAINS 'ReleaseVersion' AND [System.Title] = '${escapedName}'`;
       if (this.areaPath) {
@@ -2653,7 +2785,7 @@ export class AzureDevOpsService {
    */
   async addReleaseTag(workItemId: number, releaseVersion: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Get current tags
       const workItem = await witApi.getWorkItem(workItemId, ['System.Tags'], undefined, undefined, this.project);
@@ -2691,7 +2823,7 @@ export class AzureDevOpsService {
    */
   async removeReleaseTag(workItemId: number, releaseVersion: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Get current tags
       const workItem = await witApi.getWorkItem(workItemId, ['System.Tags'], undefined, undefined, this.project);
@@ -2725,7 +2857,7 @@ export class AzureDevOpsService {
    */
   async createReleaseEpic(releaseVersion: string, startDate?: string, targetDate?: string, description?: string): Promise<number> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const patchDocument: any[] = [
         {
@@ -3092,7 +3224,7 @@ export class AzureDevOpsService {
       const empty = Object.fromEntries(ids.map((id) => [id, [] as WorkItem[]]));
       if (ids.length === 0) return empty;
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const links = await this.queryLinkTargets(
         witApi,
         ids,
@@ -3157,7 +3289,7 @@ export class AzureDevOpsService {
    */
   async getReleaseEpics(): Promise<any[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query all Epics with ReleaseVersion tag
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.WorkItemType] = 'Epic' AND [System.Tags] CONTAINS 'ReleaseVersion'`;
@@ -3341,7 +3473,7 @@ export class AzureDevOpsService {
    */
   async updateReleaseEpic(epicId: number, title?: string, startDate?: string, targetDate?: string, description?: string, status?: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const patchDocument: any[] = [];
 
@@ -3412,7 +3544,7 @@ export class AzureDevOpsService {
    */
   async searchWorkItems(query: string, typeFilter?: string): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const hasTypeFilter = !!typeFilter && typeFilter !== 'All';
       const defaultTypes = ['Epic', 'Feature', 'Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue'];
       const fields = [
@@ -3497,7 +3629,7 @@ export class AzureDevOpsService {
    */
   async getReleaseEpicChildren(epicId: number): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query for only DIRECT children of this Epic (non-recursive)
       const wiql = `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${epicId}) AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (MustContain)`;
@@ -3602,7 +3734,7 @@ export class AzureDevOpsService {
    */
   async getParentReleaseEpic(workItemId: number): Promise<{id: number; title: string; version: string} | null> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       console.log(`[getParentReleaseEpic] Fetching parent release epic for work item ${workItemId}`);
 
@@ -3696,7 +3828,7 @@ export class AzureDevOpsService {
    */
   async linkWorkItemsToRelease(epicId: number, workItemIds: number[]): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       for (const workItemId of workItemIds) {
         const patchDocument = [
@@ -3730,7 +3862,7 @@ export class AzureDevOpsService {
    */
   async linkWorkItemsToEpic(epicId: number, workItemIds: number[]): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       for (const workItemId of workItemIds) {
         const patchDocument = [
@@ -3762,7 +3894,7 @@ export class AzureDevOpsService {
    */
   async getRelatedItems(epicId: number): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Get the epic with all its relations
       const epic = await witApi.getWorkItem(
@@ -3887,7 +4019,7 @@ export class AzureDevOpsService {
   } | null> {
     return retryWithBackoff(
       async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const epic = await witApi.getWorkItem(
         epicId,
@@ -4127,7 +4259,7 @@ export class AzureDevOpsService {
    */
   async getRelatedItemsCycleTime(epicId: number): Promise<RelatedItemsCycleTimeResponse> {
     const related = await this.getRelatedItems(epicId);
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
 
     const readItem = async (wi: WorkItem): Promise<RelatedItemCycleTime> => {
       const base = {
@@ -4184,7 +4316,7 @@ export class AzureDevOpsService {
     console.log(`[unlinkWorkItemsFromRelease] STARTING - Epic: ${epicId}, Work Items: ${workItemIds}`);
     return retryWithBackoff(async () => {
       console.log(`[unlinkWorkItemsFromRelease] Inside retryWithBackoff`);
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       console.log(`[unlinkWorkItemsFromRelease] Got work item tracking API`);
 
       for (const workItemId of workItemIds) {
@@ -4262,7 +4394,7 @@ export class AzureDevOpsService {
    */
   async unlinkWorkItemsFromEpic(epicId: number, workItemIds: number[]): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // First, get the epic to find the relation indices
       const epicWorkItem = await witApi.getWorkItem(epicId, undefined, undefined, undefined, this.project);
@@ -4310,7 +4442,7 @@ export class AzureDevOpsService {
   async deleteWorkItem(workItemId: number): Promise<void> {
     return retryWithBackoff(async () => {
       try {
-        const witApi = await this.connection.getWorkItemTrackingApi();
+        const witApi = await (await this.api()).getWorkItemTrackingApi();
         
         console.log(`[deleteWorkItem] Deleting work item ${workItemId}`);
         
@@ -4336,7 +4468,7 @@ export class AzureDevOpsService {
         developerFilter
       });
 
-      const gitApi = await this.connection.getGitApi();
+      const gitApi = await (await this.api()).getGitApi();
 
       // When an area path is selected, preload all work item IDs under that path with a
       // single WIQL query. This set is used to filter PRs to only those linked to work
@@ -4344,7 +4476,7 @@ export class AzureDevOpsService {
       let areaPathWorkItemIds: Set<number> | null = null;
       if (this.areaPath) {
         try {
-          const witApi = await this.connection.getWorkItemTrackingApi();
+          const witApi = await (await this.api()).getWorkItemTrackingApi();
           const wiql = `SELECT [System.Id] FROM WorkItems `
             + `WHERE [System.TeamProject] = '${this.project}' `
             + `AND [System.AreaPath] UNDER '${this.areaPath}'`;
@@ -4513,13 +4645,13 @@ export class AzureDevOpsService {
         developerFilter
       });
 
-      const gitApi = await this.connection.getGitApi();
+      const gitApi = await (await this.api()).getGitApi();
 
       // Preload work item IDs under the area path so we can filter PRs by team
       let areaPathWorkItemIds: Set<number> | null = null;
       if (this.areaPath) {
         try {
-          const witApi = await this.connection.getWorkItemTrackingApi();
+          const witApi = await (await this.api()).getWorkItemTrackingApi();
           const wiql = `SELECT [System.Id] FROM WorkItems `
             + `WHERE [System.TeamProject] = '${this.project}' `
             + `AND [System.AreaPath] UNDER '${this.areaPath}'`;
@@ -4693,7 +4825,7 @@ export class AzureDevOpsService {
     repositoryName: string;
   } | null> {
     try {
-      const gitApi = await this.connection.getGitApi();
+      const gitApi = await (await this.api()).getGitApi();
       const pr = await gitApi.getPullRequestById(prId, this.project);
       if (!pr?.pullRequestId) return null;
       const displayName = pr.createdBy?.displayName;
@@ -4724,7 +4856,7 @@ export class AzureDevOpsService {
         developerFilter
       });
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Query for PBIs that moved to Done or Ready for Release within the timeframe
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}' AND [System.WorkItemType] = 'Product Backlog Item'`;
@@ -4973,7 +5105,7 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getInProgressTimeStats START ===', { from, to, developerFilter });
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND [System.WorkItemType] IN ('Technical Backlog Item')`;
@@ -5116,7 +5248,7 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getQACycleTimeStats START ===', { from, to, qaFilter });
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
@@ -5242,7 +5374,7 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getUATCycleTimeStats START ===', { from, to, assigneeFilter });
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND [System.WorkItemType] IN ('Product Backlog Item', 'Technical Backlog Item', 'Bug', 'Production Issue')`;
@@ -5359,7 +5491,7 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getUATSittingStats START ===');
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Only items currently in UAT - Ready For Test
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
@@ -5452,7 +5584,7 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getAIWorkItemHealthMetrics START ===', { from, to });
 
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND ([System.WorkItemType] = 'Product Backlog Item' OR [System.WorkItemType] = 'Technical Backlog Item' OR [System.WorkItemType] = 'Bug' OR [System.WorkItemType] = 'Production Issue')`;
@@ -5723,7 +5855,7 @@ export class AzureDevOpsService {
    */
   async getPrReviewTagTrendWorkItems(from: string, to: string): Promise<WorkItem[]> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       let wiql = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '${this.project}'`;
       wiql += ` AND ([System.Tags] CONTAINS 'pr-reviewed' OR [System.Tags] CONTAINS 'pr-review-skipped')`;
@@ -5790,7 +5922,7 @@ export class AzureDevOpsService {
     teamMembers: string[] = [],
   ): Promise<AiCodeWorkItemAdoptionSummary> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Population mirrors the saved ADO query used for the 259 denominator:
       //   - WorkItemType NOT IN ('Epic', 'Feature', 'Task', 'Bug') → PBI + TBI only
@@ -5890,8 +6022,8 @@ export class AzureDevOpsService {
     try {
       console.log('=== AzureDevOpsService.getDesignDocKickoffStats START ===', { from, to, developerFilter });
 
-      const gitApi = await this.connection.getGitApi();
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const gitApi = await (await this.api()).getGitApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const streamToString = (stream: NodeJS.ReadableStream): Promise<string> =>
         new Promise((resolve, reject) => {
@@ -6156,7 +6288,7 @@ export class AzureDevOpsService {
     const rootPaths = rootPathsRaw.split(',').map(p => p.trim()).filter(Boolean);
     const orgUrl = this.organization.replace(/\/$/, '');
     const project = this.project;
-    const auth = `Basic ${Buffer.from(':' + process.env.ADO_PAT).toString('base64')}`;
+    const auth = await adoAuthorizationHeader();
 
     const baseWikiUrl = `${orgUrl}/${encodeURIComponent(project)}/_apis/wiki/wikis/${encodeURIComponent(wikiId)}/pages`;
 
@@ -6303,7 +6435,7 @@ export class AzureDevOpsService {
     const wikiId = process.env.ADO_WIKI_ID || 'MaxView.wiki';
     const orgUrl = this.organization.replace(/\/$/, '');
     const project = this.project;
-    const auth = `Basic ${Buffer.from(':' + process.env.ADO_PAT).toString('base64')}`;
+    const auth = await adoAuthorizationHeader();
     const baseWikiUrl = `${orgUrl}/${encodeURIComponent(project)}/_apis/wiki/wikis/${encodeURIComponent(wikiId)}/pages`;
 
     // Step 1: GET current content + ETag
@@ -6378,7 +6510,7 @@ export class AzureDevOpsService {
    */
   async appendFigmaLinkToDescription(workItemId: number, figmaUrl: string): Promise<void> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const workItem = await witApi.getWorkItem(workItemId, ['System.Description'], undefined, undefined, this.project);
       const currentDesc: string = workItem.fields?.['System.Description'] ?? '';
       if (currentDesc.includes(figmaUrl)) return;
@@ -6404,7 +6536,7 @@ export class AzureDevOpsService {
     parentEpicAdoId?: number
   ): Promise<{ featureAdoId: number; featureAdoUrl: string; pbiMap: Record<string, number> }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const esc = (s: string) =>
         s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -6516,10 +6648,12 @@ export class AzureDevOpsService {
   async createBacklogItemsInADO(
     epic: { id: string; title: string; description?: string; priority?: string; tags?: string[] },
     acceptedFeatures: Array<{ id: string; title: string; description?: string; priority?: string; tags?: string[]; figmaUrl?: string }>,
-    acceptedPBIs: Array<{ id: string; parentId: string; title: string; description?: string; acceptanceCriteria?: string[]; figmaUrl?: string }>
+    acceptedPBIs: Array<{ id: string; parentId: string; title: string; description?: string; acceptanceCriteria?: string[]; figmaUrl?: string }>,
+    /** HTML appended to every created item's description, for example the Playbook provenance footer. */
+    footerHtml = ''
   ): Promise<{ epicAdoId: number; epicAdoUrl: string; featureMap: Record<string, number>; pbiMap: Record<string, number> }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       // Convert plain-text backlog descriptions to ADO-friendly HTML.
       // Handles: section headers ending with ':', bullet lists starting with '- ',
@@ -6573,16 +6707,16 @@ export class AzureDevOpsService {
         return html;
       };
 
-      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string): any[] => {
+      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string, footer = ''): any[] => {
         const fields: any[] = [
           { op: 'add', path: '/fields/System.Title', value: title },
         ];
-        if (description || figmaUrl) {
+        if (description || figmaUrl || footer) {
           const descHtml = description ? toHtml(description) : '';
           const figmaHtml = figmaUrl
             ? `<p><strong>Figma Design:</strong> <a href="${figmaUrl}" target="_blank">View in Figma ↗</a></p>`
             : '';
-          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml });
+          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml + footer });
         }
         if (priority) {
           const priorityMap: Record<string, number> = { Critical: 1, High: 2, Medium: 3, Low: 4 };
@@ -6611,7 +6745,7 @@ export class AzureDevOpsService {
       });
 
       // 1. Create the Epic
-      const epicFields = buildBaseFields(epic.title, epic.description, epic.priority, epic.tags);
+      const epicFields = buildBaseFields(epic.title, epic.description, epic.priority, epic.tags, undefined, footerHtml);
       const epicItem = await witApi.createWorkItem({}, epicFields, this.project, 'Epic');
       if (!epicItem?.id) throw new Error('Failed to create Epic in ADO');
       const epicAdoId = epicItem.id;
@@ -6623,7 +6757,7 @@ export class AzureDevOpsService {
       const featureMap: Record<string, number> = {};
       for (const feature of acceptedFeatures) {
         const featureFields = [
-          ...buildBaseFields(feature.title, feature.description, feature.priority, withApexOriginTag(feature.tags), feature.figmaUrl),
+          ...buildBaseFields(feature.title, feature.description, feature.priority, withApexOriginTag(feature.tags), feature.figmaUrl, footerHtml),
           buildParentRelation(epicAdoId),
         ];
         const featureItem = await witApi.createWorkItem({}, featureFields, this.project, 'Feature');
@@ -6652,7 +6786,7 @@ export class AzureDevOpsService {
             }).join('')}</ul>`
           : undefined;
         const pbiFields = [
-          ...buildBaseFields(pbi.title, pbi.description, undefined, undefined, pbi.figmaUrl),
+          ...buildBaseFields(pbi.title, pbi.description, undefined, undefined, pbi.figmaUrl, footerHtml),
           buildParentRelation(parentAdoId),
         ];
         if (acHtml) {
@@ -6679,7 +6813,7 @@ export class AzureDevOpsService {
     parentEpicAdoId?: number
   ): Promise<{ featureAdoId?: number; featureAdoUrl?: string; pbiAdoId: number; pbiAdoUrl: string }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
 
       const esc = (s: string) =>
         s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -6710,14 +6844,14 @@ export class AzureDevOpsService {
         return html;
       };
 
-      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string): any[] => {
+      const buildBaseFields = (title: string, description?: string, priority?: string, tags?: string[], figmaUrl?: string, footer = ''): any[] => {
         const fields: any[] = [{ op: 'add', path: '/fields/System.Title', value: title }];
-        if (description || figmaUrl) {
+        if (description || figmaUrl || footer) {
           const descHtml = description ? toHtml(description) : '';
           const figmaHtml = figmaUrl
             ? `<p><strong>Figma Design:</strong> <a href="${figmaUrl}" target="_blank">View in Figma ↗</a></p>`
             : '';
-          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml });
+          fields.push({ op: 'add', path: '/fields/System.Description', value: descHtml + figmaHtml + footer });
         }
         if (priority) {
           const priorityMap: Record<string, number> = { Critical: 1, High: 2, Medium: 3, Low: 4 };
@@ -6806,7 +6940,7 @@ export class AzureDevOpsService {
     assignedTo?: string;
   }): Promise<{ id: number; url: string }> {
     return retryWithBackoff(async () => {
-      const witApi = await this.connection.getWorkItemTrackingApi();
+      const witApi = await (await this.api()).getWorkItemTrackingApi();
       const orgUrl = this.organization.replace(/\/$/, '');
 
       const buildPatch = (includeAssignedTo: boolean): any[] => {
@@ -6916,7 +7050,7 @@ export class AzureDevOpsService {
    * Upload a text/binary attachment to ADO and return its URL.
    */
   async uploadAttachment(fileName: string, content: Buffer | string): Promise<{ url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const buffer = typeof content === 'string' ? Buffer.from(content, 'utf-8') : content;
     const stream = Readable.from(buffer);
     const result = await witApi.createAttachment(
@@ -6936,14 +7070,13 @@ export class AzureDevOpsService {
    * can treat a missing attachment as a graceful no-op.
    */
   async getAttachmentText(attachmentUrl: string): Promise<string> {
-    const pat = process.env.ADO_PAT || '';
-    const token = Buffer.from(`:${pat}`).toString('base64');
+    const authorization = await adoAuthorizationHeader();
     const url = attachmentUrl.includes('api-version')
       ? attachmentUrl
       : `${attachmentUrl}?api-version=7.1`;
     try {
       const res = await fetch(url, {
-        headers: { Authorization: `Basic ${token}` },
+        headers: { Authorization: authorization },
       });
       if (!res.ok) {
         console.warn(`[AzureDevOpsService] getAttachmentText: non-2xx ${res.status} for ${url}`);
@@ -6960,7 +7093,7 @@ export class AzureDevOpsService {
    * Attach an already-uploaded file URL to an ADO work item.
    */
   async addAttachmentToWorkItem(workItemId: number, attachmentUrl: string, comment: string): Promise<void> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const patch = [
       {
         op: 'add',
@@ -6981,7 +7114,7 @@ export class AzureDevOpsService {
   async addDependencyLinks(workItemId: number, predecessorIds: number[]): Promise<void> {
     if (predecessorIds.length === 0) return;
     const orgUrl = this.organization.replace(/\/$/, '');
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const patch = predecessorIds.map(predId => ({
       op: 'add',
       path: '/relations/-',
@@ -7010,7 +7143,7 @@ export class AzureDevOpsService {
     iterationPath?: string;
     tags?: string[];
   }): Promise<{ id: number; url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const areaPath = spec.areaPath ?? this.areaPath;
 
@@ -7096,7 +7229,7 @@ export class AzureDevOpsService {
     stepsHtml: string;
     testedById?: number;
   }): Promise<{ id: number; url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const patch: any[] = [
       { op: 'add', path: '/fields/System.Title', value: spec.title },
@@ -7131,7 +7264,7 @@ export class AzureDevOpsService {
    * suites are left out because their cases come from a query.
    */
   async listStaticTestPlanSuites(): Promise<QaAdoTestPlanOption[]> {
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const plans: Array<{ id: number; name: string }> = [];
     let planToken: string | undefined;
     do {
@@ -7161,7 +7294,7 @@ export class AzureDevOpsService {
    * iteration most active plans in the project use.
    */
   async createTestPlan(name: string): Promise<{ id: number; rootSuiteId: number }> {
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const counts = new Map<string, number>();
     let token: string | undefined;
     do {
@@ -7190,7 +7323,7 @@ export class AzureDevOpsService {
     parentSuiteId: number,
     spec: { name: string; requirementId?: number },
   ): Promise<number> {
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const created = await testPlanApi.createTestSuite({
       name: spec.name,
       parentSuite: { id: parentSuiteId, name: '' },
@@ -7203,7 +7336,7 @@ export class AzureDevOpsService {
   }
 
   async addTestCasesToSuite(planId: number, suiteId: number, testCaseIds: number[]): Promise<void> {
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     await testPlanApi.addTestCasesToSuite(
       testCaseIds.map((id) => ({ workItem: { id } })),
       this.project,
@@ -7216,7 +7349,7 @@ export class AzureDevOpsService {
   async listLinkedTestCases(workItemIds: number[]): Promise<Map<number, QaAdoExistingTestCase[]>> {
     const result = new Map<number, QaAdoExistingTestCase[]>();
     if (workItemIds.length === 0) return result;
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const linkedByOwner = new Map<number, number[]>();
     for (let i = 0; i < workItemIds.length; i += this.WORK_ITEM_BATCH_SIZE) {
       const batch = workItemIds.slice(i, i + this.WORK_ITEM_BATCH_SIZE);
@@ -7247,7 +7380,7 @@ export class AzureDevOpsService {
   /** Title, state, and steps of Test Cases; ids that are missing or not Test Cases are left out. */
   async getTestCasesById(ids: number[]): Promise<QaAdoExistingTestCase[]> {
     if (ids.length === 0) return [];
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const cases: QaAdoExistingTestCase[] = [];
     for (let i = 0; i < ids.length; i += this.WORK_ITEM_BATCH_SIZE) {
@@ -7281,8 +7414,8 @@ export class AzureDevOpsService {
     testCaseId: number,
     preferred?: { planId: number; suiteId: number },
   ): Promise<QaLabRunTarget | null> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const [item] = await retryWithBackoff(() => witApi.getWorkItems(
       [testCaseId],
@@ -7310,7 +7443,7 @@ export class AzureDevOpsService {
 
   /** Uploads a file to the work item attachment store. */
   async uploadWorkItemAttachment(fileName: string, content: Buffer): Promise<{ id: string; url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const created = await witApi.createAttachment(null, Readable.from(content), fileName, undefined, this.project);
     if (!created?.id || !created.url) throw new Error(`Failed to upload "${fileName}"`);
     return { id: created.id, url: created.url };
@@ -7332,8 +7465,8 @@ export class AzureDevOpsService {
     attachments: Array<{ fileName: string; content: Buffer; stepId?: number }>;
     bugIds: number[];
   }): Promise<{ runId: number; resultId: number; runUrl: string }> {
-    const testPlanApi = await this.connection.getTestPlanApi();
-    const testApi = await this.connection.getTestApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
+    const testApi = await (await this.api()).getTestApi();
     const orgUrl = this.organization.replace(/\/$/, '');
 
     const points = await testPlanApi.getPointsList(this.project, spec.planId, spec.suiteId, undefined, String(spec.testCaseId));
@@ -7398,7 +7531,7 @@ export class AzureDevOpsService {
 
   /** Adds the Test Result link Azure DevOps shows on a Bug filed from a run. */
   async linkBugToTestResult(bugId: number, runId: number, resultId: number): Promise<void> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     await witApi.updateWorkItem({}, [{
       op: 'add',
       path: '/relations/-',
@@ -7412,7 +7545,7 @@ export class AzureDevOpsService {
 
   /** Adds the Tested By link from a Bug to the Test Case it was found with. */
   async linkBugToTestCase(bugId: number, testCaseId: number): Promise<void> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     await witApi.updateWorkItem({}, [{
       op: 'add',
@@ -7431,9 +7564,11 @@ export class AzureDevOpsService {
     parentId: number;
     testCaseId?: number;
     areaPath: string;
+    /** Email (unique name) of the person to assign the Bug to. */
+    assignedTo?: string;
     attachments: Array<{ url: string; fileName: string }>;
   }): Promise<{ id: number; url: string }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const orgUrl = this.organization.replace(/\/$/, '');
     const parent = await witApi.getWorkItem(spec.parentId, ['System.IterationPath'], undefined, undefined, this.project);
     const iterationPath = parent?.fields?.['System.IterationPath'];
@@ -7455,6 +7590,9 @@ export class AzureDevOpsService {
     if (typeof iterationPath === 'string' && iterationPath) {
       patch.push({ op: 'add', path: '/fields/System.IterationPath', value: iterationPath });
     }
+    if (spec.assignedTo) {
+      patch.push({ op: 'add', path: '/fields/System.AssignedTo', value: spec.assignedTo });
+    }
     const wi = await witApi.createWorkItem({}, patch, this.project, 'Bug');
     if (!wi?.id) throw new Error(`Failed to create Bug "${spec.title}"`);
     return { id: wi.id, url: `${orgUrl}/${encodeURIComponent(this.project)}/_workitems/edit/${wi.id}` };
@@ -7467,7 +7605,7 @@ export class AzureDevOpsService {
   async getBugParentFields(
     id: number,
   ): Promise<{ areaPath: string; teamProject: string; workItemType: string } | null> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     let wi: { fields?: Record<string, unknown> } | null | undefined;
     try {
       wi = await witApi.getWorkItem(
@@ -7496,7 +7634,7 @@ export class AzureDevOpsService {
   /** The ids, among `ids`, of Test Cases that are in at least one Test Plan suite. */
   async listTestCasesInSuites(ids: number[]): Promise<Set<number>> {
     if (ids.length === 0) return new Set();
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const placed = await mapWithConcurrency(ids, SUITE_CASE_INDEX_CONCURRENCY, async (id) => {
       const suites = await retryWithBackoff(() => testPlanApi.getSuitesByTestCaseId(id));
       return (suites ?? []).length > 0 ? id : null;
@@ -7509,7 +7647,7 @@ export class AzureDevOpsService {
    * cases against. Stops at MAX_SUITE_CASE_INDEX_ENTRIES.
    */
   async listSuiteCaseIndex(plans: QaAdoTestPlanOption[]): Promise<QaAdoSuiteCaseIndex> {
-    const testPlanApi = await this.connection.getTestPlanApi();
+    const testPlanApi = await (await this.api()).getTestPlanApi();
     const targets = plans.flatMap((plan) => plan.suites.map((suite) => ({ plan, suite })));
     let collected = 0;
     let truncated = false;
@@ -7668,7 +7806,7 @@ export class AzureDevOpsService {
   async getDefaultBranch(repo: string, project: string): Promise<string> {
     console.log(`=== getDefaultBranch START === repo=${repo} project=${project}`);
     return retryWithBackoff(async () => {
-      const gitApi = await this.connection.getGitApi();
+      const gitApi = await (await this.api()).getGitApi();
       const repository = await gitApi.getRepository(repo, project);
       if (!repository?.defaultBranch) {
         console.log(`=== getDefaultBranch END === repository or defaultBranch not found, returning 'main'`);
@@ -7695,7 +7833,7 @@ export class AzureDevOpsService {
     isDraft?: boolean;
   }): Promise<string> {
     const { repo, project, sourceBranch, targetBranch, title, description, workItemId, isDraft } = opts;
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
 
     const prPayload: any = {
       title,
@@ -7730,7 +7868,7 @@ export class AzureDevOpsService {
     project: string,
     sourceBranch: string,
   ): Promise<string | null> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const matches = await gitApi.getPullRequests(
       repo,
       {
@@ -7760,7 +7898,7 @@ export class AzureDevOpsService {
     description?: string;
     isDraft?: boolean;
   }): Promise<void> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     await gitApi.updatePullRequest(
       {
         title: opts.title,
@@ -7783,7 +7921,7 @@ export class AzureDevOpsService {
     pullRequestId: number;
     name: string;
   }): Promise<void> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const existing = await gitApi.getPullRequestLabels(
       opts.repo,
       opts.pullRequestId,
@@ -7805,7 +7943,7 @@ export class AzureDevOpsService {
    * Transitions an ADO work item to the given state.
    */
   async setWorkItemState(workItemId: number, state: string): Promise<void> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     await witApi.updateWorkItem(
       [],
       [{ op: 'add', path: '/fields/System.State', value: state }],
@@ -7817,7 +7955,7 @@ export class AzureDevOpsService {
    * Adds a hyperlink relation to an ADO work item (e.g. a PR URL).
    */
   async addWorkItemHyperlink(workItemId: number, url: string, comment: string): Promise<void> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     await witApi.updateWorkItem(
       [],
       [
@@ -7846,7 +7984,7 @@ export class AzureDevOpsService {
     pullRequestId: number,
     workItemId: number,
   ): Promise<void> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const pr = await gitApi.getPullRequest(repo, pullRequestId, project);
     const projectId = pr.repository?.project?.id;
     const repositoryId = pr.repository?.id;
@@ -7860,7 +7998,7 @@ export class AzureDevOpsService {
       throw new Error('ADO pull request returned no artifact identity');
     }
 
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const workItem = await witApi.getWorkItem(
       workItemId,
       undefined,
@@ -7902,7 +8040,7 @@ export class AzureDevOpsService {
     project: string,
     pullRequestId: number,
   ): Promise<'open' | 'abandoned' | 'merged'> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const pr = await gitApi.getPullRequest(repo, pullRequestId, project);
     // The SDK deserializes status into the PullRequestStatus enum, but raw REST
     // payloads carry the string form.
@@ -7935,7 +8073,7 @@ export class AzureDevOpsService {
   async getWorkItemCreatorAndTitle(
     workItemId: number,
   ): Promise<{ name: string | null; email: string | null; title: string | null }> {
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const item = await witApi.getWorkItem(
       workItemId,
       ['System.CreatedBy', 'System.Title'],
@@ -7964,7 +8102,7 @@ export class AzureDevOpsService {
     branch: string;
     targetBranch: string;
   }): Promise<number | null> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const stats = await gitApi.getBranch(
       opts.repo,
       opts.branch,
@@ -7993,7 +8131,7 @@ export class AzureDevOpsService {
       );
       if (byBranch) return byBranch;
     }
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const item = await witApi.getWorkItem(
       opts.workItemId,
       undefined,
@@ -8005,7 +8143,7 @@ export class AzureDevOpsService {
       .map((relation) => pullRequestIdFromArtifact(relation.url ?? ''))
       .filter((id): id is number => id !== null);
     if (!ids.length) return null;
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const matches = await Promise.all(ids.map(async (pullRequestId) => {
       try {
         return await gitApi.getPullRequestById(pullRequestId, opts.project);
@@ -8029,7 +8167,7 @@ export class AzureDevOpsService {
     pullRequestId: number;
     targetBranch: string;
   }): Promise<void> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     const wanted = `refs/heads/${opts.targetBranch}`;
     const current = await gitApi.getPullRequest(opts.repo, opts.pullRequestId, opts.project);
     if (current?.targetRefName === wanted) return;
@@ -8051,7 +8189,7 @@ export class AzureDevOpsService {
     pullRequestId: number;
     names: string[];
   }): Promise<void> {
-    const gitApi = await this.connection.getGitApi();
+    const gitApi = await (await this.api()).getGitApi();
     for (const name of opts.names) {
       const reviewerId = await this.findReviewerId(opts.project, name);
       if (!reviewerId) {
@@ -8082,7 +8220,7 @@ export class AzureDevOpsService {
   private async findReviewerId(project: string, name: string): Promise<string | null> {
     const trimmed = name.trim();
     if (!trimmed) return null;
-    const coreApi = await this.connection.getCoreApi();
+    const coreApi = await (await this.api()).getCoreApi();
     const teams = await coreApi.getTeams(project);
     const team = (teams ?? []).find(
       (item) => item.name?.trim().toLowerCase() === trimmed.toLowerCase(),
@@ -8090,12 +8228,12 @@ export class AzureDevOpsService {
     if (team?.id) return team.id;
 
     const org = this.organization.replace(/\/$/, '');
-    const pat = process.env.ADO_PAT;
-    if (!pat) return null;
+    const authorization = await adoAuthorizationHeaderIfConfigured();
+    if (!authorization) return null;
     const response = await fetch(`${org}/_apis/IdentityPicker/Identities?api-version=5.0-preview.1`, {
       method: 'POST',
       headers: {
-        Authorization: `Basic ${Buffer.from(`:${pat}`).toString('base64')}`,
+        Authorization: authorization,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -8122,7 +8260,7 @@ export class AzureDevOpsService {
    */
   async findDeletedWorkItemIds(ids: number[]): Promise<number[]> {
     if (ids.length === 0) return [];
-    const witApi = await this.connection.getWorkItemTrackingApi();
+    const witApi = await (await this.api()).getWorkItemTrackingApi();
     const deleted: number[] = [];
     await Promise.all(
       ids.map(async (id) => {

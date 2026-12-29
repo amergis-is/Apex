@@ -1,21 +1,13 @@
 /**
- * An Agent task is one step type (`cursor-agent`). The Skill it runs decides how it behaves:
+ * Step-config validation for autonomous (`cursor-agent`) and interactive (`interactive-agent`)
+ * Playbook steps.
  *
- * - `interactive` in the Skill's frontmatter: the step chats with an assignee and resumes only
- *   when that person approves a result.
- * - anything else, including no declaration and no Skill: the agent runs on its own and the step
- *   resumes when the run ends.
- *
- * The mode is read from the Skill bytes the policy already pinned, so a published Playbook cannot
- * change mode unless it is republished against different bytes.
+ * Skill-type and skill-contract frontmatter are retired: the graph node's `stepType` alone decides
+ * whether a step runs autonomously or opens an interactive chat with an assignee.
  */
 import type { PlaybookGraph } from '../../shared/types/playbook';
-import {
-  agentTaskModeForSkillType,
-  type AgentTaskMode,
-} from '../../shared/utils/playbookAgentTask';
+import type { AgentTaskMode } from '../../shared/utils/playbookAgentTask';
 import { PlaybookGraphNodeRuleError } from './playbookGuardService';
-import { declaredSkillType, parsePlaybookSkillFrontmatter } from './playbookSkillFrontmatter';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -23,21 +15,17 @@ const AUTONOMOUS_MAX_DEADLINE_MS = HOUR_MS;
 const INTERACTIVE_MIN_DEADLINE_MS = HOUR_MS;
 const INTERACTIVE_MAX_DEADLINE_MS = 14 * DAY_MS;
 
-/** The mode a Skill's text selects. Unreadable frontmatter runs on its own, as no declaration does. */
-export function agentTaskModeOfSkill(skillContent: string): AgentTaskMode {
-  return agentTaskModeForSkillType(declaredSkillType(skillContent));
+/** @deprecated Skill-type frontmatter is retired; the node's stepType decides mode. */
+export function agentTaskModeOfSkill(_skillContent: string): AgentTaskMode {
+  return 'autonomous';
 }
 
-/** The outcome-bearing kind a Skill declares, or null. Used to check an interactive proposal. */
-export function agentTaskOutputKind(skillContent: string): string | null {
-  try {
-    return parsePlaybookSkillFrontmatter(skillContent).outputKind;
-  } catch {
-    return null;
-  }
+/** @deprecated Skill-contract output-kind frontmatter is retired. */
+export function agentTaskOutputKind(_skillContent: string): string | null {
+  return null;
 }
 
-/** Throws when a node's config does not fit the mode its Skill selects. */
+/** Throws when an agent node's config does not fit its step type. */
 export function assertAgentTaskConfigForMode(
   nodeId: string,
   config: Record<string, unknown> | undefined,
@@ -50,7 +38,7 @@ export function assertAgentTaskConfigForMode(
     if (!hasAssignee) {
       throw new PlaybookGraphNodeRuleError(
         nodeId,
-        `Agent task "${nodeId}" uses an interactive Skill, so it needs an assignee to chat with the agent and approve its result.`,
+        `Interactive agent "${nodeId}" needs an assignee to chat with the agent and approve its result.`,
       );
     }
     if (
@@ -59,7 +47,7 @@ export function assertAgentTaskConfigForMode(
     ) {
       throw new PlaybookGraphNodeRuleError(
         nodeId,
-        `Agent task "${nodeId}" uses an interactive Skill, so its deadline must be from 1 hour through 14 days.`,
+        `Interactive agent "${nodeId}" deadline must be from 1 hour through 14 days.`,
       );
     }
     return;
@@ -68,19 +56,21 @@ export function assertAgentTaskConfigForMode(
     throw new PlaybookGraphNodeRuleError(
       nodeId,
       `Agent task "${nodeId}" runs on its own, so its deadline cannot exceed 60 minutes. ` +
-        'Pick an interactive Skill for a longer wait, or shorten the deadline.',
+        'Use an Interactive agent step for a longer wait, or shorten the deadline.',
     );
   }
 }
 
-/** Publish check: every Agent task's config fits the mode its pinned Skill selects. */
+/** Publish check: every `cursor-agent` and `interactive-agent` node's config fits its step type. */
 export function assertAgentTasksFitTheirSkills(
   graph: PlaybookGraph,
-  modes: ReadonlyArray<{ nodeId: string; mode: AgentTaskMode }>,
+  _modes?: ReadonlyArray<{ nodeId: string; mode: AgentTaskMode }>,
 ): void {
-  const modeByNode = new Map(modes.map(({ nodeId, mode }) => [nodeId, mode]));
   for (const node of graph.nodes) {
-    if (node.stepType !== 'cursor-agent') continue;
-    assertAgentTaskConfigForMode(node.id, node.config, modeByNode.get(node.id) ?? 'autonomous');
+    if (node.stepType === 'interactive-agent') {
+      assertAgentTaskConfigForMode(node.id, node.config, 'interactive');
+    } else if (node.stepType === 'cursor-agent') {
+      assertAgentTaskConfigForMode(node.id, node.config, 'autonomous');
+    }
   }
 }

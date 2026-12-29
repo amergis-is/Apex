@@ -15,8 +15,10 @@ describe('listPlaybookStepPaletteItems', () => {
         'cursor-agent',
         'foreach',
         'ingest-artifact',
+        'interactive-agent',
         'interview',
         'join',
+        'loop-end',
         'notify',
         'until',
       ].sort()
@@ -28,9 +30,15 @@ describe('listPlaybookStepPaletteItems', () => {
     }
   });
 
-  it('keeps interview and build out of the library', () => {
+  it('keeps interview, build, and connector out of the library', () => {
     const items = listPlaybookStepPaletteItems();
     const notAddable = items.filter((item) => !item.addable).map((item) => item.stepType).sort();
-    expect(notAddable).toEqual(['build', 'interview']);
+    expect(notAddable).toEqual(['build', 'connector', 'interview']);
+  });
+
+  it('keeps connector listed for existing graphs and leaves apex-action addable', () => {
+    const items = listPlaybookStepPaletteItems();
+    expect(items.some((item) => item.stepType === 'connector')).toBe(true);
+    expect(items.find((item) => item.stepType === 'apex-action')?.addable).toBe(true);
   });
 });

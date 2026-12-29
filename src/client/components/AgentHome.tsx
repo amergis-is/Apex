@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PlaybookSpotlightBanner } from './PlaybookSpotlightBanner';
 import styles from './AgentHome.module.css';
 
 export type HomeView = 'chat' | 'status';
@@ -68,6 +69,7 @@ export const AgentHome: React.FC<AgentHomeProps> = ({
           Chat
         </button>
       </div>
+      <PlaybookSpotlightBanner {...{ 'data-testid': 'agent-home-playbook-spotlight' }} />
     </main>
   );
 };

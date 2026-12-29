@@ -29,6 +29,8 @@ export type AiFeature =
   | 'adr'
   | 'workflow-evaluation'
   | 'skill-learning'
+  | 'playbook-overview'
+  | 'playbook-planner'
   | 'brainstorm'
   | 'other';
 

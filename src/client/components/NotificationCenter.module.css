@@ -219,6 +219,51 @@
   margin-top: 6px;
 }
 
+.center-item-wrap {
+  display: block;
+}
+
+/* Left padding lines the buttons up with the row title (16px padding + 28px icon + 10px gap). */
+.center-item-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px 10px 54px;
+}
+
+.center-decision-approve,
+.center-decision-reject {
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-color);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.center-decision-approve {
+  background: var(--accent-color);
+  color: var(--on-accent);
+}
+
+.center-decision-reject {
+  background: transparent;
+  color: var(--accent-color);
+}
+
+.center-decision-approve:disabled,
+.center-decision-reject:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.center-decision-error {
+  width: 100%;
+  font-size: 0.72rem;
+  color: var(--error-color);
+}
+
 .center-empty {
   padding: 40px 16px;
   text-align: center;

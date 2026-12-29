@@ -56,3 +56,18 @@ export async function executeUntilStep(
   await completeStepRun({ stepRunId: context.stepRunId, output });
   return { kind: 'completed', output };
 }
+
+export async function executeLoopEndStep(
+  context: PlaybookStepExecutionContext,
+): Promise<PlaybookStepOutcome> {
+  const config = parseStepInput<{ loopStartId: string; iterations?: number }>(
+    'loop-end',
+    context.config,
+  );
+  const output = parseStepOutput('loop-end', {
+    loopStartId: config.loopStartId,
+    iterations: typeof config.iterations === 'number' ? config.iterations : 1,
+  });
+  await completeStepRun({ stepRunId: context.stepRunId, output });
+  return { kind: 'completed', output };
+}

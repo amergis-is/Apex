@@ -6,7 +6,11 @@ import {
   QA_LAB_BUG_MAX_TITLE_LENGTH,
   type QaLabWorkItemBug,
 } from '../../../shared/types/qaLab';
-import { QaLabCreateBugError, useCreateWorkItemBug } from '../../hooks/useQaLab';
+import {
+  QaLabCreateBugError,
+  useCreateWorkItemBug,
+  useQaLabAssignableUsers,
+} from '../../hooks/useQaLab';
 import { QaLabCreateBugModal } from '../QaLabCreateBugModal';
 
 jest.mock('../../hooks/useQaLab', () => {
@@ -14,11 +18,12 @@ jest.mock('../../hooks/useQaLab', () => {
   return {
     ...actual,
     useCreateWorkItemBug: jest.fn(),
+    useQaLabAssignableUsers: jest.fn(),
   };
 });
 
 interface MockMutation {
-  mutateAsync: jest.Mock<Promise<QaLabWorkItemBug>, [{ title: string; description: string; files: File[] }]>;
+  mutateAsync: jest.Mock<Promise<QaLabWorkItemBug>, [{ title: string; description: string; assignedTo?: string; files: File[] }]>;
   isPending: boolean;
   error: QaLabCreateBugError | null;
 }
@@ -49,9 +54,69 @@ beforeEach(() => {
   jest.mocked(useCreateWorkItemBug).mockReturnValue(
     mockMutation as unknown as ReturnType<typeof useCreateWorkItemBug>,
   );
+  jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+    data: {
+      users: [
+        { name: 'Ada Lovelace', email: 'ada@example.com' },
+        { name: 'Grace Hopper', email: 'grace@example.com' },
+      ],
+    },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
 });
 
 describe('QaLabCreateBugModal', () => {
+  it('assigns the Bug to the chosen person', async () => {
+    render(
+      <QaLabCreateBugModal
+        project="MaxView"
+        workItemId={4201}
+        workItemTitle="Timesheet approval flow"
+        onClose={jest.fn()}
+      />,
+    );
+
+    const assignee = screen.getByTestId('qa-lab-create-bug-assignee');
+    expect(assignee).toHaveValue('');
+    expect(assignee).toHaveTextContent('Unassigned');
+
+    fireEvent.change(screen.getByTestId('qa-lab-create-bug-title'), {
+      target: { value: 'Totals are wrong' },
+    });
+    fireEvent.change(assignee, { target: { value: 'grace@example.com' } });
+    fireEvent.submit(screen.getByTestId('qa-lab-create-bug-form'));
+
+    await waitFor(() => {
+      expect(mockMutation.mutateAsync).toHaveBeenCalledWith({
+        title: 'Totals are wrong',
+        description: '',
+        assignedTo: 'grace@example.com',
+        files: [],
+      });
+    });
+  });
+
+  it('lets the user create the Bug unassigned when people fail to load', () => {
+    jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
+
+    render(
+      <QaLabCreateBugModal
+        project="MaxView"
+        workItemId={4201}
+        workItemTitle="Timesheet approval flow"
+        onClose={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('qa-lab-create-bug-assignee-error')).toBeInTheDocument();
+    expect(screen.getByTestId('qa-lab-create-bug-submit')).not.toBeDisabled();
+  });
+
   it('VT-02 (PBI-002 AC-1): portals to document.body, sets dialog metadata, focuses title on open, and traps Tab focus', () => {
     const onClose = jest.fn();
     const { container } = render(

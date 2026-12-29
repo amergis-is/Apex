@@ -19,6 +19,8 @@ const SUPPORT = { id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', displayName: 'MaxV
 jest.mock('../services/designDocService', () => ({ reviewDesignDoc: jest.fn() }));
 jest.mock('../services/prdService', () => ({ reviewPrd: jest.fn() }));
 jest.mock('../services/playbookSteps/stepRuns', () => ({ completeStepRun: jest.fn().mockResolvedValue(undefined) }));
+// The footer has its own tests in playbookProvenance.test.ts. These tests check the body text.
+jest.mock('../services/playbookProvenance', () => ({ provenanceHtmlForRun: jest.fn().mockResolvedValue('') }));
 
 import { executeApexActionStep } from '../services/playbookSteps/apexActionAdapter';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';

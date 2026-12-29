@@ -4,9 +4,9 @@ import { PlaybookEditPage } from '../PlaybookEditPage';
 
 const mockCan = jest.fn();
 const mockUseDefinition = jest.fn();
-
+let mockPermissionsLoaded = true;
 jest.mock('../../hooks/useAppShell', () => ({
-  useAppShell: () => ({ can: mockCan }),
+  useAppShell: () => ({ can: mockCan, permissionsLoaded: mockPermissionsLoaded }),
 }));
 
 jest.mock('../../hooks/usePlaybookDefinitions', () => ({
@@ -46,12 +46,12 @@ const detail = {
   currentPublishedVersionId: null,
 };
 
-function renderPage(canAuthor: boolean) {
+function renderPage(canAuthor: boolean, pageDetail: typeof detail = detail) {
   mockCan.mockImplementation((permission: string) =>
     canAuthor && permission === 'playbooks:author'
   );
   mockUseDefinition.mockReturnValue({
-    data: detail,
+    data: pageDetail,
     isPending: false,
     isError: false,
     refetch: jest.fn(),
@@ -69,8 +69,28 @@ function renderPage(canAuthor: boolean) {
   );
 }
 
+const connectorDetail = {
+  ...detail,
+  draft: {
+    ...detail.draft,
+    graph: {
+      nodes: [{ id: 'c1', stepType: 'connector', title: 'Read ADO' }],
+      edges: [],
+    },
+  },
+} as unknown as typeof detail;
+
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPermissionsLoaded = true;
+});
+
+it('waits for permissions before it decides to redirect', () => {
+  mockPermissionsLoaded = false;
+  renderPage(false);
+
+  expect(screen.getByText('Loading Playbook editor…')).toBeInTheDocument();
+  expect(screen.queryByText('Dashboard')).not.toBeInTheDocument();
 });
 
 it('shows details, versions, advanced draft editing, and the graph-builder link to authors', () => {
@@ -83,6 +103,18 @@ it('shows details, versions, advanced draft editing, and the graph-builder link 
     'href',
     '/playbooks/definitions/def-1'
   );
+});
+
+it('shows the connector draft banner for a draft that still has a connector step', () => {
+  renderPage(true, connectorDetail);
+
+  expect(screen.getByTestId('playbook-connector-draft-banner')).toBeInTheDocument();
+});
+
+it('shows no connector draft banner for a draft without connector steps', () => {
+  renderPage(true);
+
+  expect(screen.queryByTestId('playbook-connector-draft-banner')).not.toBeInTheDocument();
 });
 
 it('redirects viewers to the non-mutating dashboard', () => {

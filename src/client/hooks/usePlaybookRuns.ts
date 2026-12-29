@@ -34,7 +34,11 @@ const POLL_INTERVAL_MS = 5_000;
  * default only if it is genuinely one of these two — anything new reads as finished, and a view
  * that stops polling too early is recoverable by reloading, while one that never stops is not.
  */
-const LIVE_RUN_STATUSES: ReadonlySet<PlaybookRunStatus> = new Set(['running', 'suspended']);
+const LIVE_RUN_STATUSES: ReadonlySet<PlaybookRunStatus> = new Set([
+  'queued',
+  'running',
+  'suspended',
+]);
 
 /**
  * Derived from the shared constant rather than re-listed here. `PLAYBOOK_STEP_RUN_OPEN_STATUSES` is

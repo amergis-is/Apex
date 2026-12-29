@@ -19,6 +19,7 @@ import {
   interviews,
   playbookDefinitions,
   playbookDefinitionVersions,
+  playbookNotificationRules,
   playbookRuns,
   playbookTriggerSubscriptions,
 } from '../db/schema';
@@ -45,6 +46,7 @@ import type {
   PlaybookPublishedVersionSummary,
   PlaybookPublishResponse,
   PlaybookVersionStatus,
+  PlaybookNotificationRuleInput,
 } from '../../shared/types/playbook';
 import type { PlaybookAgentRunPolicy } from '../../shared/types/playbookExecutionCapability';
 import type { SkillProvider } from '../../shared/types/projectSettings';
@@ -443,6 +445,19 @@ function assertExpectedRevision(
 }
 
 /**
+ * Notification rules every new Playbook starts with (Part 4 item #5). Authors can change or remove
+ * them. `run_expired` names the initiator only: the plan's "pending assignee" is not a recipient
+ * kind yet. `run_completed` stays in-app only, so Teams is not noisy by default.
+ */
+const DEFAULT_NOTIFICATION_RULES: PlaybookNotificationRuleInput[] = [
+  { eventKind: 'gate_waiting', recipientKind: 'owner', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_failed', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_failed', recipientKind: 'owner', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_expired', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app', 'teams'], enabled: true },
+  { eventKind: 'run_completed', recipientKind: 'initiator', recipientTarget: null, channels: ['in_app'], enabled: true },
+];
+
+/**
  * Creates definition identity and its sole retained draft atomically. No published history exists
  * until the first successful copy-on-publish.
  */
@@ -471,6 +486,10 @@ export async function createDefinition(
         status: 'draft',
       })
       .returning();
+
+    await tx.insert(playbookNotificationRules).values(
+      DEFAULT_NOTIFICATION_RULES.map((rule) => ({ ...rule, definitionId: definition.id })),
+    );
 
     return {
       definition: toDefinition(definition),
@@ -821,7 +840,7 @@ export async function deprecateVersion(
   });
 }
 
-const ACTIVE_RUN_STATUSES = new Set(['running', 'suspended']);
+const ACTIVE_RUN_STATUSES = new Set(['queued', 'running', 'suspended']);
 
 /**
  * Removes one playbook and the history that would otherwise block the foreign keys.

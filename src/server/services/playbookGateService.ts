@@ -15,6 +15,7 @@ import {
 import { getStepTypeDescriptor } from './playbookSteps/registry';
 import { resumeStepRun } from './playbookSteps/stepRuns';
 import { getAssignmentsForProject } from './userProjectAssignmentService';
+import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import { emitSkillSignal } from './skillSignalService';
 import type { ApprovalMode, ReviewerDocumentType } from '../../shared/types/approvals';
 import type {
@@ -345,14 +346,17 @@ export async function failGatesWithEmptyCurrentPools(): Promise<number> {
       eq(playbookStepRuns.status, 'suspended'),
     )).returning({ id: playbookStepRuns.id });
     if (moved.length === 0) continue;
-    await db.update(playbookRuns).set({
+    const endedRuns = await db.update(playbookRuns).set({
       status: 'failed',
       completedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }).where(and(
       eq(playbookRuns.id, gate.runId),
       inArray(playbookRuns.status, ['running', 'suspended']),
-    ));
+    )).returning({ id: playbookRuns.id });
+    if (endedRuns.length > 0) {
+      await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId: gate.runId });
+    }
     failed += 1;
   }
   return failed;

@@ -50,7 +50,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--error-color);
+  background: color-mix(in srgb, var(--error-color) 75%, #000);
   color: #fff;
   font-size: 10px;
   font-weight: 700;

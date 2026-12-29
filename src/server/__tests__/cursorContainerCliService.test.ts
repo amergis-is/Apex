@@ -115,7 +115,7 @@ describe('cursor container CLI', () => {
       branchName: 'feature/apex-1-abcdef',
       model: 'composer-2.5',
       promptBlobUrl: 'https://stapexdevasync.blob.core.windows.net/cursor-prompts/prompts/abc.txt',
-      adoPat: 'secret-pat',
+      adoCredential: { kind: 'pat', pat: 'secret-pat' },
       workItemId: 42,
       workItemTitle: 'Implement login',
       authorName: 'Jane Developer',
@@ -151,13 +151,31 @@ describe('cursor container CLI', () => {
       branchName: 'feature/apex-1-abcdef',
       model: 'composer-2.5',
       promptBlobUrl: 'https://stapexdevasync.blob.core.windows.net/cursor-prompts/prompts/abc.txt',
-      adoPat: 'secret-pat',
+      adoCredential: { kind: 'pat', pat: 'secret-pat' },
       skillName: 'dev-orchestrator',
     });
 
     expect(template.containers?.[0]?.env).toEqual(expect.arrayContaining([
       { name: 'AGENT_SKILL', value: 'dev-orchestrator' },
     ]));
+  });
+
+  it('passes a managed-identity bearer token instead of ADO_PAT', () => {
+    const template = buildContainerExecutionTemplate({
+      containers: [{ name: 'cursor-pool-worker', env: [{ name: 'ADO_PAT', value: 'stale-pat' }] }],
+    }, {
+      image: 'example.azurecr.io/apex-cursor-worker:cli-run',
+      repoUrl: 'https://dev.azure.com/Amergis/MaxView/_git/MaxView',
+      baseBranch: 'development',
+      branchName: 'feature/apex-1-abcdef',
+      model: 'composer-2.5',
+      promptBlobUrl: 'https://stapexdevasync.blob.core.windows.net/cursor-prompts/prompts/abc.txt',
+      adoCredential: { kind: 'bearer', token: 'managed-identity-token' },
+    });
+
+    const env = template.containers?.[0]?.env ?? [];
+    expect(env).toEqual(expect.arrayContaining([{ name: 'ADO_BEARER_TOKEN', value: 'managed-identity-token' }]));
+    expect(env.some((entry) => entry.name === 'ADO_PAT')).toBe(false);
   });
 
   it('reads agent and tool activity out of container log lines', () => {

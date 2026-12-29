@@ -35,6 +35,7 @@ function harness(overrides: Record<string, unknown> = {}) {
     getUserPermissions: jest.fn().mockResolvedValue(new Set<string>()),
     cancelEngine: jest.fn().mockResolvedValue(undefined),
     cancelRows: jest.fn().mockResolvedValue(true),
+    drainAfterTerminal: jest.fn(),
     prepareRetry: jest.fn().mockResolvedValue(true),
     retryEngine: jest.fn().mockResolvedValue({ endedAs: 'suspended' }),
     restoreRetryable: jest.fn().mockResolvedValue(undefined),
@@ -43,6 +44,25 @@ function harness(overrides: Record<string, unknown> = {}) {
   return { deps, service: createPlaybookRunActionService(deps as never) };
 }
 
+describe('a cancelled run frees its slot for the queue', () => {
+  it('drains the run project after a successful cancel', async () => {
+    const { deps, service } = harness();
+
+    await service.cancel({ runId: 'run-1', project: 'Apex', actorUserId: 'owner' });
+
+    expect(deps.drainAfterTerminal).toHaveBeenCalledWith('Apex');
+  });
+
+  it('does not drain when the cancel write is refused', async () => {
+    const { deps, service } = harness({ cancelRows: jest.fn().mockResolvedValue(false) });
+
+    await expect(
+      service.cancel({ runId: 'run-1', project: 'Apex', actorUserId: 'owner' })
+    ).rejects.toThrow(PlaybookRunActionConflictError);
+
+    expect(deps.drainAfterTerminal).not.toHaveBeenCalled();
+  });
+});
 describe('TBI-037 run actions', () => {
   it('VT-12 lets the initiator cancel without playbooks:admin and records the actor', async () => {
     const { deps, service } = harness();

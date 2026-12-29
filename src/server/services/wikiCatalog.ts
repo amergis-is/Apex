@@ -1,9 +1,8 @@
 import * as azdev from 'azure-devops-node-api';
 import type { WikiInfo, WikiPage, SaveWikiPageRequest, SaveWikiPageResult } from '../../shared/types/skills';
+import { adoAuthorizationHeader } from './adoAuthProvider';
 
 const ORG_URL = process.env.ADO_ORG || '';
-const PAT = process.env.ADO_PAT || '';
-
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
@@ -38,10 +37,9 @@ function getBaseUrl(): string {
   return ORG_URL.replace(/\/$/, '');
 }
 
-function getHeaders(): Record<string, string> {
-  const token = Buffer.from(`:${PAT}`).toString('base64');
+async function getHeaders(): Promise<Record<string, string>> {
   return {
-    Authorization: `Basic ${token}`,
+    Authorization: await adoAuthorizationHeader(),
     'Content-Type': 'application/json',
     Accept: 'application/json',
   };
@@ -52,7 +50,7 @@ async function adoFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...options,
     headers: {
-      ...getHeaders(),
+      ...(await getHeaders()),
       ...(options?.headers as Record<string, string> | undefined),
     },
   });
@@ -76,7 +74,7 @@ async function adoFetchWithEtag(
   const res = await fetch(url, {
     ...options,
     headers: {
-      ...getHeaders(),
+      ...(await getHeaders()),
       ...(options?.headers as Record<string, string> | undefined),
     },
   });

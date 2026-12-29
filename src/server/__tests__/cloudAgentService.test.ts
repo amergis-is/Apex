@@ -494,6 +494,112 @@ describe('startCloudAgentRun Resume prompt (TBI-007 DoD-1)', () => {
     }));
   });
 
+  it('Apex-authored runs name Apex as the author and add the requester as a reviewer', async () => {
+    const { db: mockedDb } = jest.requireMock('../db/drizzle') as {
+      db: {
+        select: jest.Mock;
+        transaction: jest.Mock;
+      };
+    };
+    const { enqueue: mockEnqueue } = jest.requireMock('../services/agentRunLifecycleService') as {
+      enqueue: jest.Mock;
+    };
+    const txSet = jest.fn();
+    const txWhere = jest.fn().mockResolvedValue(undefined);
+    const priorSummary = {
+      failingChecks: ['e2e'],
+      missingPr: true,
+      incompleteAcceptanceCriteria: ['AC-9'],
+    };
+
+    mockedDb.select.mockReturnValueOnce({
+      from: () => ({ where: jest.fn().mockResolvedValue([]) }),
+    });
+    mockedDb.transaction.mockImplementationOnce(async (callback: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        execute: jest.fn().mockResolvedValue(undefined),
+        select: jest.fn(() => ({
+          from: () => ({
+            where: () => ({
+              orderBy: () => ({
+                limit: jest.fn().mockResolvedValue([session({
+                  leftoverWork: priorSummary,
+                  currentRunId: null,
+                })]),
+              }),
+            }),
+          }),
+        })),
+        insert: jest.fn(),
+        update: jest.fn(() => ({
+          set: (...args: unknown[]) => {
+            txSet(...args);
+            return { where: txWhere };
+          },
+        })),
+      };
+      return callback(tx);
+    });
+    mockEnqueue.mockResolvedValueOnce({ runId: 'run-resume' });
+    mockUpdateWhere.mockResolvedValueOnce([{ id: 'run-resume' }]);
+    mockAgentRunFindFirst.mockResolvedValueOnce(undefined);
+
+    const buildPrompt = jest.fn().mockResolvedValue('base execution prompt');
+    (mockedDb as unknown as { query: { appUsers: { findFirst: jest.Mock } } }).query.appUsers.findFirst.mockResolvedValueOnce({ displayName: 'Requester Name' });
+    const result = await startCloudAgentRun({
+      userId: USER_ID,
+      project: 'MaxView',
+      workItemId: 42,
+      item: eligibleItem,
+      customPrompt: 'Keep the public API stable.',
+      apexAuthored: true,
+    }, makeDeps({
+      getSkillConfig: jest.fn().mockResolvedValue({
+        skillProvider: 'ado',
+        skillRepo: 'MaxView',
+        skillBranch: 'main',
+        developmentSkillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+      }),
+      buildPrompt,
+    }));
+
+    expect(result).toEqual({ sessionId: SESSION_ID, runId: 'run-resume' });
+    expect(mockPrepareCloudAgentKickoff).toHaveBeenCalledWith({
+      project: 'MaxView',
+      workItemId: 42,
+      workItemType: 'Feature',
+      state: 'Committed',
+    });
+    expect(mockEnqueue).toHaveBeenCalledWith(expect.objectContaining({
+      snapshot: expect.objectContaining({
+        prompt: expect.stringMatching(
+          /base execution prompt[\s\S]*Additional instructions from the developer who started this run:\nKeep the public API stable\.[\s\S]*Failing check: e2e[\s\S]*No pull request was opened[\s\S]*AC-9/,
+        ),
+        skillPath: '.cursor/skills/dev-orchestrator/SKILL.md',
+        cloudAgent: expect.objectContaining({
+          skillName: 'dev-orchestrator',
+          branchName: 'feat/42-wi-42',
+          customPrompt: 'Keep the public API stable.',
+          apexAuthored: true,
+          requiredReviewers: ['Requester Name'],
+
+        }),
+      }),
+    }));
+    expect(buildPrompt).toHaveBeenCalledWith(expect.objectContaining({
+      apexOpensPullRequest: true,
+      createdByName: 'Apex',
+      createdByEmail: null,
+    }));
+    expect(txSet).toHaveBeenCalledWith(expect.objectContaining({
+      currentRunId: 'run-resume',
+      leftoverWork: null,
+    }));
+    expect(mockUpdateSet).toHaveBeenCalledWith(expect.objectContaining({
+      ownerInstance: 'apex-cloud-agent',
+    }));
+  });
+
   it('fails the claimed run when the Cursor agent cannot be recorded', async () => {
     const { db: mockedDb } = jest.requireMock('../db/drizzle') as {
       db: { select: jest.Mock; transaction: jest.Mock };

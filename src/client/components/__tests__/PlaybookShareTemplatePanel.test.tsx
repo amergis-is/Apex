@@ -39,7 +39,12 @@ describe('PlaybookShareTemplatePanel', () => {
     fireEvent.change(screen.getByTestId('playbook-share-template-name'), { target: { value: '  Team review ' } });
     fireEvent.change(screen.getByTestId('playbook-share-template-summary'), { target: { value: ' For teams ' } });
     fireEvent.click(screen.getByTestId('playbook-share-template-submit'));
-    expect(mutate).toHaveBeenCalledWith({ name: 'Team review', summary: 'For teams' });
+    expect(mutate).toHaveBeenCalledWith({
+      name: 'Team review',
+      summary: 'For teams',
+      moduleTags: [],
+      showcaseOptIn: true,
+    });
   });
 
   it('will not share without a name', () => {

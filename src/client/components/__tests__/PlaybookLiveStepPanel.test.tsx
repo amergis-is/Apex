@@ -6,13 +6,19 @@ const idle = { mutate: jest.fn(), isPending: false, isError: false, error: null 
 const mockTurn = { mutate: jest.fn(), isPending: false, isError: false, error: null };
 const mockDecision = { mutate: jest.fn(), isPending: false, isError: false, error: null };
 let mockConversation: PlaybookStepChatMessage[] = [];
+let mockActivityThreadId: string | null = null;
+
+const mockUseAgentChatSession = jest.fn();
+jest.mock('../../hooks/useAgentChatSession', () => ({
+  useAgentChatSession: (...args: unknown[]) => mockUseAgentChatSession(...args),
+}));
 
 jest.mock('../../hooks/usePlaybookRuns', () => ({
   useInteractiveAgentDecision: () => mockDecision,
   useInteractiveAgentTurn: () => mockTurn,
   usePlaybookGateDecision: () => idle,
   usePlaybookStepActivity: () => ({
-    data: { entries: [], agentRun: null, conversation: mockConversation },
+    data: { threadId: mockActivityThreadId, entries: [], agentRun: null, conversation: mockConversation },
     isError: false,
   }),
   usePlaybookStepOutput: () => ({ data: null, isPending: false, isError: false }),
@@ -69,8 +75,28 @@ function renderPanel(step: PlaybookStepRun, expanded = true) {
 describe('PlaybookLiveStepPanel', () => {
   beforeEach(() => {
     mockConversation = [];
+    mockActivityThreadId = null;
     mockTurn.mutate.mockReset();
     mockDecision.mutate.mockReset();
+    mockUseAgentChatSession.mockReset();
+    mockUseAgentChatSession.mockReturnValue({
+      visibleMessages: [],
+      streamingText: '',
+      isLoading: false,
+      loadError: null,
+      isRunning: false,
+      isSending: false,
+      isCancelling: false,
+      sendError: null,
+      cancel: jest.fn(),
+      send: jest.fn(),
+      retry: jest.fn(),
+      steer: jest.fn(),
+      summarize: jest.fn(),
+      activity: [],
+      pendingCommands: [],
+      connectionState: 'connected',
+    });
   });
 
   it('shows the chat as messages from each side', () => {
@@ -97,7 +123,8 @@ describe('PlaybookLiveStepPanel', () => {
     mockConversation = [{ id: 'u1', role: 'user', text: 'Go', at: '2026-11-24T19:21:00.000Z' }];
     renderPanel(agentStep({ agentRunId: 'agent-run-1' }));
     expect(screen.getByLabelText('The agent is working')).toBeInTheDocument();
-    expect(screen.getByTestId('playbook-interactive-send')).toBeDisabled();
+    expect(screen.getByTestId('playbook-interactive-stop')).toBeInTheDocument();
+    expect(screen.getByTestId('playbook-interactive-steer')).toBeDisabled();
   });
 
   it('sends with Ctrl+Enter', () => {
@@ -323,5 +350,21 @@ describe('PlaybookLiveStepPanel', () => {
     expect(screen.getByTestId('playbook-live-step-panel').className).not.toContain('panelMaximized');
     fireEvent.click(screen.getByTestId('playbook-live-step-panel-maximize'));
     expect(onExpandedChange).toHaveBeenCalledWith(true);
+  });
+
+  it('mounts the shared Chat Harness for interactive-agent steps using the step threadId', () => {
+    renderPanel(agentStep({ stepType: 'interactive-agent' }));
+    expect(screen.getByTestId('playbook-interactive-harness')).toBeInTheDocument();
+    expect(mockUseAgentChatSession).toHaveBeenCalledWith('thread-1', { harnessArea: 'agent-home' });
+  });
+
+  it('mounts the read-only Chat Harness for autonomous cursor-agent steps when activity returns threadId', () => {
+    mockActivityThreadId = 'cursor-thread-42';
+    renderPanel(agentStep({ stepType: 'cursor-agent', status: 'running', outputInline: null, agentRunId: 'agent-run-42' }));
+    expect(screen.getByTestId('playbook-cursor-agent-harness')).toBeInTheDocument();
+    expect(mockUseAgentChatSession).toHaveBeenCalledWith('cursor-thread-42', {
+      harnessArea: 'agent-home',
+      locked: true,
+    });
   });
 });

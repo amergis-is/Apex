@@ -9,6 +9,7 @@ import net from 'node:net';
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { test, expect, E2E_PROJECT, PERSONA_OIDS } from '../support/fixtures';
 import {
+  hideQueryDevtools,
   stubAdoProjects,
   suppressBetaAnnouncement,
   suppressSseStreams,
@@ -40,6 +41,7 @@ async function initHarnessPage(
   page: Page,
   options?: { measureCls?: boolean },
 ): Promise<void> {
+  await hideQueryDevtools(page);
   await suppressSseStreams(page);
   await suppressBetaAnnouncement(page);
   await stubAdoProjects(page);
@@ -569,6 +571,7 @@ test.describe('Chat harness areas smoke and CLS budget (VT-44 / VT-46)', () => {
       phase: 'running',
     });
 
+    await hideQueryDevtools(page);
     await suppressSseStreams(page);
     await stubAdoProjects(page);
     await page.addInitScript((project: string) => {
@@ -860,7 +863,8 @@ test.describe('Chat harness areas smoke and CLS budget (VT-44 / VT-46)', () => {
     await page.getByTestId('create-cab-confirm').click();
 
     // Preserved CAB Release data-testids.
-    await expect(page.getByTestId('cab-release-assistant-panel')).toBeVisible({
+    // The outer wrapper has no size, because the panel inside it is fixed to the window.
+    await expect(page.getByTestId('cab-release-assistant-panel')).toBeAttached({
       timeout: 15_000,
     });
     await expect(page.getByTestId('cab-release-harness-panel')).toBeVisible();

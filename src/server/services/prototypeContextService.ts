@@ -10,6 +10,7 @@
  * design-system skill reaches parity (see plan: remove-bundle todo).
  */
 
+import { adoAuthorizationHeaderIfConfigured } from './adoAuthProvider';
 import { fetchAdoFileGeneric } from '../utils/adoFileFetch';
 import { skillNameFromPath, skillPathCandidates } from '../../shared/skillPaths';
 
@@ -87,7 +88,7 @@ export async function resolvePrototypeContext(
   const cfg = await resolveSkillConfig({ project, settingsId: skillSettingsId ?? undefined });
 
   const orgUrl = process.env.ADO_ORG;
-  const pat = process.env.ADO_PAT;
+  const authorization = await adoAuthorizationHeaderIfConfigured();
 
   // Derive the app name from the project identifier (last path segment, title-cased).
   const appName = project.split(/[/\\]/).pop()?.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) ?? project;
@@ -143,13 +144,13 @@ export async function resolvePrototypeContext(
           const { getSkillFile } = await import('./skillCatalogFacade');
           content = await getSkillFile(project, cfg.skillRepo, candidate, branch, 'github');
         } else {
-          if (!orgUrl || !pat) {
+          if (!orgUrl || !authorization) {
             throw new Error('ADO_ORG or ADO_PAT not set');
           }
           const [adoProject, repo] = cfg.skillRepo.includes('/')
             ? cfg.skillRepo.split('/', 2) as [string, string]
             : [project, cfg.skillRepo];
-          content = await fetchAdoFileGeneric(orgUrl, pat, adoProject, repo, candidate, branch);
+          content = await fetchAdoFileGeneric(orgUrl, authorization, adoProject, repo, candidate, branch);
         }
         if (content.trim()) {
           designSystemCache.set(cacheKey, { content: content.trim(), resolvedAt: Date.now() });

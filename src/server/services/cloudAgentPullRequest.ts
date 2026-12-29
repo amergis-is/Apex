@@ -31,6 +31,8 @@ export interface OpenCloudAgentPullRequestInput extends CloudAgentPullRequestTex
   allowServiceAccount?: boolean;
   /** Azure DevOps team or group names added as required reviewers. */
   requiredReviewers?: string[] | null;
+  /** Markdown appended after the description, for example the Playbook provenance footer. */
+  footerMarkdown?: string | null;
 }
 
 /** Thrown when a production run must wait for the starter's Azure DevOps token. */
@@ -65,7 +67,11 @@ export async function openCloudAgentPullRequest(
     );
   }
 
-  const { title, description } = buildCloudAgentPullRequestText(input);
+  const { title, description: agentDescription } = buildCloudAgentPullRequestText(input);
+  // The footer goes last, so the agent's description reads first.
+  const description = input.footerMarkdown
+    ? `${agentDescription}\n\n${input.footerMarkdown}`
+    : agentDescription;
   const ado = input.adoUserToken
     ? new AzureDevOpsService(input.project, undefined, { bearerToken: input.adoUserToken })
     : new AzureDevOpsService(input.project);

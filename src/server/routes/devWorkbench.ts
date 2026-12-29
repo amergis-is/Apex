@@ -701,7 +701,7 @@ router.post('/start', async (req: Request, res: Response) => {
           skillConfig,
           project,
         );
-        const remote = resolveGitRemote(provider, project, repo);
+        const remote = await resolveGitRemote(provider, project, repo);
 
         if (hasApexPath) {
           // Apex PRD-sourced path — skip ADO
@@ -1469,7 +1469,7 @@ router.post('/sessions/:id/push', async (req: Request, res: Response) => {
     }
 
     const { sourceProject, provider, repo, baseBranch } = await resolveSessionCheckoutContext(session);
-    const remote = resolveGitRemote(provider, sourceProject, repo);
+    const remote = await resolveGitRemote(provider, sourceProject, repo);
 
     const workspaceDir = getWorkspaceDir(sessionId);
     const workspaceExists = fs.existsSync(workspaceDir);
@@ -1600,7 +1600,7 @@ router.post('/sessions/:id/conflicts/complete', async (req: Request, res: Respon
     await completeMerge(workspaceDir);
 
     const { sourceProject, provider, repo } = await resolveSessionCheckoutContext(session);
-    const remote = resolveGitRemote(provider, sourceProject, repo);
+    const remote = await resolveGitRemote(provider, sourceProject, repo);
     await pushFeatureBranch(sessionId, session.branchName, remote);
 
     logMyWorkSession('branch.conflict_resolved', {

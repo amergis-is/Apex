@@ -32,8 +32,27 @@ import {
 } from '../services/playbookGuardService';
 import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilityService';
 import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionCapabilityService';
-import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
+import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph } from '../../shared/types/playbook';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
+import {
+  getVersionOverview,
+  scheduleVersionOverview,
+} from '../services/playbookOverviewService';
+import {
+  PlaybookPlannerError,
+  planPlaybookSubgraph,
+} from '../services/playbookSubgraphPlannerService';
+import { getDefinitionStepTelemetry } from '../services/playbookStepTelemetryService';
+import {
+  listPlaybookNotificationRules,
+  PlaybookNotificationRuleError,
+  replacePlaybookNotificationRules,
+} from '../services/playbookNotificationRuleService';
+import {
+  listMutedDefinitionIds,
+  PlaybookSubscriptionError,
+  setPlaybookSubscriptionMode,
+} from '../services/playbookSubscriptionService';
 import {
   CLOUD_AGENT_SETUP_REASON,
   cloudAgentPlaybookSetupGap,
@@ -119,6 +138,13 @@ import {
   PlaybookSpendPolicyValidationError,
   playbookSpendPolicyService,
 } from '../services/playbookSpendPolicyService';
+import {
+  getPlaybookRunLimits,
+  PlaybookRunLimitsError,
+  updatePlaybookRunLimits,
+} from '../services/playbookRunLimitsService';
+import { listPlaybookShowcase } from '../services/playbookShowcaseService';
+import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -330,6 +356,52 @@ router.get(
   },
 );
 
+/** Cross-team Playbook showcase with sanitized metadata and aggregated 30-day metrics. */
+router.get(
+  '/showcase',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const moduleFilter = typeof req.query.module === 'string' ? req.query.module : undefined;
+    const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const limit = typeof rawLimit === 'number' && Number.isFinite(rawLimit) ? rawLimit : undefined;
+    const items = await listPlaybookShowcase({ module: moduleFilter, limit });
+    res.json({ items });
+  },
+);
+
+/** Concurrency limits for this project: effective values, built-in defaults, and current usage. */
+router.get(
+  '/limits',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    res.json(await getPlaybookRunLimits(project));
+  },
+);
+
+/** Replaces this project's limit overrides. A missing field takes the built-in value. */
+router.put(
+  '/limits',
+  requirePermission('playbooks:admin'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const actorUserId = getUserId(req);
+    if (!actorUserId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    try {
+      res.json(await updatePlaybookRunLimits({ project, actorUserId, body: req.body }));
+    } catch (error) {
+      if (error instanceof PlaybookRunLimitsError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+  },
+);
+
 router.patch(
   '/spend-policy',
   requirePermission('playbooks:admin'),
@@ -451,7 +523,12 @@ router.post(
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
-    const body = (req.body ?? {}) as { name?: unknown; summary?: unknown };
+    const body = (req.body ?? {}) as {
+      name?: unknown;
+      summary?: unknown;
+      moduleTags?: unknown;
+      showcaseOptIn?: unknown;
+    };
     if (
       (body.name !== undefined && typeof body.name !== 'string')
       || (body.summary !== undefined && typeof body.summary !== 'string')
@@ -466,6 +543,10 @@ router.post(
         actorUserId,
         name: body.name as string | undefined,
         summary: body.summary as string | undefined,
+        moduleTags: Array.isArray(body.moduleTags)
+          ? body.moduleTags.filter((item): item is string => typeof item === 'string')
+          : undefined,
+        showcaseOptIn: typeof body.showcaseOptIn === 'boolean' ? body.showcaseOptIn : undefined,
       });
       res.status(201).json(shared);
     } catch (error) {
@@ -580,6 +661,89 @@ router.post(
     } catch (error) {
       if (error instanceof PlaybookRecommendationError) {
         res.status(400).json({ error: error.message });
+        return;
+      }
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+const PLAN_SUBGRAPH_MAX_NODES = 200;
+
+/**
+ * Prompt-to-subgraph planner. Returns a proposal for the author to accept or discard. It writes
+ * nothing. The graph comes from the editor, so the draft can have unsaved changes.
+ */
+router.post(
+  '/plan-subgraph',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    if (requestProjectsDisagree(req)) {
+      res.status(400).json({ error: 'Project in the query string and request body do not match.' });
+      return;
+    }
+    const project = resolveRequestProject(req);
+    const body = (req.body ?? {}) as {
+      project?: unknown;
+      definitionId?: unknown;
+      goal?: unknown;
+      graph?: unknown;
+      selectedNodeId?: unknown;
+    };
+    if (!isNonBlankString(project)) {
+      res.status(400).json({ error: 'project is required' });
+      return;
+    }
+    if (!isNonBlankString(body.definitionId)) {
+      res.status(400).json({ error: 'definitionId is required' });
+      return;
+    }
+    if (!isNonBlankString(body.goal)) {
+      res.status(400).json({ error: 'goal is required' });
+      return;
+    }
+    const graph = body.graph as { nodes?: unknown; edges?: unknown } | undefined;
+    if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
+      res.status(400).json({ error: 'graph must contain nodes and edges arrays' });
+      return;
+    }
+    if (graph.nodes.length > PLAN_SUBGRAPH_MAX_NODES) {
+      res.status(400).json({ error: `graph has more than ${PLAN_SUBGRAPH_MAX_NODES} steps` });
+      return;
+    }
+    if (body.selectedNodeId !== undefined && typeof body.selectedNodeId !== 'string') {
+      res.status(400).json({ error: 'selectedNodeId must be a string' });
+      return;
+    }
+
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const definitionId = body.definitionId;
+    try {
+      // Confirms the definition belongs to this project before the planner runs.
+      await getDefinitionDetail(project, definitionId);
+      const plan = await planPlaybookSubgraph({
+        project,
+        userId,
+        goal: body.goal,
+        graph: graph as PlaybookGraph,
+        selectedNodeId: typeof body.selectedNodeId === 'string' ? body.selectedNodeId : undefined,
+      });
+      console.info('[playbook-planner]', JSON.stringify({
+        event: 'plan',
+        definitionId,
+        passes: plan.passes,
+        newSteps: plan.nodes.length,
+        issues: plan.issues.length,
+      }));
+      res.json(plan);
+    } catch (error) {
+      if (error instanceof PlaybookPlannerError) {
+        res.status(502).json({ error: error.message });
         return;
       }
       if (!sendDefinitionError(error, res)) throw error;
@@ -746,6 +910,14 @@ router.post(
         ...(isPlainRecord(sampleRunInput) ? { sampleRunInput } : {}),
       });
       res.status(201).json(result);
+      scheduleVersionOverview({
+        project,
+        definitionId: req.params.definitionId,
+        versionId: result.publishedVersion.id,
+        userId: publishedByUserId,
+      }).catch((error: unknown) => {
+        console.error('[playbook] could not schedule the version overview:', error);
+      });
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;
     }
@@ -784,8 +956,9 @@ router.get(
     const cloudAgentGap = project
       ? await cloudAgentPlaybookSetupGap(project).catch(() => CLOUD_AGENT_SETUP_REASON)
       : null;
+    const paletteItems = listPlaybookStepPaletteItems();
     res.json({
-      items: listPlaybookStepPaletteItems().map((item) =>
+      items: paletteItems.map((item) =>
         item.stepType === 'cloud-agent' && cloudAgentGap ? { ...item, unavailableReason: cloudAgentGap } : item,
       ),
     });
@@ -961,17 +1134,13 @@ router.post(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req);
     const userId = getUserId(req);
-    const { title, skillType, request, modelId } = (req.body ?? {}) as Record<string, unknown>;
+    const { title, request, modelId } = (req.body ?? {}) as Record<string, unknown>;
     if (!project || !userId) {
       res.status(400).json({ error: 'project and a signed-in user are required' });
       return;
     }
     if (typeof title !== 'string' || typeof request !== 'string') {
       res.status(400).json({ error: 'title and request are required' });
-      return;
-    }
-    if (skillType !== 'autonomous' && skillType !== 'interactive') {
-      res.status(400).json({ error: 'skillType must be autonomous or interactive' });
       return;
     }
     if (modelId !== undefined && typeof modelId !== 'string') {
@@ -983,7 +1152,6 @@ router.post(
         project,
         userId,
         title,
-        skillType,
         request,
         ...(typeof modelId === 'string' ? { modelId } : {}),
       }));
@@ -1089,6 +1257,137 @@ router.get(
       });
     } catch (error) {
       if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+/** Returns the stored AI overview, or `overview: null` when none was written for this version. */
+router.get(
+  '/definitions/:definitionId/versions/:versionId/overview',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        overview: await getVersionOverview(project, req.params.definitionId, req.params.versionId),
+      });
+    } catch (error) {
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+/**
+ * `GET /definitions/:definitionId/step-telemetry?project=&days=` — live and recent counts per step
+ * for the dashboard canvas. `days` is clamped to 1..90 and defaults to 14.
+ */
+router.get(
+  '/definitions/:definitionId/step-telemetry',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json(
+        await getDefinitionStepTelemetry({
+          project,
+          definitionId: req.params.definitionId,
+          days: Number.parseInt(String(req.query.days ?? ''), 10),
+        }),
+      );
+    } catch (error) {
+      if (!sendDefinitionError(error, res)) throw error;
+    }
+  },
+);
+
+/**
+ * `GET /definitions/:definitionId/notification-rules?project=` — the lifecycle notice rules.
+ * `PUT` with `{ rules }` replaces the whole list. Both need `playbooks:author`.
+ */
+router.get(
+  '/definitions/:definitionId/notification-rules',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        rules: await listPlaybookNotificationRules({
+          project,
+          definitionId: req.params.definitionId,
+        }),
+      });
+    } catch (error) {
+      if (!sendNotificationRuleError(error, res)) throw error;
+    }
+  },
+);
+
+router.put(
+  '/definitions/:definitionId/notification-rules',
+  requirePermission('playbooks:author'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    try {
+      res.json({
+        rules: await replacePlaybookNotificationRules({
+          project,
+          definitionId: req.params.definitionId,
+          rules: (req.body ?? {}).rules,
+        }),
+      });
+    } catch (error) {
+      if (!sendNotificationRuleError(error, res)) throw error;
+    }
+  },
+);
+
+function sendNotificationRuleError(error: unknown, res: Response): boolean {
+  if (!(error instanceof PlaybookNotificationRuleError)) return false;
+  res.status(error.status).json({ error: error.message });
+  return true;
+}
+
+/** `GET /subscriptions?project=` — the Playbooks this user muted in the project. */
+router.get(
+  '/subscriptions',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    res.json({ mutedDefinitionIds: await listMutedDefinitionIds({ project, userId }) });
+  },
+);
+
+/** `PUT /definitions/:definitionId/subscription?project=` with `{ mode }` — watch or mute one Playbook. */
+router.put(
+  '/definitions/:definitionId/subscription',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const userId = getUserId(req);
+    if (!userId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    try {
+      res.json(
+        await setPlaybookSubscriptionMode({
+          project,
+          userId,
+          definitionId: req.params.definitionId,
+          mode: (req.body ?? {}).mode,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof PlaybookSubscriptionError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      throw error;
     }
   },
 );
@@ -1233,6 +1532,20 @@ router.get(
  * indistinguishable from one that does not exist. That is the intended answer rather than a lossy
  * one: telling a caller a run exists but is not theirs is more than the guard established.
  */
+router.get(
+  '/runs/:runId/usage',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const project = resolveRequestProject(req)!;
+    const rollup = await getPlaybookRunUsageRollup(project, req.params.runId);
+    if (!rollup) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(rollup);
+  },
+);
+
 router.get(
   '/runs/:runId',
   requirePermission('playbooks:view'),

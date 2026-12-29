@@ -262,6 +262,7 @@ export function workflowAllowsAutomaticRerun(workflowClass: InteractiveWorkflowC
     case 'interview':
     case 'adr':
     case 'brainstorm':
+    case 'playbook-step':
       return false;
     default: {
       const unhandled: never = workflowClass;

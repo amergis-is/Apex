@@ -1,5 +1,5 @@
-import { expect, test, E2E_PROJECT } from '../support/fixtures';
-import { stubAdoProjects, suppressSseStreams } from '../support/api-stubs';
+import { expect, test, E2E_PROJECT, selectE2eProject } from '../support/fixtures';
+import { stubAdoProjects, stubHarnessThread, suppressSseStreams } from '../support/api-stubs';
 
 test.describe('FEAT-001 authoritative terminal access', () => {
   test('PBI-001 AC-3 / VT-08 denies another user thread stream without terminal detail', async ({
@@ -44,9 +44,10 @@ test.describe('FEAT-002 event-driven replay authority', () => {
     page,
     loginAsPersona,
   }) => {
+    await selectE2eProject(page);
     await stubAdoProjects(page);
     await suppressSseStreams(page);
-    let streamConnections = 0;
+    let replayConnections = 0;
     let runStatusRequests = 0;
 
     await page.route('**/api/chat/threads/thread-retire/run-status', async (route) => {
@@ -57,40 +58,42 @@ test.describe('FEAT-002 event-driven replay authority', () => {
         body: JSON.stringify({ error: 'Polling must not occur in Retire mode' }),
       });
     });
-    await page.route('**/api/chat/threads/thread-retire/stream', async (route) => {
-      streamConnections += 1;
-      const status = `data: ${JSON.stringify({
-        type: 'status',
-        status: 'running',
-        eventDrivenTermination: true,
-      })}\n\n`;
-      const replayedTerminal = [
-        `id: terminal-event-1\ndata: ${JSON.stringify({
+    await stubHarnessThread(page, 'thread-retire', {
+      harnessArea: 'agent-home',
+      state: { threadStatus: 'running', activeRunId: 'run-retire', phase: 'running' },
+      onConnect: (socket) => {
+        const sendEvent = (id: string, data: Record<string, unknown>) =>
+          socket.send(JSON.stringify({ type: 'event', id, data }));
+        const lastEventId = new URL(socket.url()).searchParams.get('lastEventId');
+        if (lastEventId !== 'running-event-1') {
+          // The first connection drops before the run ends.
+          sendEvent('running-event-1', {
+            type: 'status',
+            status: 'running',
+            eventDrivenTermination: true,
+          });
+          setTimeout(() => void socket.close(), 250);
+          return;
+        }
+        // The reconnect asks for events after the last one, so the ending is replayed.
+        replayConnections += 1;
+        sendEvent('terminal-event-1', {
           type: 'error',
           error: 'Run exceeded configured hard limit',
           runId: 'run-retire',
           eventTimestamp: '2026-08-04T12:00:00.000Z',
           semanticPhase: 'completion',
           semanticStatus: 'failed',
-        })}\n\n`,
-        `id: terminal-event-2\ndata: ${JSON.stringify({
+        });
+        sendEvent('terminal-event-2', {
           type: 'done',
           runId: 'run-retire',
           eventTimestamp: '2026-08-04T12:00:00.001Z',
           semanticPhase: 'completion',
           semanticStatus: 'completed',
-        })}\n\n`,
-      ].join('');
-      await route.fulfill({
-        status: 200,
-        headers: {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-        },
-        body: streamConnections === 1 ? status : `${status}${replayedTerminal}`,
-      });
-    });
-    await page.route('**/api/chat/threads/thread-retire', async (route) => {
+        });
+      },
+    });    await page.route('**/api/chat/threads/thread-retire', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -116,7 +119,7 @@ test.describe('FEAT-002 event-driven replay authority', () => {
       { timeout: 15_000 },
     );
     await expect(page.getByTestId('chat-run-spinner')).toHaveCount(0);
-    expect(streamConnections).toBeGreaterThanOrEqual(2);
+    expect(replayConnections).toBeGreaterThanOrEqual(1);
     expect(runStatusRequests).toBe(0);
   });
 });

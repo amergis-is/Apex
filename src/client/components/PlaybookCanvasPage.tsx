@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Bell,
   CalendarClock,
   FlaskConical,
   MousePointerClick,
@@ -34,8 +35,15 @@ import { PlaybookDryRunPanel } from './PlaybookDryRunPanel';
 import { PlaybookIssueSummary } from './PlaybookIssueSummary';
 import { PlaybookStepInspector } from './PlaybookStepInspector';
 import { PlaybookStepLibrary } from './PlaybookStepLibrary';
-import { PlaybookSuggestPopover, type PlaybookStepSuggestion } from './PlaybookSuggestPopover';
+import {
+  PlaybookSuggestPopover,
+  type PlaybookPlannerProps,
+  type PlaybookStepSuggestion,
+} from './PlaybookSuggestPopover';
+import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
+import { placePlanNodes } from '../utils/playbookPlanPlacement';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
+import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import styles from './PlaybookBuilder.module.css';
 
 const USAGE_STORAGE_KEY = 'apex.playbooks.stepUsage';
@@ -95,12 +103,14 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
   const [graph, setGraph] = useState<PlaybookGraph>({ nodes: [], edges: [] });
   const [positions, setPositions] = useState<PlaybookLayoutPositions>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [planUndo, setPlanUndo] = useState<{ nodeIds: string[] } | null>(null);
   const [savedGraphJson, setSavedGraphJson] = useState('');
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [dryRunOpen, setDryRunOpen] = useState(false);
   const [recommendOpen, setRecommendOpen] = useState(false);
   const [triggersOpen, setTriggersOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const triggers = useQuery<{ triggers: Array<{ id: string; enabled: boolean }> }>({
     queryKey: ['playbook-triggers', project, definitionId],
     queryFn: async () => {
@@ -269,6 +279,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     recordUsage(nodes.map((node) => node.stepType));
     setRecommendOpen(false);
     setTriggersOpen(false);
+    setPlanUndo(null);
     setDryRunOpen(false);
     setSelectedNodeId(nodes[nodes.length - 1].id);
     setToast({
@@ -288,12 +299,26 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     const position = rightmost
       ? { x: rightmost.x + NEW_STEP_OFFSET_X, y: rightmost.y }
       : { x: 80, y: 160 };
-    setPositions((current) => ({ ...current, [id]: position }));
     const config = initialStepConfig(stepType);
-    setGraph((current) => ({
-      ...current,
-      nodes: [...current.nodes, { id, stepType, ...(Object.keys(config).length ? { config } : {}) }],
-    }));
+    if (stepType === 'foreach' || stepType === 'until') {
+      const endId = newPlaybookNodeId('loop-end', [...graph.nodes.map((node) => node.id), id]);
+      const endPosition = { x: position.x + NEW_STEP_OFFSET_X, y: position.y };
+      setPositions((current) => ({ ...current, [id]: position, [endId]: endPosition }));
+      setGraph((current) => ({
+        nodes: [
+          ...current.nodes,
+          { id, stepType, ...(Object.keys(config).length ? { config } : {}) },
+          { id: endId, stepType: 'loop-end', config: { loopStartId: id } },
+        ],
+        edges: [...current.edges, { from: id, to: endId }],
+      }));
+    } else {
+      setPositions((current) => ({ ...current, [id]: position }));
+      setGraph((current) => ({
+        ...current,
+        nodes: [...current.nodes, { id, stepType, ...(Object.keys(config).length ? { config } : {}) }],
+      }));
+    }
     setLayoutDirty(true);
     recordUsage([stepType]);
     setDryRunOpen(false);
@@ -412,6 +437,48 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canAuthor, onSave]);
 
+  /**
+   * Adds a planner proposal the author accepted. The steps are placed to the right of the selected
+   * step. A proposal with issues is never added.
+   */
+  const applyPlan = (plan: PlaybookSubgraphPlan) => {
+    if (!canAuthor || plan.nodes.length === 0 || plan.issues.length > 0) return;
+    const anchor = selectedNodeId ? positions[selectedNodeId] : undefined;
+    const start = anchor
+      ? { x: anchor.x + NEW_STEP_OFFSET_X, y: anchor.y }
+      : { x: 80, y: 160 };
+    const placed = placePlanNodes(plan.nodes, plan.edges, start);
+    setGraph((current) => ({
+      nodes: [...current.nodes, ...plan.nodes],
+      edges: [...current.edges, ...plan.edges],
+    }));
+    setPositions((current) => ({ ...current, ...placed }));
+    setLayoutDirty(true);
+    setPlanUndo({ nodeIds: plan.nodes.map((node) => node.id) });
+    recordUsage(plan.nodes.map((node) => node.stepType));
+    setRecommendOpen(false);
+    setSelectedNodeId(plan.nodes[0].id);
+  };
+
+  /** Removes the steps and connections the last plan added. Edits made since then stay. */
+  const undoPlan = () => {
+    if (!planUndo) return;
+    const removed = new Set(planUndo.nodeIds);
+    setGraph((current) => ({
+      nodes: current.nodes.filter((node) => !removed.has(node.id)),
+      edges: current.edges.filter((edge) => !removed.has(edge.from) && !removed.has(edge.to)),
+    }));
+    setPositions((current) => {
+      const next = { ...current };
+      for (const id of removed) delete next[id];
+      return next;
+    });
+    setLayoutDirty(true);
+    setPlanUndo(null);
+  };
+
+  const planner: PlaybookPlannerProps = { graph, selectedNodeId, onApplyPlan: applyPlan };
+
   if (detail.isPending || layoutQuery.isPending) {
     return <p className={styles.pageMessage}>Loading playbook…</p>;
   }
@@ -467,9 +534,20 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
                   project={project}
                   definitionId={definitionId}
                   onApply={applySuggestions}
+                  planner={planner}
                   onClose={() => setRecommendOpen(false)}
                   {...{ 'data-testid': 'playbook-recommend-form' }}
                 />
+              ) : null}
+              {planUndo ? (
+                <button
+                  type="button"
+                  className={styles.ghostButton}
+                  onClick={undoPlan}
+                  {...{ 'data-testid': 'playbook-plan-undo' }}
+                >
+                  Undo plan
+                </button>
               ) : null}
             </div>
             <button
@@ -478,6 +556,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
               aria-pressed={triggersOpen}
               onClick={() => {
                 setTriggersOpen((open) => !open);
+                setNotificationsOpen(false);
                 setDryRunOpen(false);
               }}
               title={activeTriggerCount ? `${activeTriggerCount} active trigger(s)` : 'No trigger: this Playbook runs only when started by hand'}
@@ -490,6 +569,20 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
               >
                 {triggers.isSuccess ? activeTriggerCount : '·'}
               </span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.ghostButton} ${notificationsOpen ? styles.ghostButtonActive : ''}`}
+              aria-pressed={notificationsOpen}
+              onClick={() => {
+                setNotificationsOpen((open) => !open);
+                setTriggersOpen(false);
+                setDryRunOpen(false);
+              }}
+              title="Who is told when a run waits, fails, expires, or completes"
+              {...{ 'data-testid': 'playbook-canvas-notifications' }}
+            >
+              <Bell size={15} aria-hidden /> Notify
             </button>
             <button
               type="button"
@@ -596,6 +689,35 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
                 dragging from the right edge of one to the left edge of the next.
               </p>
             </div>
+          ) : null}
+
+          {notificationsOpen ? (
+            <aside
+              className={`${styles.drawer} ${styles.triggersDrawer}`}
+              aria-label="Notifications"
+              {...{ 'data-testid': 'playbook-canvas-notifications-drawer' }}
+            >
+              <header className={styles.drawerHeader}>
+                <Bell size={16} aria-hidden className={styles.drawerIcon} />
+                <h2 className={styles.drawerTitle}>Notifications</h2>
+                <button
+                  type="button"
+                  className={styles.iconButton}
+                  onClick={() => setNotificationsOpen(false)}
+                  aria-label="Close notifications"
+                  {...{ 'data-testid': 'playbook-canvas-notifications-close' }}
+                >
+                  <X size={16} aria-hidden />
+                </button>
+              </header>
+              <PlaybookNotificationRulesPanel
+                project={project}
+                definitionId={definitionId}
+                canManage={canAuthor}
+                showHeading={false}
+                {...{ 'data-testid': 'playbook-notification-rules' }}
+              />
+            </aside>
           ) : null}
 
           {triggersOpen ? (

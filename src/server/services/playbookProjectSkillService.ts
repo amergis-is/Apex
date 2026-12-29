@@ -120,9 +120,6 @@ export async function saveProjectPlaybookSkill(input: {
   if (Buffer.byteLength(input.content, 'utf8') > MAX_SKILL_BYTES) {
     throw new ProjectPlaybookSkillError('The skill is over 200,000 bytes.');
   }
-  if (!input.allowCapabilities && !frontmatter.skillType) {
-    throw new ProjectPlaybookSkillError('The skill needs a type: autonomous or interactive.');
-  }
   const companions = input.companions ?? [];
   const companionName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.[A-Za-z0-9]{1,16}$/;
   for (const companion of companions) {
@@ -169,8 +166,8 @@ export async function saveProjectPlaybookSkill(input: {
     skillId,
     versionNumber,
     content: input.content,
-    skillType: frontmatter.skillType,
-    outputKind: frontmatter.outputKind,
+    skillType: null,
+    outputKind: null,
     contentSha256: contentSha256(input.content),
     bundleSha256,
     status: input.status ?? 'published',

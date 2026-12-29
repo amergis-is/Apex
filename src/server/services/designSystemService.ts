@@ -10,6 +10,7 @@
  * requests don't hammer ADO.
  */
 
+import { adoAuthorizationHeaderIfConfigured } from './adoAuthProvider';
 import https from 'https';
 import type { ScreenInventoryRoute } from '../../shared/types/designSystem';
 import type { RepoReader } from '../../shared/types/repoReader';
@@ -231,12 +232,11 @@ function emptyComponentDetailCoverage(
 
 function fetchAdoFile(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   path: string,
   target?: DesignSystemAdoTarget,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(path);
     const { adoProject, repo } = adoRepo(target);
     const apiUrl = new URL(
@@ -246,7 +246,7 @@ function fetchAdoFile(
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'text/plain' },
+      headers: { Authorization: authorization, Accept: 'text/plain' },
     };
 
     const req = https.request(options, (res) => {
@@ -269,13 +269,12 @@ function fetchAdoFile(
 /** Fetch ADO git tree listing for a folder path (returns item paths). */
 function fetchAdoTree(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   folderPath: string,
   recursionLevel: 'OneLevel' | 'Full' = 'OneLevel',
   target?: DesignSystemAdoTarget,
 ): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const encodedPath = encodeURIComponent(folderPath);
     const { adoProject, repo } = adoRepo(target);
     // ADO's items API rejects folder recursion via `path=` with a 400; folder listings
@@ -287,7 +286,7 @@ function fetchAdoTree(
       hostname: apiUrl.hostname,
       path: apiUrl.pathname + apiUrl.search,
       method: 'GET',
-      headers: { Authorization: `Basic ${token}`, Accept: 'application/json' },
+      headers: { Authorization: authorization, Accept: 'application/json' },
     };
 
     const req = https.request(options, (res) => {
@@ -410,10 +409,10 @@ function parseMarkdownFileRefs(markdown: string): string[] {
  * Referenced file content is appended after the root file, separated by headers.
  * Depth is limited to 1 level — references within referenced files are not followed.
  */
-async function fetchUiKnowledgeBase(orgUrl: string, pat: string): Promise<string> {
+async function fetchUiKnowledgeBase(orgUrl: string, authorization: string): Promise<string> {
   let root = '';
   try {
-    root = await fetchAdoFile(orgUrl, pat, UI_KNOWLEDGE_BASE_PATH);
+    root = await fetchAdoFile(orgUrl, authorization, UI_KNOWLEDGE_BASE_PATH);
   } catch (e: any) {
     console.warn(`[designSystemService] ui-knowledge-base: could not fetch ${UI_KNOWLEDGE_BASE_PATH} — ${e.message}`);
     return '';
@@ -427,7 +426,7 @@ async function fetchUiKnowledgeBase(orgUrl: string, pat: string): Promise<string
     refs.map(async (ref) => {
       const adoPath = resolveAdoPath(UI_KNOWLEDGE_BASE_PATH, ref);
       if (!adoPath) return null;
-      const content = await fetchAdoFile(orgUrl, pat, adoPath);
+      const content = await fetchAdoFile(orgUrl, authorization, adoPath);
       return { ref, adoPath, content };
     })
   );
@@ -545,7 +544,7 @@ function extractComponentDetails(
 
 async function fetchAdoComponentSources(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   paths: ReadonlyArray<string>,
 ): Promise<DesignSourceFile[]> {
   const results: Array<DesignSourceFile | null> = Array(paths.length).fill(null);
@@ -559,7 +558,7 @@ async function fetchAdoComponentSources(
       try {
         results[index] = {
           path,
-          content: await fetchAdoFile(orgUrl, pat, path),
+          content: await fetchAdoFile(orgUrl, authorization, path),
         };
       } catch {
         // The coverage result names unreadable candidates as omitted.
@@ -585,7 +584,7 @@ async function fetchAdoComponentSources(
  */
 async function fetchComponentDetails(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   componentPaths: string[],
   options: DesignSystemCatalogOptions,
 ): Promise<ComponentDetails> {
@@ -606,7 +605,7 @@ async function fetchComponentDetails(
     }).readComponents(ranked);
   } else {
     source = 'ado-api';
-    read = await fetchAdoComponentSources(orgUrl, pat, ranked);
+    read = await fetchAdoComponentSources(orgUrl, authorization, ranked);
   }
 
   const budgeted = applyDesignContextBudget(read, budgetBytes);
@@ -663,12 +662,12 @@ export async function getDesignSystemCatalog(
   }
 
   const orgUrl = process.env.ADO_ORG;
-  const pat    = process.env.ADO_PAT;
+  const authorization = await adoAuthorizationHeaderIfConfigured();
   const budgetBytes =
     options.componentDetailBudgetBytes
     ?? DEFAULT_DESIGN_CONTEXT_BUDGET_BYTES;
 
-  if ((!orgUrl || !pat) && !options.componentReader) {
+  if ((!orgUrl || !authorization) && !options.componentReader) {
     console.warn('[designSystemService] ADO_ORG or ADO_PAT not set — returning empty catalog');
     return {
       routes: [],
@@ -688,7 +687,7 @@ export async function getDesignSystemCatalog(
     try {
       const src = options.componentReader
         ? await options.componentReader.readFile(p)
-        : await fetchAdoFile(orgUrl!, pat!, p);
+        : await fetchAdoFile(orgUrl!, authorization!, p);
       if (src.trim()) { routes = parseRoutes(src); break; }
     } catch (e: any) {
       console.warn(`[designSystemService] routes: skipping ${p} — ${e.message}`);
@@ -701,7 +700,7 @@ export async function getDesignSystemCatalog(
     try {
       const css = options.componentReader
         ? await options.componentReader.readFile(p)
-        : await fetchAdoFile(orgUrl!, pat!, p);
+        : await fetchAdoFile(orgUrl!, authorization!, p);
       if (css.trim()) { tokensCss = parseTokens(css); break; }
     } catch (e: any) {
       console.warn(`[designSystemService] tokens: skipping ${p} — ${e.message}`);
@@ -720,14 +719,14 @@ export async function getDesignSystemCatalog(
         ? (await options.componentReader.listDir(folder))
             .filter((entry) => !entry.isFolder)
             .map((entry) => entry.path)
-        : await fetchAdoTree(orgUrl!, pat!, folder);
+        : await fetchAdoTree(orgUrl!, authorization!, folder);
       componentNames = pathsToComponentNames(paths);
       if (componentNames.length > 0) {
         try {
           const componentFilePaths = paths.filter(isComponentSourcePath);
           const details = await fetchComponentDetails(
             orgUrl ?? '',
-            pat ?? '',
+            authorization ?? '',
             componentFilePaths,
             options,
           );
@@ -758,7 +757,7 @@ export async function getDesignSystemCatalog(
   /* ── UI Knowledge Base (SKILL.md + any referenced .md files) ── */
   const uiKnowledgeBase = options.componentReader
     ? await fetchUiKnowledgeBaseFromReader(options.componentReader)
-    : await fetchUiKnowledgeBase(orgUrl!, pat!);
+    : await fetchUiKnowledgeBase(orgUrl!, authorization!);
 
   const catalog: DesignSystemCatalog = {
     routes,
@@ -939,7 +938,7 @@ function extractFileToken(cell: string): string {
 /** Try fetching a source file, attempting common extensions when none is given. */
 async function fetchSourceWithExtensions(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   pathNoExt: string,
   target?: DesignSystemAdoTarget,
 ): Promise<{ path: string; src: string } | null> {
@@ -954,7 +953,7 @@ async function fetchSourceWithExtensions(
 
   for (const candidate of candidates) {
     try {
-      const src = await fetchAdoFile(orgUrl, pat, candidate, target);
+      const src = await fetchAdoFile(orgUrl, authorization, candidate, target);
       if (src.trim()) return { path: candidate, src };
     } catch {
       // try next candidate
@@ -966,7 +965,7 @@ async function fetchSourceWithExtensions(
 /** Locate a component file by basename or component name across the component trees. */
 async function findComponentPath(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   token: string,
   target?: DesignSystemAdoTarget,
 ): Promise<string | null> {
@@ -978,7 +977,7 @@ async function findComponentPath(
 
   for (const folder of componentIndexPaths(target)) {
     try {
-      const paths = await fetchAdoTree(orgUrl, pat, folder, 'Full', target);
+      const paths = await fetchAdoTree(orgUrl, authorization, folder, 'Full', target);
       const hit = paths.find(p => exts.some(ext => p.toLowerCase().endsWith(`/${wantStem}.${ext}`)));
       if (hit) return hit;
     } catch (e: any) {
@@ -994,7 +993,7 @@ async function findComponentPath(
  */
 async function resolvePageFilePath(
   orgUrl: string,
-  pat: string,
+  authorization: string,
   route: string,
   target?: DesignSystemAdoTarget,
 ): Promise<string | null> {
@@ -1004,16 +1003,16 @@ async function resolvePageFilePath(
     : (target ? null : SCREENS_INVENTORY_PATH);
   try {
     if (inventoryPath) {
-      const md = await fetchAdoFile(orgUrl, pat, inventoryPath, target);
+      const md = await fetchAdoFile(orgUrl, authorization, inventoryPath, target);
       const match = parseScreenInventory(md).find(r => routesEqual(r.route, route));
       if (match?.file) {
         const token = extractFileToken(match.file);
         if (token) {
           if (token.includes('/')) {
-            const direct = await fetchSourceWithExtensions(orgUrl, pat, rootClientAppPath(token, target), target);
+            const direct = await fetchSourceWithExtensions(orgUrl, authorization, rootClientAppPath(token, target), target);
             if (direct) return direct.path;
           }
-          const located = await findComponentPath(orgUrl, pat, token, target);
+          const located = await findComponentPath(orgUrl, authorization, token, target);
           if (located) return located;
         }
       }
@@ -1028,7 +1027,7 @@ async function resolvePageFilePath(
     const camel = slug.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     const pascal = camel.charAt(0).toUpperCase() + camel.slice(1);
     for (const guess of [pascal, `${pascal}View`, `${pascal}Page`]) {
-      const located = await findComponentPath(orgUrl, pat, guess, target);
+      const located = await findComponentPath(orgUrl, authorization, guess, target);
       if (located) return located;
     }
   }
@@ -1107,15 +1106,15 @@ export async function fetchExistingPageContext(
   }
 
   const orgUrl = process.env.ADO_ORG;
-  const pat = process.env.ADO_PAT;
-  if (!orgUrl || !pat) {
+  const authorization = await adoAuthorizationHeaderIfConfigured();
+  if (!orgUrl || !authorization) {
     console.warn('[designSystemService] fetchExistingPageContext: ADO_ORG or ADO_PAT not set');
     return '';
   }
 
   let pagePath: string | null = null;
   try {
-    pagePath = await resolvePageFilePath(orgUrl, pat, route, target);
+    pagePath = await resolvePageFilePath(orgUrl, authorization, route, target);
   } catch (e: any) {
     console.warn(`[designSystemService] fetchExistingPageContext: resolve failed for ${route} — ${e.message}`);
   }
@@ -1124,7 +1123,7 @@ export async function fetchExistingPageContext(
     return '';
   }
 
-  const page = await fetchSourceWithExtensions(orgUrl, pat, pagePath, target);
+  const page = await fetchSourceWithExtensions(orgUrl, authorization, pagePath, target);
   if (!page) {
     console.warn(`[designSystemService] fetchExistingPageContext: could not fetch source at ${pagePath}`);
     return '';
@@ -1167,8 +1166,8 @@ export async function fetchExistingPageContext(
       const seedNames = (row?.keyComponents ?? []).filter(kc => matchesKeywords(kc, keywords));
       const seeds = await Promise.allSettled(
         seedNames.map(async name => {
-          const located = await findComponentPath(orgUrl, pat, name, target);
-          return located ? fetchSourceWithExtensions(orgUrl, pat, located, target) : null;
+          const located = await findComponentPath(orgUrl, authorization, name, target);
+          return located ? fetchSourceWithExtensions(orgUrl, authorization, located, target) : null;
         }),
       );
       for (const result of seeds) {
@@ -1207,7 +1206,7 @@ export async function fetchExistingPageContext(
 
     const fetched = await Promise.allSettled(
       entries.map(async ([ref, depth]) => {
-        const r = await fetchSourceWithExtensions(orgUrl, pat, ref, target);
+        const r = await fetchSourceWithExtensions(orgUrl, authorization, ref, target);
         return r ? { path: r.path, src: r.src, depth } : null;
       }),
     );
@@ -1293,12 +1292,12 @@ export async function getScreenInventory(target?: DesignSystemAdoTarget): Promis
       );
     } else {
       const orgUrl = process.env.ADO_ORG;
-      const pat = process.env.ADO_PAT;
-      if (!orgUrl || !pat) {
+      const authorization = await adoAuthorizationHeaderIfConfigured();
+      if (!orgUrl || !authorization) {
         console.warn('[designSystemService] getScreenInventory: ADO_ORG or ADO_PAT not set — returning empty inventory');
         return [];
       }
-      md = await fetchAdoFile(orgUrl, pat, inventoryPath, target);
+      md = await fetchAdoFile(orgUrl, authorization, inventoryPath, target);
     }
     const rows = parseScreenInventory(md);
     screenInventoryCache.set(cacheKey, { rows, fetchedAt: now });

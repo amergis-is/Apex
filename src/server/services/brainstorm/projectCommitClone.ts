@@ -7,7 +7,7 @@ type CloneCachedInput = Parameters<typeof cloneCachedCommit>[0];
 export interface ProjectCommitCloneDeps {
   isWholeV2Project: (project: string) => Promise<boolean>;
   isRepoCacheDir: (dir: string) => boolean;
-  resolveRemoteUrl: (provider: 'github' | 'ado', project: string, repository: string) => string;
+  resolveRemoteUrl: (provider: 'github' | 'ado', project: string, repository: string) => Promise<string>;
   cloneCached: (input: CloneCachedInput) => Promise<void>;
   cloneTemporary: typeof cloneTemporaryAtSha;
 }
@@ -21,8 +21,8 @@ export async function isWholeV2Project(project: string): Promise<boolean> {
 const defaultDeps: ProjectCommitCloneDeps = {
   isWholeV2Project,
   isRepoCacheDir,
-  resolveRemoteUrl: (provider, project, repository) =>
-    resolveGitRemote(provider, project, repository).url,
+  resolveRemoteUrl: async (provider, project, repository) =>
+    (await resolveGitRemote(provider, project, repository)).url,
   cloneCached: cloneCachedCommit,
   cloneTemporary: cloneTemporaryAtSha,
 };
@@ -46,7 +46,7 @@ export async function cloneProjectCommit(
     return deps.cloneCached(input);
   }
   const result = await deps.cloneTemporary({
-    url: deps.resolveRemoteUrl(identity.provider, identity.project, identity.repository),
+    url: await deps.resolveRemoteUrl(identity.provider, identity.project, identity.repository),
     sha: input.sha,
     destination: input.destination,
     signal: input.signal,

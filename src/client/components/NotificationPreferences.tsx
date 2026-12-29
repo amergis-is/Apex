@@ -16,8 +16,26 @@ import {
 import { playGenerationSound } from '../utils/generationSound';
 import styles from './NotificationPreferences.module.css';
 
-const NOTIFICATION_TYPES: { type: NotificationType; label: string; description: string; comingSoon?: boolean }[] = [
+const NOTIFICATION_TYPES: {
+  type: NotificationType;
+  label: string;
+  description: string;
+  comingSoon?: boolean;
+  /** Used when the user has no saved toast choice. Defaults to on. */
+  defaultToast?: boolean;
+}[] = [
   { type: 'user-action', label: 'User Actions', description: 'Assignments, approvals, rejections, revisions' },
+  {
+    type: 'playbook-action',
+    label: 'Playbooks — Action Required',
+    description: 'Approval gates and questions waiting on you',
+  },
+  {
+    type: 'playbook-update',
+    label: 'Playbooks — Run Updates',
+    description: 'Runs started, completed, failed, or expired',
+    defaultToast: false,
+  },
   {
     type: 'system',
     label: 'System Events',
@@ -93,10 +111,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
           {updatePref.error?.message || 'Failed to update notification preference. Previous value retained.'}
         </div>
       )}
-      {NOTIFICATION_TYPES.map(({ type, label, description, comingSoon }) => {
+      {NOTIFICATION_TYPES.map(({ type, label, description, comingSoon, defaultToast = true }) => {
         const pref = getPreference(type);
         const enabled = pref?.enabled ?? true;
-        const toastEnabled = pref?.toastEnabled ?? true;
+        const toastEnabled = pref?.toastEnabled ?? defaultToast;
 
         return (
           <div key={type} className={`${styles['prefs-row']} ${comingSoon ? styles['prefs-row-coming-soon'] : ''}`}>

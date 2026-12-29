@@ -130,6 +130,6 @@ describe('Playbook execution capability policy', () => {
       skillContent: skill,
       companions,
     }));
-    expect(parsePlaybookSkillFrontmatter('---\nname: local\ndescription: Mine\nmetadata:\n  apex:\n    output-kind: report@1\n---\n').outputKind).toBe('report@1');
+    expect(parsePlaybookSkillFrontmatter('---\nname: local\ndescription: Mine\nmetadata:\n  apex:\n    output-kind: report@1\n---\n').outputKind).toBeNull();
   });
 });

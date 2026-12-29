@@ -288,7 +288,7 @@ async function runClone(claimed: typeof brainstormRepositories.$inferSelect): Pr
   const destination = sharedBrainstormRepositoryMirrorDir(claimed.id);
   const legacyDestination = legacyBrainstormRepositoryMirrorDir(claimed.id);
   const url = new URL(claimed.cloneUrl);
-  const creds = credentialsForCloneUrl(url);
+  const creds = await credentialsForCloneUrl(url);
   const parsed = parseCloneUrlGroundingIdentity(
     claimed.cloneUrl,
     claimed.project,

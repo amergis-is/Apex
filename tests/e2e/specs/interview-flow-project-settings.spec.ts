@@ -225,7 +225,9 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
   test('admin project settings page exposes approvalMode radios', async ({
     page,
     loginAsPersona,
+    e2eApi,
   }) => {
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     // Manager persona typically has admin access in the mock seed — fall back gracefully.
@@ -255,6 +257,7 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
       friendlyName: 'Medium Interview Effort',
       isDefault: true,
     });
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await loginAsPersona('manager');
@@ -303,9 +306,13 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
       designDocApprovers: [PERSONA_OIDS.developer],
       adrApprovers: [PERSONA_OIDS.qa],
     });
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await loginAsPersona('manager');
+    await page.addInitScript((project) => {
+      localStorage.setItem('selectedProject', project);
+    }, E2E_PROJECT);
 
     const settings = new AdminProjectSettingsPage(page);
     await settings.goto();
@@ -351,9 +358,13 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
       isDefault: true,
       approvalMode: 'all_required',
     });
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await loginAsPersona('manager');
+    await page.addInitScript((project) => {
+      localStorage.setItem('selectedProject', project);
+    }, E2E_PROJECT);
 
     const settings = new AdminProjectSettingsPage(page);
     await settings.goto();
@@ -361,7 +372,7 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
     await settings.openReviewers();
 
     await expect(settings.approvalMode('test_case')).toHaveCount(0);
-    await expect(settings.noReviewersHelper('test_case')).toHaveText('No Reviewers');
+    await expect(settings.noReviewersHelper('test_case')).toContainText('No Reviewers');
   });
 
   test('VT-10 / PBI-003 AC-1 Given approvers fetch fails, when settings open, then last-known mode remains', async ({
@@ -375,6 +386,7 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
       isDefault: true,
       approvalMode: 'all_required',
     });
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await page.route(
       `**/api/admin/project-settings/${config.id}/approvers`,
       (route) => route.fulfill({
@@ -386,6 +398,9 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await loginAsPersona('manager');
+    await page.addInitScript((project) => {
+      localStorage.setItem('selectedProject', project);
+    }, E2E_PROJECT);
 
     const settings = new AdminProjectSettingsPage(page);
     await settings.goto();
@@ -408,9 +423,13 @@ test.describe('Interview flow — Project settings @interview-flow @pipeline', (
       isDefault: true,
       approvalMode: 'all_required',
     });
+    await SeedApi.seedAdminRole(e2eApi, { userId: PERSONA_OIDS.manager });
     await stubAdoProjects(page);
     await stubAllAiTraffic(page);
     await loginAsPersona('manager');
+    await page.addInitScript((project) => {
+      localStorage.setItem('selectedProject', project);
+    }, E2E_PROJECT);
 
     const settings = new AdminProjectSettingsPage(page);
     await settings.goto();

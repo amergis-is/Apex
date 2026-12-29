@@ -9,8 +9,10 @@ import {
   useGenerateTestCasesForAdoWorkItem,
   useGenerateTestCasesForPrd,
   usePublishAdoTestSuite,
+  useQaLabAssignableUsers,
   useQaLabWorkItemDetail,
   useQaLabWorkItems,
+  useQaLabWorkItemStates,
   useWorkItemTestCases,
 } from '../../hooks/useQaLab';
 import { QaLabView } from '../QaLabView';
@@ -30,6 +32,7 @@ jest.mock('../../hooks/useQaLab', () => {
   return {
     ...actual,
     useQaLabWorkItems: jest.fn(),
+    useQaLabWorkItemStates: jest.fn(),
     useWorkItemTestCases: jest.fn(),
     useQaLabWorkItemDetail: jest.fn(),
     useGenerateTestCasesForPrd: jest.fn(),
@@ -39,6 +42,7 @@ jest.mock('../../hooks/useQaLab', () => {
     useAdoCaseReview: jest.fn(),
     useAdoGenerationCandidates: jest.fn(),
     useCreateWorkItemBug: jest.fn(),
+    useQaLabAssignableUsers: jest.fn(),
   };
 });
 
@@ -64,7 +68,7 @@ const idleMutation = () => ({
 
 let createBugMutateAsync: jest.Mock<
   Promise<QaLabWorkItemBug>,
-  [{ title: string; description: string; files: File[] }]
+  [{ title: string; description: string; assignedTo?: string; files: File[] }]
 >;
 
 beforeEach(() => {
@@ -86,6 +90,13 @@ beforeEach(() => {
     isError: false,
     error: null,
   } as unknown as ReturnType<typeof useQaLabWorkItems>);
+
+  jest.mocked(useQaLabWorkItemStates).mockReturnValue({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    error: null,
+  } as unknown as ReturnType<typeof useQaLabWorkItemStates>);
 
   jest.mocked(useWorkItemTestCases).mockReturnValue({
     data: { suites: [], sources: [], generation: null, externalSuite: null },
@@ -123,6 +134,11 @@ beforeEach(() => {
     isError: false,
     error: null,
   } as unknown as ReturnType<typeof useAdoGenerationCandidates>);
+  jest.mocked(useQaLabAssignableUsers).mockReturnValue({
+    data: { users: [] },
+    isLoading: false,
+    isError: false,
+  } as unknown as ReturnType<typeof useQaLabAssignableUsers>);
   jest.mocked(useCreateWorkItemBug).mockReturnValue({
     mutateAsync: createBugMutateAsync,
     isPending: false,

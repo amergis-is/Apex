@@ -31,6 +31,7 @@ import {
   type PlaybookFlowEdge,
   type PlaybookFlowNode,
   type PlaybookFlowNodeData,
+  type PlaybookNodeBadge,
 } from '../utils/playbookCanvasGraph';
 import { nodeSubtitle, nodeSummary, stepMeta } from './playbookStepCatalog';
 import { stepStatusLabel } from './playbookStatusFormat';
@@ -116,7 +117,29 @@ type PlaybookCanvasProps = {
   nodeIssues?: Record<string, string[]>;
   /** Connections the server found a problem on. They are drawn in the error colour. */
   edgeIssues?: ReadonlyArray<{ from: string; to: string }>;
+  /** Chips to draw under each step, by step id. The dashboard canvas sets these from live counts. */
+  nodeBadges?: Record<string, PlaybookNodeBadge[]>;
 };
+
+/** Live counts and failure rates the dashboard canvas draws under a step. */
+function NodeBadges({ badges, label }: { badges: PlaybookNodeBadge[] | undefined; label: string }) {
+  if (!badges?.length) return null;
+  return (
+    <span className={styles.nodeBadges}>
+      {badges.map((badge) => (
+        <span
+          key={badge.key}
+          className={styles.nodeBadge}
+          data-tone={badge.tone}
+          title={badge.title}
+          {...{ 'data-testid': `playbook-canvas-badge-${label}-${badge.key}` }}
+        >
+          {badge.text}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 function NodeRunStatus({ status }: { status: string | undefined }) {
   if (!status) return null;
@@ -163,6 +186,7 @@ function PlaybookStepNode({ data, selected }: NodeProps<Node<PlaybookFlowNodeDat
         )}
       </span>
       <NodeRunStatus status={data.runStatus} />
+      <NodeBadges badges={data.badges} label={data.label} />
       <Handle className={styles.handle} type="source" position={Position.Right} isConnectable={!data.readOnly} />
     </div>
   );
@@ -189,6 +213,7 @@ function PlaybookConnectorNode({ data, selected }: NodeProps<Node<PlaybookFlowNo
       </span>
       <span className={styles.connectorLabel}>{summary || meta.title}</span>
       <NodeRunStatus status={data.runStatus} />
+      <NodeBadges badges={data.badges} label={data.label} />
       <Handle className={styles.handle} type="source" position={Position.Right} isConnectable={!data.readOnly} />
     </div>
   );
@@ -207,6 +232,7 @@ function PlaybookCanvasInner({
   onSelectNode,
   nodeIssues,
   edgeIssues,
+  nodeBadges,
 }: PlaybookCanvasProps) {
   const { screenToFlowPosition } = useReactFlow();
   const flaggedEdges = useMemo(
@@ -238,6 +264,7 @@ function PlaybookCanvasInner({
       stepStatusByNodeId: stepStatusByNodeId ?? null,
       nodeIssues: nodeIssues ?? null,
       edgeIssues: edgeIssues ?? null,
+      nodeBadges: nodeBadges ?? null,
     });
     // Status and problems arrive on their own. Rebuilding the nodes from props would drop a drag
     // still in progress.
@@ -253,6 +280,7 @@ function PlaybookCanvasInner({
             readOnly,
             runStatus: stepStatusByNodeId?.[node.id],
             issues: nodeIssues?.[node.id],
+            badges: nodeBadges?.[node.id],
           },
         })),
       );
@@ -270,6 +298,7 @@ function PlaybookCanvasInner({
           readOnly,
           runStatus: stepStatusByNodeId?.[node.id],
           issues: nodeIssues?.[node.id],
+          badges: nodeBadges?.[node.id],
         },
         selected: node.id === selectedNodeId,
       })),
@@ -284,6 +313,7 @@ function PlaybookCanvasInner({
     selectedNodeId,
     nodeIssues,
     edgeIssues,
+    nodeBadges,
     flaggedEdges,
     setNodes,
     setEdges,

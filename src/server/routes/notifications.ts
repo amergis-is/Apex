@@ -11,6 +11,20 @@ import {
 } from '../services/notificationService';
 import { getUserId } from '../utils/requestUser';
 import type { NotificationType } from '../../shared/types/notification';
+import {
+  decideGateFromNotification,
+  GateNotificationError,
+} from '../services/playbookGateCardService';
+import {
+  ApprovalMissingDeadlineError,
+  ApprovalNotAwaitingError,
+  ApprovalNotPermittedError,
+} from '../services/playbookSteps/approvalGateAdapter';
+import {
+  PlaybookGateEmptyPoolError,
+  PlaybookGateForbiddenError,
+  PlaybookGateNotFoundError,
+} from '../services/playbookGateService';
 
 const router = Router();
 
@@ -50,6 +64,52 @@ router.patch('/:id/read', async (req, res) => {
   } catch (err) {
     console.error('[notifications] PATCH /:id/read error:', err);
     res.status(500).json({ error: 'Failed to mark notification as read' });
+  }
+});
+
+/**
+ * `POST /api/notifications/:id/playbook-decision` — approve or reject a Playbook gate from the bell.
+ *
+ * It sits here, not under `/api/playbooks`, because that router requires a project on every call
+ * and the bell has none. The project comes from the run the notification belongs to.
+ */
+router.post('/:id/playbook-decision', async (req, res) => {
+  const userId = getUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  const decision = (req.body ?? {}).decision;
+  if (decision !== 'approved' && decision !== 'rejected') {
+    res.status(400).json({ error: "decision must be 'approved' or 'rejected'" });
+    return;
+  }
+  try {
+    const result = await decideGateFromNotification({
+      notificationId: req.params.id,
+      userId,
+      decision,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof GateNotificationError || err instanceof PlaybookGateNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    if (err instanceof ApprovalNotPermittedError || err instanceof PlaybookGateForbiddenError) {
+      res.status(403).json({ error: err.message });
+      return;
+    }
+    if (
+      err instanceof PlaybookGateEmptyPoolError ||
+      err instanceof ApprovalNotAwaitingError ||
+      err instanceof ApprovalMissingDeadlineError
+    ) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    console.error('[notifications] POST /:id/playbook-decision error:', err);
+    res.status(500).json({ error: 'Failed to record the decision' });
   }
 });
 

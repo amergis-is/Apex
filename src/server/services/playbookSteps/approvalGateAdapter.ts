@@ -13,7 +13,7 @@
  * no longer `suspended`, and is reported as already-decided. Reading the row first and then writing
  * would leave a window between the two where a second submission sees `suspended` as well.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { playbookRuns, playbookStepRuns } from '../../db/schema';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
@@ -29,7 +29,10 @@ import {
 import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
 import { snapshotGateAtSuspend } from '../playbookGateService';
 import { createNotification } from '../notificationService';
+import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
 import { resolveRunStepConfig } from '../playbookStepBindings';
+import { buildGateCardTokens } from '../playbookGateCardToken';
+import { summarizeStepOutput } from '../playbookGateSummary';
 
 const STEP_TYPE = 'approval-gate';
 
@@ -117,30 +120,72 @@ export async function executeApprovalGateStep(
   }
 
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });
-  if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds);
+  if (config.notifyApprovers) await notifyApprovers(context, config, approverUserIds, expiresAt);
+  await dispatchPlaybookLifecycleNotifications({
+    eventKind: 'gate_waiting',
+    runId: context.runId,
+    stepRunId: context.stepRunId,
+    stepId: context.stepId,
+  });
 
   return { kind: 'suspended', expiresAt };
 }
 
 /** A failed notification is logged and does not stop the gate from waiting. */
+/** The deadline as UTC text. The server runs in UTC, so the text needs no locale. */
+function formatDeadlineUtc(isoTime: string): string {
+  return `${isoTime.replace('T', ' ').slice(0, 16)} UTC`;
+}
+
+/**
+ * The gated step's output as a short preview for the Teams card. Null when the gate names no step,
+ * the step has no output yet, or the read fails. A failed read does not stop the approval notice.
+ */
+async function loadGateSummary(runId: string, gatedStepId: string | undefined): Promise<string | null> {
+  if (!gatedStepId) return null;
+  try {
+    const [gated] = await db
+      .select({ output: playbookStepRuns.outputInline })
+      .from(playbookStepRuns)
+      .where(and(eq(playbookStepRuns.runId, runId), eq(playbookStepRuns.stepId, gatedStepId)))
+      .limit(1);
+    return summarizeStepOutput(gated?.output);
+  } catch (error) {
+    console.warn(`[playbook] could not load gate summary for run ${runId}:`, error);
+    return null;
+  }
+}
+
 async function notifyApprovers(
   context: PlaybookStepExecutionContext,
   config: ApprovalGateStepConfig,
   approverUserIds: readonly string[],
+  expiresAt: string,
 ): Promise<void> {
   const node = context.graph?.nodes.find((candidate) => candidate.id === context.stepId);
   const stepName = node?.title?.trim() || 'A Playbook approval';
+  // Null when PLAYBOOK_CARD_SIGNING_SECRET is unset. The Teams card then has no buttons.
+  const teamsGateTokens = buildGateCardTokens({
+    project: context.project,
+    runId: context.runId,
+    stepRunId: context.stepRunId,
+  }) ?? undefined;
+  const teamsSummary = await loadGateSummary(context.runId, config.gatedStepId);
   const results = await Promise.allSettled(
     approverUserIds.map((userId) =>
       createNotification(
         userId,
         {
-          type: 'user-action',
+          type: 'playbook-action',
           title: `Approval needed: ${stepName}`,
-          body: config.subject?.trim() || 'A Playbook run is waiting for your decision.',
+          body: `${config.subject?.trim() || 'A Playbook run is waiting for your decision.'}\n\nRespond by ${formatDeadlineUtc(expiresAt)}`,
           link: `/playbooks/runs/${context.runId}`,
         },
-        { dedupeKey: `playbook-gate:${context.stepRunId}:${userId}` },
+        {
+          dedupeKey: `playbook-gate:${context.stepRunId}:${userId}`,
+          ...(teamsGateTokens ? { teamsGateTokens } : {}),
+          ...(teamsSummary ? { teamsSummary } : {}),
+        },
       ),
     ),
   );

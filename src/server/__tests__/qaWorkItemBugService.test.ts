@@ -83,6 +83,54 @@ describe('qaWorkItemBugService', () => {
     });
   });
 
+  describe('assignee', () => {
+    it('passes the trimmed assignee email to createBugWorkItem', async () => {
+      const ado = makeAdoMock();
+
+      await createWorkItemBug(ado, {
+        project: 'Proj',
+        parentId: 123,
+        title: 'Totals are wrong',
+        description: '',
+        assignedTo: '  grace@example.com ',
+        files: [],
+      });
+
+      expect(ado.createBugWorkItem.mock.calls[0][0].assignedTo).toBe('grace@example.com');
+    });
+
+    it('leaves assignedTo out when the assignee is empty or missing', async () => {
+      const ado = makeAdoMock();
+
+      await createWorkItemBug(ado, {
+        project: 'Proj',
+        parentId: 123,
+        title: 'Totals are wrong',
+        description: '',
+        assignedTo: '   ',
+        files: [],
+      });
+
+      expect('assignedTo' in ado.createBugWorkItem.mock.calls[0][0]).toBe(false);
+    });
+
+    it('rejects an assignee longer than 256 characters before calling Azure DevOps', async () => {
+      const ado = makeAdoMock();
+
+      await expect(
+        createWorkItemBug(ado, {
+          project: 'Proj',
+          parentId: 123,
+          title: 'Totals are wrong',
+          description: '',
+          assignedTo: 'a'.repeat(257),
+          files: [],
+        }),
+      ).rejects.toBeInstanceOf(QaWorkItemBugInputError);
+      expect(ado.createBugWorkItem).not.toHaveBeenCalled();
+    });
+  });
+
   describe('TBI-001 DoD-1 / VT-02: ADO rejection error wrapping and passthrough', () => {
     it('wraps createBugWorkItem rejection with statusCode 400 in QaWorkItemBugRejectedError preserving original message', async () => {
       const adoErr = Object.assign(new Error('TF401232: Parent type not supported'), {

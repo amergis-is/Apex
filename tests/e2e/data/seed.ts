@@ -8,8 +8,13 @@ import type { APIRequestContext } from '@playwright/test';
 
 const E2E_API = 'http://127.0.0.1:3001/e2e';
 
-async function post<T>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
-  const res = await request.post(`${E2E_API}${path}`, data !== undefined ? { data } : undefined);
+async function post<T>(
+  request: APIRequestContext,
+  path: string,
+  data?: unknown,
+  maxRetries = 0,
+): Promise<T> {
+  const res = await request.post(`${E2E_API}${path}`, { data, maxRetries });
   if (!res.ok()) {
     const body = await res.text().catch(() => '');
     throw new Error(`[E2E seed] POST ${path} → ${res.status()}: ${body}`);
@@ -161,7 +166,8 @@ export const SeedApi = {
    * Call this in afterEach to keep the database clean between tests.
    */
   async reset(request: APIRequestContext): Promise<void> {
-    await post(request, '/reset');
+    // Playwright retries only on ECONNRESET. Reset is safe to repeat; seed calls are not.
+    await post(request, '/reset', undefined, 2);
   },
 
   async seedInterview(
@@ -393,6 +399,10 @@ export const SeedApi = {
     await post(request, '/seed/admin-role', opts);
   },
 
+  /**
+   * Seed a Playbook definition. The author becomes a platform admin until reset();
+   * the viewer gets only a `playbooks:view` role grant, which Apex ignores.
+   */
   async seedPlaybookLifecycle(
     request: APIRequestContext,
     opts: {
@@ -470,7 +480,8 @@ export const SeedApi = {
     project: string,
     enabledViews: string[],
   ): Promise<void> {
-    await post(request, '/seed/menu-settings', { project, enabledViews });
+    // Server upserts on project. Safe to retry on ECONNRESET only.
+    await post(request, '/seed/menu-settings', { project, enabledViews }, 2);
   },
 
   async seedObservabilityTelemetry(

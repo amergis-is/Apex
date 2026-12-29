@@ -3,6 +3,7 @@
  * run start. Uses the Apex ADO token, never the Cloud Agent identity.
  */
 import https from 'https';
+import { adoAuthorizationHeaderIfConfigured } from '../adoAuthProvider';
 import { fetchAdoFileGeneric, fetchAdoTreeGeneric } from '../../utils/adoFileFetch';
 import {
   RepoReadUnavailableError,
@@ -16,17 +17,17 @@ function isNotFound(err: unknown): boolean {
   return err instanceof Error && /^ADO 404\b/.test(err.message);
 }
 
-function credentials(): { orgUrl: string; pat: string } {
+async function credentials(): Promise<{ orgUrl: string; authorization: string }> {
   const orgUrl = process.env.ADO_ORG;
-  const pat = process.env.ADO_PAT;
-  if (!orgUrl || !pat) throw new RepoReadUnavailableError(new Error('ADO_ORG or ADO_PAT not set'));
-  return { orgUrl, pat };
+  const authorization = orgUrl ? await adoAuthorizationHeaderIfConfigured() : null;
+  if (!orgUrl || !authorization) throw new RepoReadUnavailableError(new Error('ADO_ORG or ADO_PAT not set'));
+  return { orgUrl, authorization };
 }
 
 export async function readRepoFile(coords: AdoRepoCoords, path: string): Promise<string | null> {
-  const { orgUrl, pat } = credentials();
+  const { orgUrl, authorization } = await credentials();
   try {
-    return await fetchAdoFileGeneric(orgUrl, pat, coords.adoProject, coords.repo, path, coords.branch, PREFLIGHT_READ_TIMEOUT_MS);
+    return await fetchAdoFileGeneric(orgUrl, authorization, coords.adoProject, coords.repo, path, coords.branch, PREFLIGHT_READ_TIMEOUT_MS);
   } catch (err) {
     if (isNotFound(err)) return null;
     throw new RepoReadUnavailableError(err);
@@ -34,11 +35,11 @@ export async function readRepoFile(coords: AdoRepoCoords, path: string): Promise
 }
 
 export async function listRepoFolder(coords: AdoRepoCoords, path: string): Promise<string[] | null> {
-  const { orgUrl, pat } = credentials();
+  const { orgUrl, authorization } = await credentials();
   try {
     const items = await fetchAdoTreeGeneric(
       orgUrl,
-      pat,
+      authorization,
       coords.adoProject,
       coords.repo,
       path,
@@ -53,15 +54,14 @@ export async function listRepoFolder(coords: AdoRepoCoords, path: string): Promi
   }
 }
 
-function getJson(url: URL, pat: string): Promise<{ status: number; body: unknown }> {
+function getJson(url: URL, authorization: string): Promise<{ status: number; body: unknown }> {
   return new Promise((resolve, reject) => {
-    const token = Buffer.from(`:${pat}`).toString('base64');
     const req = https.request(
       {
         hostname: url.hostname,
         path: url.pathname + url.search,
         method: 'GET',
-        headers: { Authorization: `Basic ${token}`, Accept: 'application/json' },
+        headers: { Authorization: authorization, Accept: 'application/json' },
       },
       (res) => {
         let data = '';
@@ -118,11 +118,11 @@ export async function readPipelineDefinition(
   coords: AdoRepoCoords,
   definitionId: number,
 ): Promise<PipelineDefinitionSummary | null> {
-  const { orgUrl, pat } = credentials();
+  const { orgUrl, authorization } = await credentials();
   let raw: RawDefinition;
   try {
     const url = new URL(`${orgUrl}/${encodeURIComponent(coords.adoProject)}/_apis/build/definitions/${definitionId}?api-version=7.1`);
-    const { status, body } = await getJson(url, pat);
+    const { status, body } = await getJson(url, authorization);
     if (status === 404) return null;
     if (!body) throw new Error(`ADO ${status} reading build definition`);
     raw = body as RawDefinition;

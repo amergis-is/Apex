@@ -22,15 +22,10 @@ export interface ProjectSkillDraft {
 
 function buildPrompt(input: {
   title: string;
-  skillType: 'autonomous' | 'interactive';
   request: string;
 }): string {
-  const mode = input.skillType === 'interactive'
-    ? 'The agent chats with a person during a Playbook run, then proposes a final result for that person to approve.'
-    : 'The agent runs on its own inside a Playbook run and returns its result when it is done.';
   return [
     'You write SKILL.md instructions for an AI coding agent that runs inside an Apex Playbook.',
-    mode,
     'The agent can read the project repository. It cannot write files, call cloud tools, or reach the internet.',
     '',
     'Reply in exactly this shape and write nothing before or after it:',
@@ -111,7 +106,7 @@ export async function generateProjectSkillDraft(input: {
   project: string;
   userId: string;
   title: string;
-  skillType: 'autonomous' | 'interactive';
+  skillType?: 'autonomous' | 'interactive';
   request: string;
   /** A Bedrock model id from listSkillDraftModels(). Blank uses the service default. */
   modelId?: string;
@@ -131,7 +126,7 @@ export async function generateProjectSkillDraft(input: {
   let reply: string;
   try {
     reply = await invokeBedrockText(
-      buildPrompt({ title, skillType: input.skillType, request }),
+      buildPrompt({ title, request }),
       {
         feature: 'other',
         project: input.project,

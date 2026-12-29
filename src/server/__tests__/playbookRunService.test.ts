@@ -19,6 +19,10 @@ jest.mock('../db', () => ({ __esModule: true, default: { end: jest.fn(), on: jes
 
 jest.mock('../db/drizzle', () => ({
   db: {
+    // startRun admits and inserts inside one transaction. This double hands itself in as the tx.
+    transaction(fn: (tx: unknown) => unknown) {
+      return fn(this);
+    },
     query: {
       playbookDefinitions: { findFirst: (...a: unknown[]) => findFirstDefinition(...a) },
       playbookDefinitionVersions: { findFirst: (...a: unknown[]) => findFirstVersion(...a) },
@@ -31,7 +35,7 @@ jest.mock('../db/drizzle', () => ({
   },
 }));
 
-const assertActiveRunCapacity = jest.fn().mockResolvedValue(undefined);
+const admitRunStart = jest.fn().mockResolvedValue('running');
 const assertSpendAdmission = jest.fn().mockResolvedValue(undefined);
 
 /*
@@ -52,7 +56,7 @@ jest.mock('../services/playbookAdvanceService', () => ({
  */
 jest.mock('../services/playbookGuardService', () => ({
   ...jest.requireActual('../services/playbookGuardService'),
-  assertActiveRunCapacity: (...a: unknown[]) => assertActiveRunCapacity(...a),
+  admitRunStart: (...a: unknown[]) => admitRunStart(...a),
 }));
 jest.mock('../services/playbookSpendPolicyService', () => ({
   playbookSpendPolicyService: {
@@ -127,22 +131,22 @@ beforeEach(() => {
   });
   insertValues.mockResolvedValue([{ id: 'run-1' }]);
   beginRun.mockResolvedValue({ advanced: true, endedAs: 'suspended' });
-  assertActiveRunCapacity.mockResolvedValue(undefined);
+  admitRunStart.mockResolvedValue('running');
 });
 
-describe('VT-16 — the active-run cap is enforced at admission', () => {
+describe('VT-16 — capacity is checked at admission', () => {
   it('checks capacity for the run’s project before writing anything', async () => {
     await startRun({ project: PROJECT, definitionId: 'def-1', initiatorUserId: INITIATOR });
 
-    expect(assertActiveRunCapacity).toHaveBeenCalledWith(PROJECT);
+    expect(admitRunStart).toHaveBeenCalledWith(expect.anything(), PROJECT);
   });
 
   it('writes no run row when the cap refuses', async () => {
-    assertActiveRunCapacity.mockRejectedValue(new Error('at its cap of 5'));
+    admitRunStart.mockRejectedValue(new Error('at its queue limit of 50'));
 
     await expect(
       startRun({ project: PROJECT, definitionId: 'def-1', initiatorUserId: INITIATOR })
-    ).rejects.toThrow(/cap of 5/);
+    ).rejects.toThrow(/queue limit of 50/);
 
     // Same reasoning as VT-07: a run that was refused admission should leave nothing to explain.
     expect(insertValues).not.toHaveBeenCalled();
@@ -332,7 +336,7 @@ describe('VT-13 — resolution never crosses a project boundary (TBI-031 DoD-1/3
     ).rejects.toThrow(PlaybookDefinitionNotFoundError);
 
     expect(findFirstVersion).not.toHaveBeenCalled();
-    expect(assertActiveRunCapacity).not.toHaveBeenCalled();
+    expect(admitRunStart).not.toHaveBeenCalled();
     expect(insertValues).not.toHaveBeenCalled();
   });
 
@@ -410,7 +414,7 @@ describe('VT-15 — a pin that cannot be honoured is refused before the run exis
     });
 
   const wroteNothing = () => {
-    expect(assertActiveRunCapacity).not.toHaveBeenCalled();
+    expect(admitRunStart).not.toHaveBeenCalled();
     expect(insertValues).not.toHaveBeenCalled();
     expect(beginRun).not.toHaveBeenCalled();
   };
@@ -485,7 +489,7 @@ describe('FEAT-015 — spend admission precedes every run write', () => {
       initiatorUserId: INITIATOR,
     })).rejects.toThrow('cap exceeded');
 
-    expect(assertActiveRunCapacity).not.toHaveBeenCalled();
+    expect(admitRunStart).not.toHaveBeenCalled();
     expect(insertValues).not.toHaveBeenCalled();
     expect(beginRun).not.toHaveBeenCalled();
   });

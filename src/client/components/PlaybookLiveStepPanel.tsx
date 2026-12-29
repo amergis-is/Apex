@@ -16,7 +16,9 @@ import {
   usePlaybookGateDecision,
   usePlaybookStepActivity,
 } from '../hooks/usePlaybookRuns';
+import { useAgentChatSession } from '../hooks/useAgentChatSession';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
+import { AgentHarnessPanel, AgentThoughtProcess } from './agentChat';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
 import { readableMarkdown } from '../utils/htmlToMarkdown';
 import { stepStatusLabel } from './playbookStatusFormat';
@@ -30,6 +32,7 @@ import {
   stepFailureReason,
   useNow,
 } from './PlaybookStepDetailDrawer';
+import { PlaybookStepInputsView } from './PlaybookStepInputsView';
 import styles from './PlaybookLiveStepPanel.module.css';
 
 interface PlaybookLiveStepPanelProps {
@@ -44,6 +47,13 @@ interface PlaybookLiveStepPanelProps {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
+  /**
+   * Fills its parent pane instead of floating over the run graph. Always expanded, with no close or
+   * fill-page control. The Run Console uses this for its workspace.
+   */
+  /** Raw node config from the version graph, used to display `${...}` bindings next to resolved inputs. */
+  stepConfig?: Record<string, unknown> | null;
+  inline?: boolean;
   'data-testid'?: string;
 }
 
@@ -57,16 +67,18 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   expanded,
   onExpandedChange,
   onClose,
+  stepConfig = null,
+  inline = false,
   'data-testid': testId = 'playbook-live-step-panel',
 }) => {
-  const [tab, setTab] = useState<'log' | 'details'>('log');
+  const [tab, setTab] = useState<'log' | 'inputs' | 'details'>('log');
   // A chat keeps the log and the input and output out of the way until the assignee asks for them.
   const [detailOpen, setDetailOpen] = useState(false);
   const live = LIVE_STATUSES.includes(step.status);
   const now = useNow(live);
   const meta = stepMeta(step.stepType);
   const Icon = meta.icon;
-  const isAgent = step.stepType === 'cursor-agent';
+  const isAgent = step.stepType === 'cursor-agent' || step.stepType === 'interactive-agent';
   const activity = usePlaybookStepActivity(project, runId, isAgent ? step.id : null, live);
   const failure = stepFailureReason(step);
   const deciding = step.stepType === 'approval-gate'
@@ -91,7 +103,8 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     if (chatting && !wasChatting.current) setMaximized(true);
     wasChatting.current = chatting;
   }, [chatting]);
-  const large = expanded && maximized;
+  // Inline, the pane is the size: the split layout applies without the fill-page control.
+  const large = inline || (expanded && maximized);
   const split = large && (chatting || deciding);
   const [chatMessage, setChatMessage] = useState('');
   const interactiveTurn = useInteractiveAgentTurn(project, runId, step.id);
@@ -105,7 +118,29 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   const lastTurnError = typeof draft?.lastTurnError === 'string' ? draft.lastTurnError : '';
   const turnCount = typeof draft?.turnCount === 'number' ? draft.turnCount : 0;
   const conversation = chatting ? activity.data?.conversation ?? [] : [];
-  const agentWorking = Boolean(step.agentRunId) || interactiveTurn.isPending;
+  const interactiveThreadId = chatting
+    ? ((typeof draft?.threadId === 'string' ? draft.threadId : null) ?? activity.data?.threadId ?? null)
+    : null;
+  const cursorThreadId = !chatting && isAgent ? (activity.data?.threadId ?? null) : null;
+  const interactiveSession = useAgentChatSession(interactiveThreadId, {
+    harnessArea: 'agent-home',
+  });
+  const cursorSession = useAgentChatSession(cursorThreadId, {
+    harnessArea: 'agent-home',
+    locked: true,
+  });
+  const harnessMessages = chatting && interactiveSession.visibleMessages.length > 0
+    ? interactiveSession.visibleMessages
+      .filter((entry) => entry.role === 'user' || entry.role === 'agent')
+      .map((entry) => ({
+        id: entry.id,
+        role: entry.role === 'user' ? ('user' as const) : ('agent' as const),
+        text: entry.text,
+        at: entry.ts,
+        activity: entry.activity,
+      }))
+    : conversation.map((entry) => ({ ...entry, activity: undefined }));
+  const agentWorking = Boolean(step.agentRunId) || interactiveTurn.isPending || interactiveSession.isRunning;
   // A finished turn with no proposal is the agent asking or talking, not a result to approve.
   const asking = chatting && turnCount > 0 && !proposalText && !lastTurnError && !agentWorking;
   const threadRef = useRef<HTMLOListElement>(null);
@@ -113,12 +148,19 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   useEffect(() => {
     const thread = threadRef.current;
     if (thread) thread.scrollTop = thread.scrollHeight;
-  }, [conversation.length, agentWorking]);
+  }, [harnessMessages.length, agentWorking, interactiveSession.streamingText]);
 
-  const canSend = !interactiveTurn.isPending && Boolean(chatMessage.trim()) && !step.agentRunId;
+  const canSend = !interactiveTurn.isPending && Boolean(chatMessage.trim()) && !step.agentRunId && !interactiveSession.isRunning;
   const send = () => {
     if (!canSend) return;
     interactiveTurn.mutate(chatMessage, { onSuccess: () => setChatMessage('') });
+  };
+  const interactiveHarnessSession = {
+    ...interactiveSession,
+    isLoading: false,
+    loadError: null,
+    isRunning: Boolean(interactiveSession.isRunning || step.agentRunId),
+    isSending: Boolean(interactiveSession.isSending || interactiveTurn.isPending),
   };
   // Rejecting sends the typed text as the feedback for the next turn, so it needs text and a proposal.
   const canReject = Boolean(proposalText) && Boolean(chatMessage.trim()) && !agentWorking && !interactiveDecision.isPending;
@@ -128,7 +170,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
   };
 
   useEffect(() => {
-    if (!expanded) return undefined;
+    if (!expanded || inline) return undefined;
     const shrink = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (maximized) setMaximized(false);
@@ -136,9 +178,9 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
     };
     window.addEventListener('keydown', shrink);
     return () => window.removeEventListener('keydown', shrink);
-  }, [expanded, maximized, onExpandedChange]);
+  }, [expanded, inline, maximized, onExpandedChange]);
 
-  const toggleDetail = (value: 'log' | 'details') => {
+  const toggleDetail = (value: 'log' | 'inputs' | 'details') => {
     if (detailOpen && tab === value) {
       setDetailOpen(false);
       return;
@@ -158,7 +200,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
 
   return (
     <section
-      className={`${styles.panel} ${expanded ? styles.panelExpanded : ''} ${large ? styles.panelMaximized : ''}`}
+      className={`${styles.panel} ${expanded ? styles.panelExpanded : ''} ${large && !inline ? styles.panelMaximized : ''} ${inline ? styles.panelInline : ''}`}
       data-status={step.status}
       aria-label={`${step.title ?? meta.title} ${step.stepId}`}
       {...{ 'data-testid': testId }}
@@ -195,35 +237,41 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                 <Loader2 size={12} aria-hidden className={styles.spin} /> {nowDoing}
               </span>
             ) : (
-              <span className={styles.subline}>
-                {expanded ? 'Click to collapse' : 'Click to see the log and details'}
-              </span>
+              inline ? null : (
+                <span className={styles.subline}>
+                  {expanded ? 'Click to collapse' : 'Click to see the log and details'}
+                </span>
+              )
             )}
           </span>
           <span className={styles.chevron} aria-hidden>
             {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
           </span>
         </button>
-        <button
-          type="button"
-          className={styles.close}
-          onClick={toggleLarge}
-          aria-label={large ? 'Make the step panel smaller' : 'Make the step panel fill the page'}
-          title={large ? 'Smaller (Esc)' : 'Fill the page'}
-          aria-pressed={large}
-          {...{ 'data-testid': 'playbook-live-step-panel-maximize' }}
-        >
-          {large ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
-        </button>
-        <button
-          type="button"
-          className={styles.close}
-          onClick={onClose}
-          aria-label="Close step panel"
-          {...{ 'data-testid': 'playbook-live-step-panel-close' }}
-        >
-          <X size={15} aria-hidden />
-        </button>
+        {inline ? null : (
+          <>
+            <button
+              type="button"
+              className={styles.close}
+              onClick={toggleLarge}
+              aria-label={large ? 'Make the step panel smaller' : 'Make the step panel fill the page'}
+              title={large ? 'Smaller (Esc)' : 'Fill the page'}
+              aria-pressed={large}
+              {...{ 'data-testid': 'playbook-live-step-panel-maximize' }}
+            >
+              {large ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+            </button>
+            <button
+              type="button"
+              className={styles.close}
+              onClick={onClose}
+              aria-label="Close step panel"
+              {...{ 'data-testid': 'playbook-live-step-panel-close' }}
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </>
+        )}
       </div>
 
       {expanded ? (
@@ -242,7 +290,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       Chat with the agent, then approve a result that passes its checks.
                     </p>
                     <div className={styles.detailToggles} role="group" aria-label="Show step detail">
-                      {([['log', 'Log'], ['details', 'Input and output']] as const).map(([value, label]) => (
+                      {([['log', 'Log'], ['inputs', 'Inputs & bindings'], ['details', 'Input and output']] as const).map(([value, label]) => (
                         <button
                           key={value}
                           type="button"
@@ -256,99 +304,135 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
                       ))}
                     </div>
                   </div>
-                  <ol
-                    ref={threadRef}
-                    className={styles.chatThread}
-                    aria-label="Conversation"
-                    {...{ 'data-testid': 'playbook-interactive-conversation' }}
-                  >
-                    {conversation.length === 0 && !agentWorking ? (
-                      <li className={styles.chatEmpty}>No messages yet. The agent starts from the step prompt.</li>
-                    ) : null}
-                    {conversation.map((entry) => (
-                      <li key={entry.id} className={styles.chatMessage} data-role={entry.role}>
-                        <span className={styles.chatAuthor}>{entry.role === 'user' ? 'Assignee' : 'Agent'}</span>
-                        <div className={styles.chatBubble}>
-                          {entry.role === 'agent' ? <MarkdownWithMermaid content={entry.text} /> : entry.text}
-                        </div>
-                      </li>
-                    ))}
-                    {agentWorking ? (
-                      <li className={styles.chatMessage} data-role="agent" aria-label="The agent is working">
-                        <span className={styles.chatAuthor}>Agent</span>
-                        <div className={`${styles.chatBubble} ${styles.chatWorking}`}>
-                          <Loader2 size={13} aria-hidden className={styles.spin} /> Working on a reply…
-                        </div>
-                      </li>
-                    ) : null}
-                  </ol>
-                  {proposalText ? (
-                    <div className={styles.proposal}>
-                      <span className={styles.proposalLabel}>Proposal to approve</span>
-                      <pre className={styles.decisionReport}>{proposalText}</pre>
-                    </div>
-                  ) : null}
-                  {asking ? (
-                    <p className={styles.decisionMissing} role="status" {...{ 'data-testid': 'playbook-interactive-asking' }}>
-                      Agent is asking. Reply in the box below. Approve turns on when the agent sends a result marked ready for approval.
-                    </p>
-                  ) : null}
-                  {proposalText && proposalReason && turnCount > 0 ? (
-                    <p className={styles.decisionError} role="alert">{proposalReason}</p>
-                  ) : null}
-                  {lastTurnError ? <p className={styles.decisionError} role="alert">{lastTurnError}</p> : null}
-                  <label className={styles.decisionLead}>
-                      Message
-                      <textarea
-                        value={chatMessage}
-                        onChange={(event) => setChatMessage(event.target.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                            event.preventDefault();
-                            send();
-                          }
-                        }}
-                        placeholder={proposalText ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.' : 'Ctrl+Enter to send'}
-                        aria-label="Message to the agent"
-                        {...{ 'data-testid': 'playbook-interactive-message' }}
-                      />
-                    </label>
-                  <div className={styles.decisionActions}>
-                    <button
-                      type="button"
-                      className={styles.approve}
-                      disabled={!canSend}
-                      onClick={send}
-                      {...{ 'data-testid': 'playbook-interactive-send' }}
-                    >
-                      {interactiveTurn.isPending || step.agentRunId ? 'Working…' : 'Send'}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.approve}
-                      disabled={interactiveDecision.isPending || !proposalOk}
-                      onClick={() => interactiveDecision.mutate({ decision: 'approved' })}
-                      {...{ 'data-testid': 'playbook-interactive-approve' }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.reject}
-                      disabled={!canReject}
-                      onClick={reject}
-                      title={proposalText && !chatMessage.trim() ? 'Type what to change first' : undefined}
-                      {...{ 'data-testid': 'playbook-interactive-reject' }}
-                    >
-                      Reject and send feedback
-                    </button>
-                  </div>
-                  {interactiveTurn.isError ? (
-                    <p className={styles.decisionError} role="alert">{interactiveTurn.error.message}</p>
-                  ) : null}
-                  {interactiveDecision.isError ? (
-                    <p className={styles.decisionError} role="alert">{interactiveDecision.error.message}</p>
-                  ) : null}
+                  <AgentHarnessPanel
+                    area="agent-home"
+                    session={interactiveHarnessSession}
+                    testIdPrefix="playbook-interactive"
+                    testIds={{
+                      root: 'playbook-interactive-harness',
+                      composerInput: 'playbook-interactive-message',
+                      composerSend: 'playbook-interactive-send',
+                      composerStop: 'playbook-interactive-stop',
+                      composerSteer: 'playbook-interactive-steer',
+                    }}
+                    draft={chatMessage}
+                    onDraftChange={setChatMessage}
+                    onSend={(text) => {
+                      const trimmed = text.trim();
+                      if (!trimmed || interactiveTurn.isPending || step.agentRunId || interactiveSession.isRunning) {
+                        return false;
+                      }
+                      interactiveTurn.mutate(text, { onSuccess: () => setChatMessage('') });
+                      return true;
+                    }}
+                    onCancel={interactiveSession.isRunning ? () => { void interactiveSession.cancel(); } : undefined}
+                    renderTranscript={({ liveWorkBox, streamingPreview, messageFailure }) => (
+                      <ol
+                        ref={threadRef}
+                        className={styles.chatThread}
+                        aria-label="Conversation"
+                        {...{ 'data-testid': 'playbook-interactive-conversation' }}
+                      >
+                        {harnessMessages.length === 0 && !agentWorking ? (
+                          <li className={styles.chatEmpty}>No messages yet. The agent starts from the step prompt.</li>
+                        ) : null}
+                        {harnessMessages.map((entry) => (
+                          <li key={entry.id} className={styles.chatMessage} data-role={entry.role}>
+                            <span className={styles.chatAuthor}>{entry.role === 'user' ? 'Assignee' : 'Agent'}</span>
+                            {entry.role === 'agent' && entry.activity && entry.activity.length > 0 ? (
+                              <AgentThoughtProcess
+                                items={entry.activity}
+                                testIdPrefix="playbook-interactive"
+                              />
+                            ) : null}
+                            <div className={styles.chatBubble}>
+                              {entry.role === 'agent' ? <MarkdownWithMermaid content={entry.text} /> : entry.text}
+                            </div>
+                          </li>
+                        ))}
+                        {agentWorking ? (
+                          <li className={styles.chatMessage} data-role="agent" aria-label="The agent is working">
+                            <span className={styles.chatAuthor}>Agent</span>
+                            <div className={`${styles.chatBubble} ${styles.chatWorking}`}>
+                              {liveWorkBox ?? (
+                                <>
+                                  <Loader2 size={13} aria-hidden className={styles.spin} /> Working on a reply…
+                                </>
+                              )}
+                              {streamingPreview}
+                            </div>
+                          </li>
+                        ) : null}
+                        {!agentWorking && messageFailure ? (
+                          <li className={styles.chatMessage} data-role="agent">{messageFailure}</li>
+                        ) : null}
+                      </ol>
+                    )}
+                    slots={{
+                      proposal: (
+                        <>
+                          {proposalText ? (
+                            <div className={styles.proposal}>
+                              <span className={styles.proposalLabel}>Proposal to approve</span>
+                              <pre className={styles.decisionReport}>{proposalText}</pre>
+                            </div>
+                          ) : null}
+                          {asking ? (
+                            <p className={styles.decisionMissing} role="status" {...{ 'data-testid': 'playbook-interactive-asking' }}>
+                              Agent is asking. Reply in the box below. Approve turns on when the agent sends a result marked ready for approval.
+                            </p>
+                          ) : null}
+                          {proposalText && proposalReason && turnCount > 0 ? (
+                            <p className={styles.decisionError} role="alert">{proposalReason}</p>
+                          ) : null}
+                          {lastTurnError ? <p className={styles.decisionError} role="alert">{lastTurnError}</p> : null}
+                          <div className={styles.decisionActions}>
+                            <button
+                              type="button"
+                              className={styles.approve}
+                              disabled={interactiveDecision.isPending || !proposalOk}
+                              onClick={() => interactiveDecision.mutate({ decision: 'approved' })}
+                              {...{ 'data-testid': 'playbook-interactive-approve' }}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.reject}
+                              disabled={!canReject}
+                              onClick={reject}
+                              title={proposalText && !chatMessage.trim() ? 'Type what to change first' : undefined}
+                              {...{ 'data-testid': 'playbook-interactive-reject' }}
+                            >
+                              Reject and send feedback
+                            </button>
+                          </div>
+                          {interactiveTurn.isError ? (
+                            <p className={styles.decisionError} role="alert">{interactiveTurn.error.message}</p>
+                          ) : null}
+                          {interactiveDecision.isError ? (
+                            <p className={styles.decisionError} role="alert">{interactiveDecision.error.message}</p>
+                          ) : null}
+                        </>
+                      ),
+                    }}
+                    composer={{
+                      canSend,
+                      rows: 3,
+                      maxHeight: 160,
+                      placeholder: proposalText
+                        ? 'Ctrl+Enter to send. To reject, type what to change, then press Reject.'
+                        : 'Ctrl+Enter to send',
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                          event.preventDefault();
+                          send();
+                        } else if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault();
+                        }
+                      },
+                    }}
+                  />
                 </div>
               ) : null}
               {deciding ? (
@@ -417,7 +501,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
             <div className={styles.main}>
               {chatting ? null : (
                 <div className={styles.tabs} role="tablist" aria-label="Step detail">
-                  {([['log', 'Log'], ['details', 'Input and output']] as const).map(([value, label]) => (
+                  {([['log', 'Log'], ['inputs', 'Inputs & bindings'], ['details', 'Input and output']] as const).map(([value, label]) => (
                     <button
                       key={value}
                       type="button"
@@ -434,7 +518,24 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
               )}
               <div className={styles.body}>
                 {tab === 'log' ? (
-                  <StepLog key={step.id} project={project} runId={runId} step={step} suspension={suspension} />
+                  <>
+                    {cursorThreadId ? (
+                      <div className={styles.cursorHarnessWrap}>
+                        {/* data-testid-exempt — AgentHarnessPanel renders testIds.root="playbook-cursor-agent-harness" */}
+                        <AgentHarnessPanel
+                          area="agent-home"
+                          session={cursorSession}
+                          locked
+                          testIdPrefix="playbook-cursor-agent"
+                          testIds={{ root: 'playbook-cursor-agent-harness' }}
+                          composer={{ hideComposer: true }}
+                        />
+                      </div>
+                    ) : null}
+                    <StepLog key={step.id} project={project} runId={runId} step={step} suspension={suspension} />
+                  </>
+                ) : tab === 'inputs' ? (
+                  <PlaybookStepInputsView inputInline={step.inputInline} stepConfig={stepConfig} />
                 ) : (
                   <StepDetails key={step.id} project={project} runId={runId} step={step} suspension={suspension} />
                 )}

@@ -20,18 +20,20 @@
  * and the boundary cases PBI-005 asks about — one millisecond either side of a deadline, and the
  * exact instant — are not testable by waiting at all.
  */
-import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { agentRuns, interviews, playbookRuns, playbookStepRuns } from '../db/schema';
 import { advanceStalledRuns } from './playbookAdvanceService';
+import { drainAllQueuedRuns } from './playbookRunService';
 import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
 import { failStepRun, resumeStepRun } from './playbookSteps/stepRuns';
-import type { PlaybookSweepOutcome } from '../../shared/types/playbook';
+import { PLAYBOOK_GUARD_LIMITS, type PlaybookSweepOutcome } from '../../shared/types/playbook';
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
 import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
+import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import { createDesignDocValidationAdapter, getDesignDoc } from './designDocService';
 import { ingestValidationScorecard } from './documentValidationService';
 import { VALIDATION_TIMEOUT_REASON } from '../../shared/utils/validationReport';
@@ -214,7 +216,16 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
       .returning({ id: playbookRuns.id });
     // A run that had already ended was cancelled, failed, or sent its expiry notice when it ended,
     // so a step left over on it tells no one.
-    if (endedRuns.length > 0) runsEndedThisPass.add(step.runId);
+    if (endedRuns.length > 0) {
+      runsEndedThisPass.add(step.runId);
+      // Only the step that ended the run sends this, so each run gets one rule-based notice.
+      await dispatchPlaybookLifecycleNotifications({
+        eventKind: 'run_expired',
+        runId: step.runId,
+        stepRunId: step.id,
+        stepId: step.stepId,
+      });
+    }
     if (runsEndedThisPass.has(step.runId)) {
       await notifyPlaybookRunExpired({
         runId: step.runId,
@@ -250,6 +261,21 @@ async function applyExpiredValidationTimeout(runId: string): Promise<void> {
     input.validationThreadId,
     { kind: 'timeout', reason: VALIDATION_TIMEOUT_REASON },
   );
+}
+
+/**
+ * Queued runs past their admission TTL. Expire them here so `playbookReconciliationService` stays
+ * the single writer of `status: 'expired'`.
+ */
+async function expireOverdueQueuedRuns(now: Date): Promise<number> {
+  const cutoff = new Date(now.getTime() - PLAYBOOK_GUARD_LIMITS.queuedRunTtlMs).toISOString();
+  const nowIso = now.toISOString();
+  const expiredRuns = await db
+    .update(playbookRuns)
+    .set({ status: 'expired', queuedAt: null, completedAt: nowIso, updatedAt: nowIso })
+    .where(and(eq(playbookRuns.status, 'queued'), lt(playbookRuns.queuedAt, cutoff)))
+    .returning({ id: playbookRuns.id });
+  return expiredRuns.length;
 }
 
 /**
@@ -294,7 +320,10 @@ export async function runReconciliationPass(
     await warnInteractiveExpiring(clock());
     await failGatesWithEmptyCurrentPools();
     const expired = await expireOverdueSuspensions(clock());
+    await expireOverdueQueuedRuns(clock());
     const orphaned = await countOrphans();
+    // Before the advance, so a queued run promoted here is advanced in this same pass.
+    await drainAllQueuedRuns();
     /*
      * Last, and after `resumeMissedTerminalEvents` rather than before it, so a step this pass has
      * just resumed gets its successor started in the same pass instead of waiting another minute.

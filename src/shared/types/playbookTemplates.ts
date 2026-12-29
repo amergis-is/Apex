@@ -48,10 +48,14 @@ export interface PlaybookTemplateDetail extends PlaybookTemplateSummary {
   graph: PlaybookGraph;
 }
 
+import type { PlaybookShowcaseModule } from './playbookShowcase';
+
 /** Request body for sharing a published Playbook as a template. Both fields default to the Playbook's own. */
 export interface SharePlaybookAsTemplateRequest {
   name?: string;
   summary?: string;
+  moduleTags?: PlaybookShowcaseModule[];
+  showcaseOptIn?: boolean;
 }
 
 export interface SharePlaybookAsTemplateResponse {
