@@ -62,9 +62,10 @@ export type ImmutableInteractiveAttachmentRef = Readonly<{
 export type FrozenInteractiveMcpDescriptor =
   | Readonly<{
       kind: 'internal-proxy';
-      serverName: 'ado-skills' | 'calendar-assistant' | 'maxview';
+      serverName: 'ado-skills' | 'calendar-assistant' | 'maxview' | 'incident-triage';
       profileId?: string;
       calendarSessionId?: string;
+      incidentTriageThreadId?: string;
       enableRepoBrowse: boolean;
     }>
   | Readonly<{
@@ -428,10 +429,13 @@ function isMcpDescriptor(
     return (
       (value.serverName === 'ado-skills' ||
         value.serverName === 'calendar-assistant' ||
-        value.serverName === 'maxview') &&
+        value.serverName === 'maxview' ||
+        value.serverName === 'incident-triage') &&
       (value.profileId === undefined || isNonEmptyString(value.profileId)) &&
       (value.calendarSessionId === undefined ||
         isCanonicalUuid(value.calendarSessionId)) &&
+      (value.incidentTriageThreadId === undefined ||
+        isCanonicalUuid(value.incidentTriageThreadId)) &&
       typeof value.enableRepoBrowse === 'boolean'
     );
   }
