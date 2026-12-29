@@ -179,3 +179,56 @@ describe('useAppShell – work-board flag', () => {
     expect(result.current.usesBoardWorkItems).toBe(false);
   });
 });
+
+describe('useAppShell – theme persistence', () => {
+  function mockAuthFetch() {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ authenticated: true, user: { name: 'Test' } }) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(mockPermissionsResponse()) });
+    global.fetch = fetchMock;
+    return fetchMock;
+  }
+
+  it('restores stream from localStorage on mount', async () => {
+    localStorage.setItem('theme', 'stream');
+    mockAuthFetch();
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAppShell(), { wrapper });
+
+    await waitFor(() => expect(result.current.permissionsLoaded).toBe(true));
+    expect(result.current.theme).toBe('stream');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('stream');
+  });
+
+  it('persists stream to localStorage and data-theme when setThemeMode is called', async () => {
+    mockAuthFetch();
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAppShell(), { wrapper });
+
+    await waitFor(() => expect(result.current.permissionsLoaded).toBe(true));
+
+    act(() => {
+      result.current.setThemeMode('stream');
+    });
+
+    expect(localStorage.getItem('theme')).toBe('stream');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('stream');
+    expect(result.current.theme).toBe('stream');
+  });
+
+  it('advances ocean → stream via toggleTheme', async () => {
+    localStorage.setItem('theme', 'ocean');
+    mockAuthFetch();
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAppShell(), { wrapper });
+
+    await waitFor(() => expect(result.current.permissionsLoaded).toBe(true));
+    expect(result.current.theme).toBe('ocean');
+
+    act(() => {
+      result.current.toggleTheme();
+    });
+
+    expect(result.current.theme).toBe('stream');
+  });
+});

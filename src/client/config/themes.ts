@@ -4,6 +4,7 @@ export type ThemeMode =
   | 'amergis'
   | 'slate'
   | 'ocean'
+  | 'stream'
   | 'pearl'
   | 'midnight'
   | 'dusk'
@@ -95,6 +96,14 @@ export const THEME_OPTIONS: ThemeOption[] = [
     category: 'classic',
     preview: 'linear-gradient(135deg, #0A1F1C 0%, #134E4A 100%)',
     accents: ['#0A1F1C', '#115E59', '#2DD4BF'],
+  },
+  {
+    value: 'stream',
+    label: 'Stream',
+    description: 'Near-black green accent',
+    category: 'classic',
+    preview: 'linear-gradient(135deg, #050506 0%, #121212 100%)',
+    accents: ['#050506', '#18181B', '#1DB954'],
   },
   {
     value: 'pearl',

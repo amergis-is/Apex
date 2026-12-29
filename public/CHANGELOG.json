@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.46.0",
+    "date": "2026-12-29",
+    "title": "Stream Classic Theme",
+    "changes": [
+      {
+        "type": "feature",
+        "description": "Added the Stream theme under Profile → Theme → Classic, a near-black palette with a green accent you can select from your profile or cycle through in the header"
+      }
+    ]
+  },
+  {
     "version": "1.45.0",
     "date": "2026-12-17",
     "title": "Playbooks Part 4: Run Console, Loops, Teams Approvals, and Live Agent Harness",

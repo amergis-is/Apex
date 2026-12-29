@@ -14,6 +14,7 @@ const DARK_FAMILY_THEMES = new Set([
   'amergis',
   'slate',
   'ocean',
+  'stream',
   'midnight',
   'dusk',
   'aurora',

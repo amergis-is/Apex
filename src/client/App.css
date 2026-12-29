@@ -313,6 +313,46 @@
   --calendar-event-text: #E6FFFA;
 }
 
+/* Near-black classic — green accent (not teal ocean or periwinkle dark). */
+[data-theme="stream"] {
+  color-scheme: dark;
+  --brand-primary: #1DB954;
+  --brand-primary-light: #1ED760;
+  --brand-navy: #050506;
+  --brand-surface: #121212;
+  --brand-surface-dark: #18181B;
+  --brand-text-inverse: #F9FAFB;
+  --bg-primary: #050506;
+  --bg-secondary: #111113;
+  --bg-tertiary: #18181B;
+  --bg-page: #050506;
+  --text-primary: #F9FAFB;
+  --text-secondary: #D4D4D8;
+  --text-muted: #A1A1AA;
+  --border-color: #2A2A2E;
+  --border-color-light: #3F3F46;
+  --accent-color: #1DB954;
+  --accent-hover: #1ED760;
+  --accent-teal: #1DB954;
+  --accent-teal-hover: #1ED760;
+  --scrollbar-thumb: color-mix(in srgb, var(--accent-color) 50%, var(--border-color-light));
+  --scrollbar-thumb-hover: var(--accent-color);
+  --success-color: #4ADE80;
+  --success-hover: #86EFAC;
+  --on-accent: #0B3B2E;
+  --on-success: #0b1220;
+  --error-color: #ef5350;
+  --warning-color: #f59e0b;
+  --warning-text: #fbbf24;
+  --status-mix: 22%;
+  --shadow-sm: rgba(0, 0, 0, 0.3);
+  --shadow-md: rgba(0, 0, 0, 0.5);
+  --calendar-bg: #111113;
+  --calendar-event-bg: #18181B;
+  --calendar-event-border: #1DB954;
+  --calendar-event-text: #F9FAFB;
+}
+
 /* Warm ivory classic — soft pearl surfaces with terracotta accent. */
 [data-theme="pearl"] {
   color-scheme: light;

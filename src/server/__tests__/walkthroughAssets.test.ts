@@ -13,6 +13,7 @@ describe('walkthroughAssets', () => {
       'amergis',
       'slate',
       'ocean',
+      'stream',
       'midnight',
       'dusk',
       'aurora',
@@ -82,6 +83,12 @@ describe('walkthroughAssets', () => {
 
     it('returns inverse variant for midnight theme', () => {
       expect(resolveThemedImageUrl('/brand-lockup.svg', 'midnight')).toBe(
+        '/brand-lockup-inverse.svg',
+      );
+    });
+
+    it('returns inverse variant for stream theme', () => {
+      expect(resolveThemedImageUrl('/brand-lockup.svg', 'stream')).toBe(
         '/brand-lockup-inverse.svg',
       );
     });

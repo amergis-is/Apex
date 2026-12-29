@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ProfilePage } from '../ProfilePage';
+import type { ThemeMode } from '../../config/themes';
 import type { CurrentProfileResponse } from '../../../shared/types/profile';
 import type { NotificationPreference } from '../../../shared/types/notification';
 
@@ -82,7 +83,7 @@ const baseProfile: CurrentProfileResponse = {
   updatedAt: null,
 };
 
-function renderPage(theme: 'amergis' | 'light' | 'neon' = 'amergis', onThemeChange = jest.fn()) {
+function renderPage(theme: ThemeMode = 'amergis', onThemeChange = jest.fn()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -272,12 +273,25 @@ describe('ProfileThemeSection / NotificationPreferences — TBI-006 / PBI-006', 
     expect(onThemeChange).toHaveBeenCalledWith('dark');
   });
 
+  it('selects Stream theme via profile-theme-option-stream', () => {
+    const { onThemeChange } = renderPage('amergis');
+    expect(screen.getByTestId('profile-theme-option-stream')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('profile-theme-option-stream'));
+    expect(onThemeChange).toHaveBeenCalledWith('stream');
+  });
+
+  it('marks Stream aria-checked when theme is stream', () => {
+    renderPage('stream');
+    expect(screen.getByTestId('profile-theme-option-stream')).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('categorizes themes with radio category filters and exposes neon', () => {
     const { onThemeChange } = renderPage('amergis');
 
     expect(screen.getByTestId('profile-theme-category-classic')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(6);
+    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(7);
     expect(screen.getByTestId('profile-theme-option-amergis')).toBeInTheDocument();
+    expect(screen.getByTestId('profile-theme-option-stream')).toBeInTheDocument();
     expect(screen.queryByTestId('profile-theme-option-neon')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('profile-theme-category-atmosphere'));
