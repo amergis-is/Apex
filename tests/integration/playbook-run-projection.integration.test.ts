@@ -323,13 +323,17 @@ describe('listRuns — initiator scope and display names (#360)', () => {
     expect(named?.initiatorName).toBe('Projection User');
   });
 
-  it('missing app_users row yields null initiatorName', async () => {
-    const unknownOid = 'feat003-unknown-initiator';
+  it('null display_name in app_users yields null initiatorName', async () => {
+    const unnamedOid = 'feat003-unnamed-initiator';
     const project = 'UnknownInitiatorProject';
-    await seedRun({ project, name: 'ghost-run', initiator: unknownOid });
+    await query(
+      `INSERT INTO app_users (oid, display_name) VALUES ($1, NULL) ON CONFLICT (oid) DO NOTHING`,
+      [unnamedOid],
+    );
+    await seedRun({ project, name: 'ghost-run', initiator: unnamedOid });
 
     const result = await projection.listRuns(project, 10);
-    const row = result.runs.find((run) => run.initiatorUserId === unknownOid);
+    const row = result.runs.find((run) => run.initiatorUserId === unnamedOid);
 
     expect(row).toBeDefined();
     expect(row!.initiatorName).toBeNull();
