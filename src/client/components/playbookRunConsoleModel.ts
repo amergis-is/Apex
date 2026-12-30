@@ -11,6 +11,7 @@ import type {
   PlaybookStepRunStatus,
   PlaybookSuspendReason,
 } from '../../shared/types/playbook';
+import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 
 /** Run states that can still change. */
 export const LIVE_RUN_STATUSES: readonly PlaybookRunStatus[] = ['queued', 'running', 'suspended'];
@@ -83,8 +84,20 @@ export function focusedStep(
 const PERSON_WAIT_LABEL: Partial<Record<PlaybookSuspendReason, string>> = {
   approval_gate: 'Needs approval',
   interview: 'Needs answers',
-  interactive_agent: 'Needs a reply',
 };
+
+/**
+ * Person-wait copy for a parked interactive agent step. Mirrors `chatStatusLabel` in
+ * `PlaybookLiveStepPanel` before its reply fallback: approvable proposal → approval, else reply.
+ */
+function interactiveAgentPersonWaitLabel(step: PlaybookStepRun): string {
+  const output = step.outputInline;
+  if (!isInteractiveTaskDraft(output)) return 'Needs a reply';
+  const draft = output as Record<string, unknown>;
+  const proposalText = typeof draft.proposalText === 'string' ? draft.proposalText : '';
+  if (proposalText && draft.proposalOk === true && !draft.handoffToGate) return 'Needs approval';
+  return 'Needs a reply';
+}
 
 /**
  * What a person has to do on this step, or null when nobody has to act. A chat step stays suspended
@@ -93,7 +106,10 @@ const PERSON_WAIT_LABEL: Partial<Record<PlaybookSuspendReason, string>> = {
 export function personWaitLabel(run: PlaybookRunDetail, step: PlaybookStepRun): string | null {
   const suspension = run.suspension;
   if (!suspension || step.status !== 'suspended' || suspension.stepId !== step.stepId) return null;
-  if (suspension.reason === 'interactive_agent' && step.agentRunId) return null;
+  if (suspension.reason === 'interactive_agent') {
+    if (step.agentRunId) return null;
+    return interactiveAgentPersonWaitLabel(step);
+  }
   return PERSON_WAIT_LABEL[suspension.reason] ?? null;
 }
 
