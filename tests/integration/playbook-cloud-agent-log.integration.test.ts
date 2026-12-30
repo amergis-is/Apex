@@ -115,8 +115,8 @@ it('reports the saved agent status when the agent has sent no events', async () 
 });
 
 it('says the agent is not ready when it has not started', async () => {
-  const queued = await one(`INSERT INTO agent_runs(thread_id,project_id,lane,cloud_agent_managed,status,timeout_at)
-    VALUES ($1,'Alpha','cloud-agent',true,'queued',now() + interval '1 hour') RETURNING id`, [ids.session]);
+  const queued = await one(`INSERT INTO agent_runs(thread_id,project_id,lane,status,timeout_at)
+    VALUES ($1,'Alpha','cloud-agent','queued',now() + interval '1 hour') RETURNING id`, [ids.session]);
   await client.query('UPDATE playbook_step_runs SET agent_run_id=$1 WHERE id=$2', [queued, ids.step]);
   expect((await read(VIEWER, 'Alpha', 'cloud-agent/stream')).status).toBe(409);
   expect((await read(VIEWER, 'Alpha', 'activity')).body.agentRun.status).toBe('queued');
