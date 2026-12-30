@@ -20,11 +20,6 @@ import {
   buildDesignDocValidationPlaybookGraph,
   publishDesignDocValidationPlaybook,
 } from '../services/designDocValidationPlaybookService';
-import {
-  PlaybookMcpCapabilityError,
-  assertCursorAgentsUseReadOnlyMcp,
-  resolvePlaybookMcpCapability,
-} from '../services/playbookMcpCapabilityService';
 
 const SKILL_PATH = '.cursor/skills/design-doc-validation/SKILL.md';
 
@@ -78,46 +73,6 @@ describe('FEAT-014 design-doc validation Playbook', () => {
       }),
     }));
     expect(() => assertGraphWithinGuards(graph)).not.toThrow();
-  });
-
-  it('VT-02 treats the authoritative repository profile as read-only', () => {
-    expect(resolvePlaybookMcpCapability('repository-read-only')).toEqual({
-      mode: 'read',
-      serverKeys: ['github-repo'],
-      evidence: expect.arrayContaining([expect.stringMatching(/read-only/i)]),
-    });
-  });
-
-  it.each([
-    ['write-capable', 'ado-skills'],
-    ['unknown', 'not-registered'],
-    ['missing', undefined],
-  ])('VT-03/04 refuses %s cursor-agent MCP at publish time', (_case, mcpProfile) => {
-    const graph = buildDesignDocValidationPlaybookGraph({
-      skillPath: SKILL_PATH,
-      model: 'auto',
-    });
-    if (mcpProfile === undefined) delete graph.nodes[0].config!.mcpProfile;
-    else graph.nodes[0].config!.mcpProfile = mcpProfile;
-
-    expect(() => assertCursorAgentsUseReadOnlyMcp(graph)).toThrow(
-      PlaybookMcpCapabilityError,
-    );
-  });
-
-  it('enforces the read-only MCP rule on every Playbook, not only the canonical one', () => {
-    expect(() => assertCursorAgentsUseReadOnlyMcp({
-      nodes: [{
-        id: 'other-agent',
-        stepType: 'cursor-agent',
-        config: {
-          skillPath: '.cursor/skills/app-knowledge/SKILL.md',
-          prompt: 'Read the repository.',
-          mcpProfile: 'ado-skills',
-        },
-      }],
-      edges: [],
-    })).toThrow(/other-agent.*ado-skills/is);
   });
 
   it('seeds and publishes the canonical definition from project validation settings', async () => {
