@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 export const playbookApexEventTypes = [
-  'design-doc.validation-requested',
   'interview.brief-completed',
   'document.approved',
   'feature-request.triaged',

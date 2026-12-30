@@ -70,15 +70,8 @@ const DEFAULT_FORM = {
   tag: 'apex-needs-info',
 };
 
-function apexEventInputMapping(eventType: string): unknown[] {
-  return eventType === 'design-doc.validation-requested'
-    ? [
-      { to: 'documentId', from: { kind: 'event.data', field: 'documentId' } },
-      { to: 'validationThreadId', from: { kind: 'event.data', field: 'validationThreadId' } },
-      { to: 'ownerUserId', from: { kind: 'event.data', field: 'ownerUserId' } },
-    ]
-    : [];
-}
+const isSupportedApexEvent = (eventType: string): boolean =>
+  (playbookApexEventTypes as readonly string[]).includes(eventType);
 
 function triggerSummary(trigger: PlaybookTriggerRow): string {
   if (trigger.kind === 'schedule') {
@@ -184,7 +177,7 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
             ? '{event.type}:{event.entityId}'
             : '{event.entityId}',
         runInputTemplate: {},
-        inputMapping: kind === 'apex_event' ? apexEventInputMapping(eventType) : [],
+        inputMapping: [],
       }),
     }),
     onSuccess: (created) => {
@@ -205,7 +198,7 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
         dedupeKeyTemplate: original.dedupeKeyTemplate,
         runInputTemplate: original.runInputTemplate,
         inputMapping: kind === 'apex_event' && eventType !== original.eventType
-          ? apexEventInputMapping(eventType)
+          ? []
           : original.inputMapping,
       }),
     }),
@@ -233,6 +226,8 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
   const rows = triggers.data?.triggers ?? [];
   const saving = create.isPending || update.isPending;
   const saveError = editing ? update.error : create.error;
+  // Only a trigger saved before Apex dropped its event can hold one that is not in the list.
+  const eventUnsupported = kind === 'apex_event' && !isSupportedApexEvent(eventType);
   return (
     <section aria-labelledby="playbook-triggers-heading" {...{ 'data-testid': testId }} className={styles.panel}>
       {showHeading ? <h2 id="playbook-triggers-heading">Triggers</h2> : null}
@@ -362,12 +357,25 @@ export const PlaybookTriggersPanel: React.FC<PlaybookTriggersPanelProps> = ({
           {kind === 'apex_event' ? (
             <label>
               Event
-              <select value={eventType} onChange={(event) => setEventType(event.target.value)} {...{ 'data-testid': "playbook-trigger-event" }}>
+              <select
+                value={eventType}
+                onChange={(event) => setEventType(event.target.value)}
+                aria-describedby={eventUnsupported ? 'playbook-trigger-event-note' : undefined}
+                {...{ 'data-testid': "playbook-trigger-event" }}
+              >
+                {eventUnsupported ? (
+                  <option value={eventType} disabled>{eventType} (no longer supported)</option>
+                ) : null}
                 {playbookApexEventTypes.map((type) => (
                   <option key={type} value={type}>{type}</option>
                 ))}
               </select>
             </label>
+          ) : null}
+          {eventUnsupported ? (
+            <p id="playbook-trigger-event-note" className={styles.note} {...{ 'data-testid': "playbook-trigger-event-note" }}>
+              Apex no longer supports this event. Choose another event, or delete the trigger.
+            </p>
           ) : null}
           {kind === 'azure_devops' ? (
             <>
