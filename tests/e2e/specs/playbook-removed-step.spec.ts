@@ -21,6 +21,7 @@ const OLD_GRAPH = {
     {
       id: 'ingest',
       stepType: REMOVED_STEP,
+      title: 'Save the scorecard',
       config: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'thread-1' },
     },
     { id: 'finish', stepType: 'notify', title: 'Finish', config: { title: 'Finished' } },
@@ -85,7 +86,7 @@ test.describe('Playbook data that uses a removed step or event', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('an author opens the old draft, is refused publish and connect, then deletes the step and saves', async ({
+  test('an author opens the old draft, is refused publish and connect, then deletes the step, saves, and publishes', async ({
     page,
     loginAsPersona,
     e2eApi,
@@ -146,6 +147,10 @@ test.describe('Playbook data that uses a removed step or event', () => {
     await expect(page.locator('.react-flow__edge')).toHaveCount(1);
     await expect(page.getByTestId('playbook-issue-summary-toggle')).toHaveCount(0);
     await expectNoSeriousAxeViolations(page, '[data-testid="playbook-canvas-page"]');
+
+    // Version 1 shows that the refused publish stored nothing, and that the step was its only cause.
+    await page.getByTestId('playbook-canvas-publish').click();
+    await expect(status).toHaveText('Published version 1.');
   });
 
   test('an author repairs one old trigger and deletes another with the keyboard only', async ({
@@ -232,11 +237,12 @@ test.describe('Playbook data that uses a removed step or event', () => {
     await loginAsPersona('ba');
     await page.goto(`/playbooks/runs/${run!.id}`);
 
-    const failedStep = page.getByTestId('playbook-run-console-step').filter({ hasText: REMOVED_STEP });
+    const failedStep = page.getByTestId('playbook-run-console-step').filter({ hasText: 'Save the scorecard' });
     await expect(failedStep).toHaveCount(1, { timeout: 20_000 });
     await failedStep.click();
     const workspace = page.getByTestId('playbook-run-console-workspace');
     await expect(workspace).toHaveAttribute('data-status', 'failed');
+    await expect(workspace.getByText(REMOVED_STEP, { exact: true })).toBeVisible();
     await expect(workspace).toContainText(UNKNOWN_TYPE_ERROR);
   });
 });
