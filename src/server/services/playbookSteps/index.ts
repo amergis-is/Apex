@@ -74,13 +74,6 @@ export class PlaybookPermissionRevokedError extends Error {
   }
 }
 
-export class PlaybookRunTerminatedError extends Error {
-  constructor() {
-    super('Playbook run ended because a stale ingestion produced no further work.');
-    this.name = 'PlaybookRunTerminatedError';
-  }
-}
-
 /**
  * TBI-033 — re-checks the initiator's descriptor permissions immediately before every step runs.
  *

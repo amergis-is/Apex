@@ -78,4 +78,28 @@ describe('getGateDetail binding display', () => {
       expect.objectContaining({ path: 'body', value: 'Keep ${HOME} in the report' }),
     ]));
   });
+
+  it('refuses to load details when the reviewed step has a type that Apex removed', async () => {
+    queryResults.push(
+      [{
+        runId: 'run-1',
+        stepRunId: 'gate-1',
+        stepId: 'approve-ready',
+        status: 'suspended',
+        expiresAt: '2026-09-25T00:00:00.000Z',
+        gatePoolKey: 'design_doc',
+        approvalMode: 'any',
+        gateInput: { gatedStepId: 'ingest', subject: 'Review ready result', approverPool: 'design_doc' },
+      }],
+      [{ id: 'snapshot-1' }],
+      [{ stepType: 'ingest-artifact', input: { documentType: 'design_doc', documentId: 'doc-1' } }],
+    );
+
+    await expect(getGateDetail({
+      project: 'Apex',
+      runId: 'run-1',
+      stepRunId: 'gate-1',
+      userId: 'user-1',
+    })).rejects.toThrow(/ingest-artifact/);
+  });
 });
