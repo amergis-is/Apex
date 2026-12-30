@@ -498,7 +498,7 @@ const ApprovalGateFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   ];
   const chooseMode = (next: 'initiator' | 'group') => {
     setMode(next);
-    const { approverPool: _pool, gatedStepId: _gated, ...rest } = config;
+    const { approverPool: _pool, gatedStepId: _gated, acceptInitiatorReview: _accept, ...rest } = config;
     if (next === 'initiator') {
       setConfig(rest);
     } else {
@@ -584,6 +584,27 @@ const ApprovalGateFields: React.FC<PlaybookStepFieldsProps> = (props) => {
             />
           </Field>
         </>
+      ) : null}
+      {mode === 'initiator' ? (
+        <Field
+          label="Earlier approval"
+          htmlFor={`${node.id}-acceptInitiatorReview`}
+          hint="Use this when the step directly before is a chat that the run initiator approves. The run then continues without a second question."
+          {...{ 'data-testid': `playbook-field-${node.id}-acceptInitiatorReview` }}
+        >
+          <label className={styles.checkOption}>
+            <input
+              id={`${node.id}-acceptInitiatorReview`}
+              type="checkbox"
+              className={styles.fieldCheckbox}
+              checked={config.acceptInitiatorReview === true}
+              disabled={disabled}
+              onChange={(event) => setField('acceptInitiatorReview', event.target.checked ? true : undefined)}
+              {...{ 'data-testid': 'playbook-inspector-field-acceptInitiatorReview' }}
+            />
+            Accept the approval from the chat before this step
+          </label>
+        </Field>
       ) : null}
       <div className={styles.field}>
         <span className={styles.fieldLabel}>Notifications</span>
@@ -1610,7 +1631,7 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: CursorAgentFields,
   },
   'approval-gate': {
-    handledKeys: ['subject', 'approverPool', 'gatedStepId', 'deadlineMs', 'notifyApprovers'],
+    handledKeys: ['subject', 'approverPool', 'gatedStepId', 'deadlineMs', 'notifyApprovers', 'acceptInitiatorReview'],
     Component: ApprovalGateFields,
   },
   branch: {

@@ -83,7 +83,7 @@ export function draftAfterTurn(input: {
     ...input.draft,
     turnCount: input.draft.turnCount + 1,
     proposalText: text,
-    ...(input.draft.kind === DELIVERY_DOCUMENTS_KIND || input.draft.kind === GITHUB_ISSUES_KIND ? {
+    ...(isTypedProposal(input.draft.kind) ? {
       proposalReportMd: check.ok ? handoffProposalOutput(text, input.draft.kind).reportMd : null,
     } : {}),
     ...previous,
@@ -97,6 +97,13 @@ export function draftAfterTurn(input: {
 export type InteractiveProposalCheck = { ok: true } | { ok: false; reason: string };
 
 const JSON_KIND_OUTPUT = new Set(['scorecard@1', 'decision@1', GITHUB_ISSUES_KIND, DELIVERY_DOCUMENTS_KIND]);
+
+/** Kinds whose json block a later step reads as data, so approval passes on only the block. */
+const TYPED_KINDS: ReadonlySet<string> = new Set([GITHUB_ISSUES_KIND, DELIVERY_DOCUMENTS_KIND]);
+
+export function isTypedProposal(kind: string | null): boolean {
+  return kind !== null && TYPED_KINDS.has(kind);
+}
 
 /** The last fenced json block in the text, or null when there is none. */
 function lastJsonBlock(text: string): string | null {

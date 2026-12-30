@@ -33,7 +33,6 @@ import { isFeatureEnabled } from '../featureFlagService';
 import { resolveCursorModelChoice } from '../modelsService';
 import { createNotification } from '../notificationService';
 import { assertAgentTaskConfigForMode, assertAgentTaskHandoffTarget } from '../playbookAgentTaskMode';
-import { DELIVERY_DOCUMENTS_KIND } from '../playbookDeliveryDocuments';
 import { iterationIndex } from '../playbookLoopCursor';
 import {
   loadPlaybookSkillCompanions,
@@ -66,6 +65,7 @@ import {
   draftAfterTurn,
   handoffProposalOutput,
   isInteractiveStepDraft,
+  isTypedProposal,
   lastProposalReport,
   type InteractiveStepDraft,
 } from './interactiveProposal';
@@ -896,7 +896,7 @@ export async function recordInteractiveTurnFinished(input: {
     .limit(1);
   if (!row || !isInteractiveStepDraft(row.outputInline)) return 'stale';
   const threadId = input.threadId || row.resumeToken || row.outputInline.threadId;
-  const typedReview = row.outputInline.kind === DELIVERY_DOCUMENTS_KIND;
+  const typedReview = isTypedProposal(row.outputInline.kind);
   const reply = input.failedReason ? null : await turnReply(input.agentRunId, threadId, Boolean(row.outputInline.handoffToGate) || typedReview);
   // A turn that ends without any text is a failed turn. Recording it as an empty proposal would
   // hide that an agent ran at all.
@@ -956,8 +956,8 @@ export async function decideInteractiveProposal(input: {
   if (draft.handoffToGate) {
     throw new AgentTaskChatError('Decide this proposal at the next approval gate.');
   }
-  if (draft.kind === DELIVERY_DOCUMENTS_KIND && row.agentRunId) {
-    throw new AgentTaskChatError('Wait for the current turn before deciding on the documents.');
+  if (isTypedProposal(draft.kind) && row.agentRunId) {
+    throw new AgentTaskChatError('Wait for the current turn before deciding on this proposal.');
   }
   if (!(await assigneeCanRun(input.userId, row.project))) {
     await failStepRun({
@@ -1020,14 +1020,14 @@ export async function decideInteractiveProposal(input: {
     threadId: draft.threadId,
     approvedBy: input.userId,
     completedAt: nowIso(),
-    ...(draft.kind === DELIVERY_DOCUMENTS_KIND
+    ...(isTypedProposal(draft.kind)
       ? handoffProposalOutput(draft.proposalText!, draft.kind)
       : { output: draft.proposalText }),
     ...(draft.proposalOutcome ? { outcome: draft.proposalOutcome } : {}),
   });
   const moved = await resumeStepRun({
     stepRunId: row.id, output,
-    ...(draft.kind === DELIVERY_DOCUMENTS_KIND ? { expectedIdleDraft: draftRecord(draft) } : {}),
+    ...(isTypedProposal(draft.kind) ? { expectedIdleDraft: draftRecord(draft) } : {}),
   });
   return moved
     ? { outcome: 'recorded', stepId: row.stepId }

@@ -83,6 +83,17 @@ export function assertAgentTaskHandoffTarget(graph: PlaybookGraph | undefined, n
   }
 }
 
+/**
+ * The chat step whose approval a gate with `acceptInitiatorReview` may take. It must be the only way
+ * into the gate, so what the initiator approved there is what the gate protects.
+ */
+export function initiatorReviewedStepBefore(graph: PlaybookGraph | undefined, gateId: string): string | null {
+  const inbound = graph?.edges.filter((edge) => edge.to === gateId) ?? [];
+  if (inbound.length !== 1 || inbound[0].condition !== undefined) return null;
+  const source = graph?.nodes.find((node) => node.id === inbound[0].from);
+  return source?.stepType === 'interactive-agent' && source.config?.reviewByInitiator === true ? source.id : null;
+}
+
 /** Publish check: every `cursor-agent` and `interactive-agent` node's config fits its step type. */
 export function assertAgentTasksFitTheirSkills(
   graph: PlaybookGraph,
@@ -97,6 +108,10 @@ export function assertAgentTasksFitTheirSkills(
       assertAgentTaskConfigForMode(node.id, node.config, 'autonomous');
     } else {
       if (gateId !== undefined) throw new PlaybookGraphNodeRuleError(node.id, 'Only an interactive Agent task can use handoffToGate.');
+      if (node.stepType === 'approval-gate' && node.config?.acceptInitiatorReview === true
+        && !initiatorReviewedStepBefore(graph, node.id)) {
+        throw new PlaybookGraphNodeRuleError(node.id, `Approval gate "${node.id}" can take an earlier approval only from an interactive Agent task directly before it that the run initiator reviews.`);
+      }
     }
   }
 }

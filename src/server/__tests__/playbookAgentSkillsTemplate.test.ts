@@ -4,9 +4,9 @@ import { getShippedPlaybookTemplate } from '../services/playbookTemplateCatalogS
 import { assertGraphWithinGuards, collectGraphIssues, findUngatedLeavesApexSteps } from '../services/playbookGuardService';
 import { resolvePlaybookBindings } from '../services/playbookBindingResolver';
 import { loadPlaybookSkillContent, resolvePlaybookGraphAgentPolicies } from '../services/playbookExecutionCapabilityService';
-import { assertAgentTasksFitTheirSkills } from '../services/playbookAgentTaskMode';
+import { assertAgentTasksFitTheirSkills, initiatorReviewedStepBefore } from '../services/playbookAgentTaskMode';
 import { GITHUB_ISSUES_KIND, parseGitHubIssueProposal } from '../services/githubIssueProposal';
-import { DELIVERY_DOCUMENTS_KIND } from '../services/playbookDeliveryDocuments';
+import { DELIVERY_DOCUMENTS_KIND, DELIVERY_PACKAGE_MAX_CHARS } from '../services/playbookDeliveryDocuments';
 import { checkInteractiveProposal, handoffProposalOutput } from '../services/playbookSteps/interactiveProposal';
 import { splitProposalMarker } from '../services/playbookSteps/proposalMarker';
 import { listPlaybookSkillOptions } from '../services/playbookSkillCatalogService';
@@ -36,7 +36,7 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(9);
+    expect(template.templateVersion).toBe(10);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
@@ -64,14 +64,20 @@ describe('Agent Skills: Requirement to PR', () => {
 
   it('files the reviewed proposal and uses the identifiers returned by GitHub', () => {
     expect(graph.nodes.find((node) => node.id === 'intake')?.stepType).toBe('interactive-agent');
-    expect(bind('intake')).toMatchObject({ handoffToGate: 'approve', proposalKind: GITHUB_ISSUES_KIND });
+    expect(bind('intake')).toMatchObject({ reviewByInitiator: true, proposalKind: GITHUB_ISSUES_KIND });
+    // The initiator approves in the chat, and the gate before the issues takes that approval.
+    expect(bind('approve')).toMatchObject({ acceptInitiatorReview: true });
+    expect(initiatorReviewedStepBefore(graph, 'approve')).toBe('intake');
     expect(bind('issues')).toEqual({ integration: 'github', operation: 'create-issue-set', parameters: { proposal } });
     expect(bind('spec').prompt).toContain(proposal);
     expect(bind('spec').prompt).toContain(context.steps.issues.issueLinks);
     expect(bind('spec').prompt).toContain('delta spec: link the original');
     expect(bind('plan').prompt).toContain(context.steps.spec.output);
     const qa = bind('qa');
-    expect(qa).toMatchObject({ mcpProfile: 'repository-read-only' });
+    expect(graph.nodes.find((node) => node.id === 'qa')?.stepType).toBe('interactive-agent');
+    expect(qa).toMatchObject({ mcpProfile: 'repository-read-only', reviewByInitiator: true });
+    // Delivery and PR review read the plan as text, so it is not a typed json proposal.
+    expect(qa.proposalKind).toBeUndefined();
     for (const text of [context.steps.spec.output, context.steps.plan.output, 'real-database tests', 'focused Playwright test']) {
       expect(qa.prompt).toContain(text);
     }
@@ -115,7 +121,7 @@ describe('Agent Skills: Requirement to PR', () => {
     const policies = await resolvePlaybookGraphAgentPolicies({ graph, enforce: true, repository: 'acme/apex', provider: 'github' });
     expect(() => assertAgentTasksFitTheirSkills(graph, policies)).not.toThrow();
     expect(Object.fromEntries(policies.map(({ nodeId, mode }) => [nodeId, mode]))).toEqual({
-      intake: 'interactive', spec: 'interactive', plan: 'interactive', qa: 'autonomous', 'pr-review': 'autonomous',
+      intake: 'interactive', spec: 'interactive', plan: 'interactive', qa: 'interactive', 'pr-review': 'autonomous',
     });
     const intake = bind('intake');
     expect(intake.skillPath).toBe('agent-skills/skills/using-agent-skills/SKILL.md');
@@ -161,5 +167,14 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(checkInteractiveProposal({
       text: '```json\n{"files":[{"path":"../SPEC.md","markdown":"# Spec"}]}\n```', kind: DELIVERY_DOCUMENTS_KIND,
     })).toMatchObject({ ok: false });
+  });
+
+  it('accepts large documents whole, and says what to do when a package cannot fit in a chat turn', () => {
+    const pack = (size: number) => JSON.stringify({ files: [{ path: 'spec/SPEC-big.md', markdown: 'x'.repeat(size) }] });
+    const text = (size: number) => `\`\`\`json\n${pack(size)}\n\`\`\``;
+    expect(checkInteractiveProposal({ text: text(60_000), kind: DELIVERY_DOCUMENTS_KIND })).toEqual({ ok: true });
+    expect(handoffProposalOutput(text(60_000), DELIVERY_DOCUMENTS_KIND).output).toBe(pack(60_000));
+    expect(checkInteractiveProposal({ text: text(DELIVERY_PACKAGE_MAX_CHARS), kind: DELIVERY_DOCUMENTS_KIND }))
+      .toMatchObject({ ok: false, reason: expect.stringContaining('split it into more than one run') });
   });
 });

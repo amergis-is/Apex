@@ -659,6 +659,8 @@ export interface ApprovalGateStepConfig {
   gatedStepId?: string;
   /** Send each approver an Apex notification (and Teams bot message) when the gate opens. */
   notifyApprovers?: boolean;
+  /** Take the approval the run initiator gave in the chat step directly before this gate. */
+  acceptInitiatorReview?: true;
 }
 
 export type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';

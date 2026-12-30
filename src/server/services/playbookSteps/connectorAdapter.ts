@@ -140,7 +140,7 @@ export async function executeConnectorStep(
     ...(responseLinks.length > 0 ? { links: responseLinks } : {}),
     ...(headSha !== undefined ? { headSha } : {}),
     ...(statusNote ? { statusNote, statusAttention } : {}),
-    ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
+    ...(response ?? {}),
     recordedAt: new Date().toISOString(),
   });
   try {

@@ -165,6 +165,9 @@ const APPROVAL_GATE_INPUT_SCHEMA = z.object({
   approverPool: z.enum(['prd', 'design_doc', 'design_prototype', 'test_case', 'adr']).optional(),
   gatedStepId: z.string().min(1).optional(),
   notifyApprovers: z.boolean().optional(),
+  acceptInitiatorReview: z.literal(true).optional().describe(
+    'Take the approval the run initiator already gave in the chat step directly before this gate. A gate with an approver pool still waits for the pool.'
+  ),
 });
 
 const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
@@ -172,6 +175,8 @@ const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
   decidedBy: z.string(),
   /** What the decider wrote for the steps after the gate, for example which fix option to take. */
   note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
+  /** The chat step whose approval this gate took, when no one was asked again. */
+  acceptedReviewOf: z.string().optional(),
 });
 
 const CONNECTOR_INPUT_SCHEMA = z.object({

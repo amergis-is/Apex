@@ -77,6 +77,13 @@ describe('approval gate notifications', () => {
     expect(createNotification.mock.calls.map(([userId]) => userId)).toEqual(['a', 'b']);
   });
 
+  it('still waits for the reviewer group when the gate may take an earlier approval', async () => {
+    snapshotGateAtSuspend.mockResolvedValueOnce({ approvalMode: 'any_one', approverUserIds: ['a'] });
+    await expect(executeApprovalGateStep(
+      context({ approverPool: 'prd', gatedStepId: 'fix', acceptInitiatorReview: true }),
+    )).resolves.toMatchObject({ kind: 'suspended' });
+  });
+
   it('still waits for a decision when a notification fails', async () => {
     createNotification.mockRejectedValueOnce(new Error('Teams is down'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);

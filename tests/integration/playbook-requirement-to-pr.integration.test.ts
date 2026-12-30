@@ -105,7 +105,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(9);
+  expect(installed.definition.templateVersion).toBe(10);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
@@ -166,7 +166,7 @@ async function readyForDecision(related: boolean) {
   const { runId } = await post('/runs', { definitionId }, 201);
   const intake = await step(runId, 'intake');
   expect(intake.step_type).toBe('interactive-agent');
-  expect(intake.output_inline).toMatchObject({ assigneeUserId: user, handoffToGate: 'approve' });
+  expect(intake.output_inline).toMatchObject({ assigneeUserId: user });
   const proposal = { ...issue, children: related ? [child] : [] };
   const markedProposal = `Proposed release export:\n\`\`\`json\n${JSON.stringify(proposal)}\n\`\`\`\nREADY FOR APPROVAL`;
   // Even a well-formed proposal on the seeded opening turn is not the person's requirement.
@@ -179,15 +179,30 @@ async function readyForDecision(related: boolean) {
     await post(`/runs/${runId}/steps/${intake.id}/interactive-turn`, { message: 'Include the acceptance criteria.' }, 202);
   }
   await finishTurn(runId, 'intake', markedProposal);
-  expect(JSON.parse((await step(runId, 'intake')).output_inline.output)).toEqual(proposal);
-  const gate = await step(runId, 'approve');
-  expect(gate.status).toBe('suspended');
+  // A valid proposal leaves the chat open, so the requester can still ask for changes.
+  const review = await step(runId, 'intake');
+  expect(review.status).toBe('suspended');
+  expect(review.output_inline).toMatchObject({ proposalOk: true, proposalReportMd: expect.stringContaining(issue.title) });
   await advance.advanceStalledRuns();
   expect(github).not.toHaveBeenCalled();
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
   expect((await client.query('SELECT step_id FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]))
-    .rows.map(s => s.step_id)).toEqual(['intake', 'approve']);
-  return { runId, decide: (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200) };
+    .rows.map(s => s.step_id)).toEqual(['intake']);
+  return {
+    runId, proposal,
+    decide: (decision: string, feedback?: string) =>
+      post(`/runs/${runId}/steps/${intake.id}/interactive-decision`, { decision, feedback }, 200),
+  };
+}
+
+/** The requester approves the QA plan in the chat, which starts delivery. */
+async function approveQa(runId: string) {
+  await finishTurn(runId, 'qa', `${qa}\nREADY FOR APPROVAL`);
+  const task = await step(runId, 'qa');
+  expect(task).toMatchObject({ step_type: 'interactive-agent', status: 'suspended' });
+  expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
+  await post(`/runs/${runId}/steps/${task.id}/interactive-decision`, { decision: 'approved' }, 200);
+  expect((await step(runId, 'qa')).output_inline).toMatchObject({ output: qa, approvedBy: user });
 }
 
 async function readyForDocumentDecision(runId: string, stepId: 'spec' | 'plan') {
@@ -259,13 +274,16 @@ it.each([
   { name: 'one issue', numbers: [137], reworded: false },
   { name: 'a primary and related issue, after the build agent rewords the spec,', numbers: [211, 389], reworded: true },
 ])('delivers $name with approved files and automated QA in one PR', async ({ numbers, reworded }) => {
-  const { runId, decide } = await readyForDecision(numbers.length > 1);
+  const { runId, decide, proposal } = await readyForDecision(numbers.length > 1);
   const items = [issue, child].slice(0, numbers.length);
   // These numbers originate only in GitHub's replies, not the proposal or any step output fixture.
   for (const number of numbers) github.mockResolvedValueOnce(Response.json({ number }));
   expect(await decide('approved')).toMatchObject({ outcome: 'recorded' });
   expect(await decide('approved')).toMatchObject({ outcome: 'already-decided' });
   expect(github).toHaveBeenCalledTimes(numbers.length);
+  // The gate took the approval from the chat and passed on the exact approved json.
+  expect((await step(runId, 'approve')).output_inline).toMatchObject({ decision: 'approved', decidedBy: user, acceptedReviewOf: 'intake' });
+  expect(JSON.parse((await step(runId, 'intake')).output_inline.output)).toEqual(proposal);
   github.mock.calls.forEach(([url, opts], i) => {
     expect(String(url)).toBe(`https://api.github.com/repos/${repo}/issues`);
     expect(opts?.method).toBe('POST');
@@ -294,7 +312,7 @@ it.each([
   cursor.launchCloudAgent.mockResolvedValue({ cloudAgentId: `cursor-${runId}`, cursorRunId: `turn-${runId}`, jobName: 'cursor-sdk' });
   const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue'); // Await the fire-and-forget pump without polling.
   try {
-    await finishTurn(runId, 'qa', qa);
+    await approveQa(runId);
     expect(pump).toHaveBeenCalled();
     await pump.mock.results[0].value;
   } finally { pump.mockRestore(); }
@@ -374,7 +392,7 @@ it('retries delivery after the service key is configured without filing the issu
   cursor.launchCloudAgent.mockRejectedValueOnce(new Error(keyError));
   const pump = jest.spyOn(cloud, 'pumpCloudAgentQueue');
   try {
-    await finishTurn(runId, 'qa', qa);
+    await approveQa(runId);
     await pump.mock.results[0].value;
     const delivery = await step(runId, 'deliver');
     const { rows } = await client.query('SELECT status, last_error FROM agent_runs WHERE id=$1', [delivery.agent_run_id]);
@@ -514,16 +532,42 @@ it('keeps the existing issues and lets the requester revise the spec before any 
   expect((await step(runId, 'plan')).input_inline.prompt).toContain(revised);
 }, 60_000);
 
-it('does not file issues or dispatch delivery after a rejection, even on redelivery or a sweep', async () => {
+it('files nothing until the requester approves, and sends requested changes back to the same chat', async () => {
   const { runId, decide } = await readyForDecision(true);
+  expect(await decide('rejected', 'Drop the related issue.')).toMatchObject({ outcome: 'recorded' });
+  await advance.advanceStalledRuns();
+  expect(github).not.toHaveBeenCalled();
+  const revising = await step(runId, 'intake');
+  expect(revising.status).toBe('suspended');
+  expect(revising.output_inline).toMatchObject({ proposalOk: false, rejectedRevisions: 1 });
+
+  await finishTurn(runId, 'intake', marked(JSON.stringify({ ...issue, children: [] })));
+  github.mockResolvedValueOnce(Response.json({ number: 641 }));
+  await decide('approved');
+  expect(github).toHaveBeenCalledTimes(1);
+  expect((await step(runId, 'issues')).output_inline).toMatchObject({ issueNumber: 641 });
+}, 60_000);
+
+it('takes the decline path when a project keeps a separate decision at the gate', async () => {
+  // A project can edit its copy so that the gate asks again.
+  await client.query(`INSERT INTO playbook_definition_versions(definition_id,version_number,graph,status,published_by,published_at)
+    SELECT definition_id, version_number + 2, (SELECT jsonb_set(graph::jsonb, '{nodes}', jsonb_agg(
+      CASE WHEN node->>'id'='approve' THEN node #- '{config,acceptInitiatorReview}' ELSE node END))
+      FROM jsonb_array_elements(graph::jsonb->'nodes') node), 'published', published_by, now()
+    FROM playbook_definition_versions WHERE definition_id=$1 AND status='published'`, [definitionId]);
+  const { runId, decide } = await readyForDecision(true);
+  await decide('approved');
+  const gate = await step(runId, 'approve');
+  expect(gate.status).toBe('suspended');
   // A working provider must not receive the rejected proposal. A network failure is not a guard.
   github.mockResolvedValueOnce(Response.json({ number: 601 })).mockResolvedValueOnce(Response.json({ number: 617 }));
-  expect(await decide('rejected')).toMatchObject({ outcome: 'recorded' });
-  expect(await decide('approved')).toMatchObject({ outcome: 'already-decided' });
+  const decideGate = (decision: string) => post(`/runs/${runId}/steps/${gate.id}/decision`, { decision }, 200);
+  expect(await decideGate('rejected')).toMatchObject({ outcome: 'recorded' });
+  expect(await decideGate('approved')).toMatchObject({ outcome: 'already-decided' });
   await advance.advanceStalledRuns();
   expect(github).not.toHaveBeenCalled();
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
   expect((await step(runId, 'declined')).status).toBe('completed');
   expect((await client.query(`SELECT step_id FROM playbook_step_runs
-    WHERE run_id=$1 AND step_id IN ('issues','spec','spec-review','spec-decision','spec-declined','plan','qa','deliver','report')`, [runId])).rows).toEqual([]);
+    WHERE run_id=$1 AND step_id IN ('issues','spec','plan','qa','deliver','report')`, [runId])).rows).toEqual([]);
 }, 60_000);
