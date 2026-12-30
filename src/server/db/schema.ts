@@ -146,6 +146,12 @@ import type {
   PlaybookVersionStatus,
 } from '../../shared/types/playbook';
 import type {
+  PlaybookRepositoryPinRecord,
+  PlaybookRunContextEntry,
+  PlaybookRunContextMode,
+  PlaybookRunContextOmission,
+} from '../../shared/types/playbookRunContext';
+import type {
   PlaybookGeneratedOverview,
   PlaybookOverviewStatus,
 } from '../../shared/types/playbookOverview';
@@ -3939,6 +3945,31 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
     'playbook_step_runs_status_check',
     sql`${t.status} IN ('pending', 'running', 'suspended', 'completed', 'failed', 'failed_retryable', 'cancelled', 'expired')`,
   ),
+}));
+
+/** Notes the agent steps of one run share. A row means the run started with `playbook-run-context` on. */
+export const playbookRunContexts = pgTable('playbook_run_contexts', {
+  runId: uuid('run_id').primaryKey().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  repositoryPins: jsonb('repository_pins').$type<Record<string, PlaybookRepositoryPinRecord>>().notNull().default({}),
+  entries: jsonb('entries').$type<Record<string, PlaybookRunContextEntry>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+/** Files, time, and notes size of one agent step, with the flag on or off. */
+export const playbookStepMetrics = pgTable('playbook_step_metrics', {
+  stepRunId: uuid('step_run_id').primaryKey().references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
+  runId: uuid('run_id').notNull().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  contextMode: text('context_mode').$type<PlaybookRunContextMode>(),
+  contextChars: integer('context_chars').notNull().default(0),
+  contextOmitted: jsonb('context_omitted').$type<PlaybookRunContextOmission[]>().notNull().default([]),
+  filesRead: jsonb('files_read').$type<string[]>().notNull().default([]),
+  filesReadBefore: integer('files_read_before').notNull().default(0),
+  agentMs: bigint('agent_ms', { mode: 'number' }).notNull().default(0),
+  collectedAt: timestamp('collected_at', { withTimezone: true, mode: 'string' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  runIdx: index('idx_playbook_step_metrics_run').on(t.runId),
 }));
 
 export const playbookGateApprovers = pgTable('playbook_gate_approvers', {

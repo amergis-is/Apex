@@ -227,6 +227,27 @@ describe('any other Skill runs the agent on its own, as before', () => {
     expect(prepared.groundedSha).toBe('b'.repeat(40));
   });
 
+  it('reads the commit the run pinned, unless the step names its own', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    prepareBackgroundWorkflowTurn.mockResolvedValue({
+      prompt: 'Review it.', skillPath: AUTONOMOUS_PATH, skillContent: 'body', model: 'claude-4', groundedSha: 'a'.repeat(40),
+    });
+    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
+    const runContext = {
+      promptSection: '## Run notes',
+      pin: { repository: { provider: 'ado' as const, project: 'P', repo: 'r', branch: 'main' }, sha: 'c'.repeat(40) },
+    };
+
+    for (const [repositoryRef, expected] of [[undefined, 'c'], ['b'.repeat(40), 'b']] as const) {
+      await executeCursorAgentStep({
+        ...context({ skillPath: AUTONOMOUS_PATH, prompt: 'Review it.', ...(repositoryRef ? { repositoryRef } : {}) }), runContext,
+      });
+      const prepared = await routeBackgroundWorkflow.mock.lastCall![0].prepareWorker();
+      expect(prepared.groundedSha).toBe(expected.repeat(40));
+      expect(prepareBackgroundWorkflowTurn).toHaveBeenLastCalledWith('thread-1', 'Review it.\n\n## Run notes');
+    }
+  });
+
   it('runs on its own when no Skill is named (the default is non-interactive)', async () => {
     await executeCursorAgentStep(context({}));
 

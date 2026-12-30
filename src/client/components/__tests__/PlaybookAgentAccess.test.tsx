@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { PlaybookStepInspector } from '../PlaybookStepInspector';
 
+jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: () => false }));
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
   ...jest.requireActual('../../hooks/usePlaybookCanvas'),
   usePlaybookSkills: () => ({ data: { skills: [] }, isPending: false }),

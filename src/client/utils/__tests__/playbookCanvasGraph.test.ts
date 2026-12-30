@@ -1,4 +1,4 @@
-import { flowToGraph, graphToFlow, nameBranchEdgesByTarget, positionsAfterDrag, syncBranchEdges } from '../playbookCanvasGraph';
+import { flowToGraph, graphToFlow, initialStepConfig, nameBranchEdgesByTarget, positionsAfterDrag, syncBranchEdges } from '../playbookCanvasGraph';
 import agentSkillsTemplate from '../../../server/playbookTemplates/agent-skills-to-pr.json';
 import designDocTemplate from '../../../server/playbookTemplates/design-doc-validation.json';
 import type { PlaybookGraph } from '../../../shared/types/playbook';
@@ -14,6 +14,13 @@ const graph: PlaybookGraph = {
     { from: 'branch-1', to: 'notify-2' },
   ],
 };
+
+it('starts a new agent step as Brief, and gives no other step the setting', () => {
+  expect(initialStepConfig('cursor-agent')).toEqual({ runContext: 'brief' });
+  expect(initialStepConfig('interactive-agent')).toEqual({ runContext: 'brief' });
+  expect(initialStepConfig('cloud-agent')).toEqual({});
+  expect(initialStepConfig('approval-gate')).toEqual({});
+});
 
 describe('positions after a drag', () => {
   const node = (id: string, x: number, y: number) => ({

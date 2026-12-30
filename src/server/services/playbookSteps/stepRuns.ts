@@ -20,6 +20,7 @@ import { executeIssueSetOnce, isIssueSet, issueSetOwnerWhere } from './issueSetE
 import { assertHumanParkCapacity, parkedClassOf } from '../playbookGuardService';
 import { suspendReasonForStepType } from './registry';
 import { notifyPlaybookRunChanged } from '../playbookRunNotifyService';
+import type { AttachedRunContext } from '../playbookRunContextService';
 import { emitSkillSignalLater, type SkillSignalInput } from '../skillSignalService';
 import {
   createPlaybookStepOutputStore,
@@ -53,6 +54,8 @@ export interface PlaybookStepExecutionContext {
   initiatorUserId: string;
   config: Record<string, unknown>;
   graph?: PlaybookGraph;
+  /** Set by the dispatcher for an agent step that takes the notes of the run. */
+  runContext?: AttachedRunContext;
 }
 
 export type PlaybookStepAdapter = (

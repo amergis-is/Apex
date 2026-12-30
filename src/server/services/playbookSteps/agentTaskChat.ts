@@ -47,8 +47,10 @@ import {
 } from '../playbookMcpCapabilityService';
 import { apexUserIdForEmail } from '../playbookAssigneeService';
 import { loadStoredProjectSkill, projectSkillVersionIdFromPath } from '../playbookProjectSkillService';
+import { attachRunContext, type AttachedRunContext } from '../playbookRunContextService';
 import { getSkillConfig } from '../projectSettingsService';
 import { getUserPermissions } from '../rbacService';
+import { runGroundingService } from '../runGroundingService';
 import { isSuperAdminUserId } from '../../utils/superAdminUser';
 import type { ExecutionSnapshot } from '../../../shared/types/agentRunLifecycle';
 import type { ChatAttachment } from '../../../shared/types/chat';
@@ -361,6 +363,29 @@ export async function executeInteractiveAgentStep(
   });
 }
 
+/** Makes every turn of the chat read the commit that the run pinned. */
+async function pinChatRepository(
+  threadId: string,
+  project: string,
+  runContext: AttachedRunContext | undefined,
+): Promise<void> {
+  const pin = runContext?.pin;
+  if (!pin) return;
+  const github = pin.repository.provider === 'github';
+  const activation = await runGroundingService.activateGroundings({
+    run: { runType: 'chat', runId: threadId, project },
+    target: {
+      provider: github ? 'github' : 'azure_devops',
+      repository: github ? pin.repository.repo.split('/').pop() || pin.repository.repo : pin.repository.repo,
+      branch: pin.repository.branch,
+      groundedSha: pin.sha,
+    },
+  });
+  if (!activation.ok) {
+    throw new PlaybookStepBlockedError('Apex could not pin the repository commit for this chat. Retry the step.');
+  }
+}
+
 /**
  * Opens the chat for an `interactive-agent` step. The caller has already validated
  * the Skill, resolved the policy and compared it with the one frozen at publish.
@@ -399,6 +424,8 @@ export async function startAgentTaskChat(input: {
     { skipAutoKickoff: true, harness: STEP_HARNESS },
   );
 
+  await pinChatRepository(thread.id, context.project, context.runContext);
+
   await suspendStepRun({
     stepRunId: context.stepRunId,
     expiresAt,
@@ -432,6 +459,7 @@ export async function startAgentTaskChat(input: {
       threadId: thread.id,
       userId: assigneeUserId,
       message: input.prompt,
+      runContext: context.runContext,
       config,
     });
   } catch (error) {
@@ -570,6 +598,15 @@ export async function sendInteractiveTurn(input: {
 
   const threadId = row.resumeToken || draft.threadId;
   await ensureThreadHarnessArea(threadId, STEP_HARNESS);
+  const config = parseStepInput<CursorAgentStepConfig>(STEP_TYPE, (row.inputInline ?? {}) as Record<string, unknown>);
+  // A turn can run on a new worker that has not seen the notes of the turn before it.
+  const runContext = await attachRunContext({
+    runId: row.runId,
+    stepRunId: row.id,
+    stepType: row.stepType,
+    project: row.project,
+    config: { ...config },
+  });
   const runId = await launchInteractiveTurn({
     stepRunId: row.id,
     stepId: row.stepId,
@@ -581,7 +618,8 @@ export async function sendInteractiveTurn(input: {
     model: input.model,
     turnId: input.turnId,
     requesterReply: Boolean(draft.awaitingFirstReply),
-    config: parseStepInput<CursorAgentStepConfig>(STEP_TYPE, (row.inputInline ?? {}) as Record<string, unknown>),
+    runContext,
+    config,
   });
   return { runId };
 }
@@ -670,6 +708,7 @@ async function launchInteractiveTurn(input: {
   model?: string;
   turnId?: string;
   requesterReply?: boolean;
+  runContext?: AttachedRunContext;
   config: CursorAgentStepConfig;
 }): Promise<string> {
   const { config, message, threadId } = input;
@@ -701,7 +740,9 @@ async function launchInteractiveTurn(input: {
       ? { bundle: { skillVersionId: versionId, companions: stored.companions } }
       : {}),
   });
-  const prompt = promptWithOutcomes(promptWithProposalInstruction(message), config.outcomes);
+  const stepPrompt = promptWithOutcomes(promptWithProposalInstruction(message), config.outcomes);
+  // Not part of `message`, so the chat never shows the notes as something the assignee wrote.
+  const prompt = input.runContext ? `${stepPrompt}\n\n${input.runContext.promptSection}` : stepPrompt;
   let model = await resolveTurnModel(config, skillConfig?.defaultModel, input.model);
 
   let agentRunId: string | null = null;

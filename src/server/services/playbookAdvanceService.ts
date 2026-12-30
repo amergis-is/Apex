@@ -28,6 +28,7 @@ import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecut
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
 import { prefetchPlaybookRepository } from './playbookSteps/repositoryPrefetch';
+import { collectRunContext, startRunContext } from './playbookRunContextService';
 import { drainQueuedRunsAfterTerminal, runFailureReason } from './playbookRunService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
@@ -174,6 +175,7 @@ export async function beginRun(input: {
 }): Promise<PlaybookAdvanceOutcome & { error?: unknown }> {
   // Not awaited: the first step starts at once, and the prefetch reports its own errors.
   void prefetchPlaybookRepository({ project: input.project, graph: input.graph });
+  await startRunContext(input);
   const outcome = await playbookEngine.start({
     runId: input.runId,
     graph: input.graph,
@@ -243,6 +245,10 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
   const from = abandoned?.stepId ?? stepId ?? preparedGate?.id ?? steps[0]?.stepId;
   if (!from) return { advanced: false, reason: 'no-resume-point' };
 
+  // The notes and the measurement never hold a run back.
+  await collectRunContext(runId).catch((error: unknown) => {
+    console.warn(`[playbook] could not collect the agent notes of run ${runId}:`, error);
+  });
   const outcome = await playbookEngine.resume({
     runId,
     graph: row.graph,

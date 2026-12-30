@@ -254,3 +254,8 @@ export function orderedSteps(graph: PlaybookGraph): PlaybookGraphNode[] {
   }
   return ordered;
 }
+
+/** Agent steps that start as Brief when an author adds them. The registry decides who gets the notes. */
+export function startsWithRunNotes(stepType: string): boolean {
+  return stepType === 'cursor-agent' || stepType === 'interactive-agent';
+}

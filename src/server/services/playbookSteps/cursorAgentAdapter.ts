@@ -275,10 +275,14 @@ export async function executeCursorAgentStep(
     : resolvedPolicy;
 
   const viaV2 = await isV2TransportEnabled(context.initiatorUserId, context.project);
-  const basePrompt = await withWorkItemSection(stepPrompt, context);
+  const workItemPrompt = await withWorkItemSection(stepPrompt, context);
+  const basePrompt = context.runContext
+    ? `${workItemPrompt}\n\n${context.runContext.promptSection}`
+    : workItemPrompt;
+  const repositoryRef = config.repositoryRef?.trim() || context.runContext?.pin?.sha;
   // Only the V2 worker can read a named commit. The agent must know when its tools do not.
-  const prompt = !viaV2 && config.repositoryRef?.trim()
-    ? `${basePrompt}\n\n## Repository commit\n\nThis step asks for the code at ${config.repositoryRef.trim()}, but the repository tools read the project branch. Do not report a change as missing because the tools do not show it.`
+  const prompt = !viaV2 && repositoryRef
+    ? `${basePrompt}\n\n## Repository commit\n\nThis step asks for the code at ${repositoryRef}, but the repository tools read the project branch. Do not report a change as missing because the tools do not show it.`
     : basePrompt;
 
   const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
@@ -341,7 +345,7 @@ export async function executeCursorAgentStep(
         skillContent,
         skillCompanions,
         policy,
-        repositoryRef: config.repositoryRef,
+        repositoryRef,
         ...(skillConfig?.skillRepo
           ? {
               repository: {

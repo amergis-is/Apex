@@ -30,6 +30,7 @@ import { parseStepInput } from './descriptorValidation';
 import { getStepTypeDescriptor, requiredPermissionsForStep } from './registry';
 import { configHasBindings } from '../playbookBindingResolver';
 import { resolveRunStepConfig } from '../playbookStepBindings';
+import { attachRunContext } from '../playbookRunContextService';
 import {
   recordStepInput,
   type PlaybookStepAdapter,
@@ -144,7 +145,8 @@ export async function executeStep(
     requiredPermissionsForStep(context.stepType, parsedConfig),
   );
 
-  return adapter({ ...context, config: parsedConfig });
+  const runContext = await attachRunContext({ ...context, config: parsedConfig });
+  return adapter({ ...context, config: parsedConfig, ...(runContext ? { runContext } : {}) });
 }
 
 export * from './registry';

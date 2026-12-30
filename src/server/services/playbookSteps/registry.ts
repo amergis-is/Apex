@@ -20,6 +20,7 @@
  */
 import { z } from 'zod';
 import { PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
+import { PLAYBOOK_RUN_CONTEXT_MODES, PLAYBOOK_RUN_CONTEXT_SECTIONS } from '../../../shared/types/playbookRunContext';
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
 import {
   PLAYBOOK_GATE_NOTE_MAX,
@@ -123,6 +124,11 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
     .refine((values) => new Set(values).size === values.length, 'outcomes must be different')
     .optional()
     .describe('Results the agent picks from. A branch can route on the one it picked.'),
+  runContext: z.enum(PLAYBOOK_RUN_CONTEXT_MODES).optional().describe(
+    'Brief gives the agent the notes of earlier steps. Fresh gives only the selected inputs.'
+  ),
+  runContextInputs: z.array(z.enum(PLAYBOOK_RUN_CONTEXT_SECTIONS)).max(PLAYBOOK_RUN_CONTEXT_SECTIONS.length).optional()
+    .describe('The notes a Fresh step still gets.'),
   attentionOutcomes: z
     .array(z.string().regex(PLAYBOOK_OUTCOME_PATTERN))
     .max(PLAYBOOK_MAX_OUTCOMES)
@@ -134,6 +140,9 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   }
   if (config.handoffToGate && config.reviewByInitiator) {
     ctx.addIssue({ code: 'custom', path: ['reviewByInitiator'], message: 'Use either an approval gate handoff or review in the Agent task.' });
+  }
+  if (config.runContextInputs?.length && config.runContext !== 'fresh') {
+    ctx.addIssue({ code: 'custom', path: ['runContextInputs'], message: 'Select inputs only for a Fresh step.' });
   }
   const unknownResult = config.attentionOutcomes?.find((outcome) => !config.outcomes?.includes(outcome));
   if (unknownResult !== undefined) {
@@ -495,6 +504,7 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     deadlineOverridable: true,
     suspendReason: 'agent_run',
     isAgentStep: true,
+    takesRunContext: true,
     // Hands work to Cursor, which Apex does not own and cannot roll back.
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
@@ -509,6 +519,7 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     deadlineOverridable: true,
     suspendReason: 'interactive_agent',
     isAgentStep: true,
+    takesRunContext: true,
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
@@ -946,6 +957,11 @@ export function isInteractiveAgentTaskRow(stepType: string, outputInline: unknow
  */
 export function isAgentStepType(stepType: string): boolean {
   return stepTypeRegistry.get(stepType)?.isAgentStep ?? false;
+}
+
+/** The step types whose agent gets and reports the notes of the run. */
+export function runContextStepTypes(): string[] {
+  return [...stepTypeRegistry.values()].filter((type) => type.takesRunContext).map((type) => type.stepType);
 }
 
 /**

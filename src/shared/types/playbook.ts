@@ -14,6 +14,7 @@ import type { ZodType } from 'zod';
 import type { ApprovalMode, ReviewerDocumentType } from './approvals';
 import type { EffortLevel } from './effort';
 import type { PlaybookAgentRunPolicy } from './playbookExecutionCapability';
+import type { PlaybookRunContextMode, PlaybookRunContextSection } from './playbookRunContext';
 
 // ── Per-project spend admission ──────────────────────────────────────────────
 
@@ -508,6 +509,8 @@ interface PlaybookStepTypeDescriptorBase {
    * stopped counting would be discovered by an unexpected bill rather than by a test.
    */
   isAgentStep: boolean;
+  /** True when the agent gets and reports the notes of the run. Other steps never receive them. */
+  takesRunContext?: boolean;
 
   /**
    * What executing this step does outside its own row, in the PRD's vocabulary.
@@ -615,6 +618,10 @@ export interface CursorAgentStepConfig {
   proposalKind?: 'github-issues@1' | 'delivery-documents@1';
   /** The run initiator chats, requests revisions, and approves the result in this step. */
   reviewByInitiator?: boolean;
+  /** Whether the agent gets the notes of earlier steps. Missing keeps the behavior from before the option. */
+  runContext?: PlaybookRunContextMode;
+  /** The notes a Fresh step still gets. */
+  runContextInputs?: PlaybookRunContextSection[];
   /** Required when an interactive step is not assigned to the run initiator. */
   assigneeUserId?: string;
   assigneeEmail?: string;

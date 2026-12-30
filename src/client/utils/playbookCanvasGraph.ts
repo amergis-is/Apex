@@ -1,5 +1,6 @@
 import type { PlaybookGraph, PlaybookLayoutPositions } from '../../shared/types/playbook';
 import { defaultPlaybookConnectorConfig } from '../../shared/types/playbookConnectors';
+import { startsWithRunNotes } from '../components/playbookStepCatalog';
 
 export type PlaybookFlowNodeData = {
   stepType: string;
@@ -47,7 +48,9 @@ export function flowNodeType(stepType: string): string {
 }
 
 export function initialStepConfig(stepType: string): Record<string, unknown> {
-  return stepType === 'connector' ? defaultPlaybookConnectorConfig() : {};
+  if (stepType === 'connector') return defaultPlaybookConnectorConfig();
+  // Without the run-context flag the server ignores the value.
+  return startsWithRunNotes(stepType) ? { runContext: 'brief' } : {};
 }
 
 export function graphToFlow(

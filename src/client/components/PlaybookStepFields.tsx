@@ -29,6 +29,12 @@ import {
   type PlaybookStepTypePaletteItem,
 } from '../../shared/types/playbook';
 import {
+  PLAYBOOK_RUN_CONTEXT_FLAG,
+  PLAYBOOK_RUN_CONTEXT_SECTIONS,
+  type PlaybookRunContextSection,
+} from '../../shared/types/playbookRunContext';
+import { useFeatureFlag } from '../hooks/useFeatureFlags';
+import {
   PLAYBOOK_CONNECTORS,
   playbookConnector,
   playbookConnectorOperation,
@@ -295,6 +301,75 @@ const AssigneePicker: React.FC<PlaybookStepFieldsProps> = ({ project, node, conf
   );
 };
 
+const RUN_CONTEXT_INPUT_LABELS: Record<PlaybookRunContextSection, string> = {
+  repositories: 'Repositories and commits',
+  decisions: 'Decisions',
+  openQuestions: 'Open questions',
+  facts: 'Facts',
+  testCommands: 'Test commands',
+  files: 'Files read',
+};
+
+/** Whether the agent gets the notes of earlier agent steps. */
+const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ project, node, config, disabled, setConfig }) => {
+  const enabled = useFeatureFlag(PLAYBOOK_RUN_CONTEXT_FLAG, project);
+  const mode = typeof config.runContext === 'string' ? config.runContext : '';
+  const inputs = Array.isArray(config.runContextInputs) ? config.runContextInputs as string[] : [];
+  const save = (nextMode: string, nextInputs: string[]): void => {
+    const { runContext: _mode, runContextInputs: _inputs, ...rest } = config;
+    setConfig({
+      ...rest,
+      ...(nextMode ? { runContext: nextMode } : {}),
+      ...(nextMode === 'fresh' && nextInputs.length ? { runContextInputs: nextInputs } : {}),
+    });
+  };
+
+  // @feature-flag:playbook-run-context start winner=enabled
+  return enabled ? (
+    // @feature-flag:playbook-run-context enabled-start
+    <Field
+      label="Run notes"
+      htmlFor={`${node.id}-runContext`}
+      hint="Brief gives the agent what earlier agent steps found. Fresh gives only the inputs you select, for example for an independent review."
+      {...{ 'data-testid': `playbook-field-${node.id}-runContext` }}
+    >
+      <select
+        id={`${node.id}-runContext`}
+        className={styles.fieldInput}
+        value={mode}
+        disabled={disabled}
+        onChange={(event) => save(event.target.value, inputs)}
+        {...{ 'data-testid': 'playbook-inspector-field-runContext' }}
+      >
+        <option value="">Not used</option>
+        <option value="brief">Brief</option>
+        <option value="fresh">Fresh</option>
+      </select>
+      {mode === 'fresh' ? PLAYBOOK_RUN_CONTEXT_SECTIONS.map((section) => (
+        <label key={section} className={styles.checkOption}>
+          <input
+            type="checkbox"
+            className={styles.fieldCheckbox}
+            checked={inputs.includes(section)}
+            disabled={disabled}
+            onChange={(event) => save(mode, event.target.checked
+              ? [...inputs, section]
+              : inputs.filter((input) => input !== section))}
+            {...{ 'data-testid': `playbook-inspector-field-runContextInputs-${section}` }}
+          />
+          {RUN_CONTEXT_INPUT_LABELS[section]}
+        </label>
+      )) : null}
+    </Field>
+    // @feature-flag:playbook-run-context enabled-end
+  ) : (
+    // @feature-flag:playbook-run-context disabled-start
+    null
+    // @feature-flag:playbook-run-context disabled-end
+  );
+  // @feature-flag:playbook-run-context end
+};
+
 const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const { project, node, config, disabled, setField, setConfig, bindings, referencesFor } = props;
   const skills = usePlaybookSkills(project);
@@ -407,6 +482,8 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           />
         </Field>
       ) : null}
+      {/* data-testid-exempt: its select and checkboxes carry their own ids. */}
+      <RunContextField {...props} />
       <Field
         label="External writes"
         htmlFor={`${node.id}-allowExternalWrites`}
@@ -1623,11 +1700,11 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: NotifyFields,
   },
   'cursor-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'repositoryRef'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'repositoryRef', 'runContext', 'runContextInputs'],
     Component: CursorAgentFields,
   },
   'interactive-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'assigneeUserId', 'assigneeEmail'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'assigneeUserId', 'assigneeEmail', 'runContext', 'runContextInputs'],
     Component: CursorAgentFields,
   },
   'approval-gate': {
