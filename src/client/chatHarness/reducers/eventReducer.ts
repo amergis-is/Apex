@@ -925,7 +925,7 @@ export function reduceHarnessEvent(
         state.progressLabel === 'Dispatched' ||
         state.progressLabel === 'Starting…' ||
         state.progressLabel === 'Sending…'
-          ? progressLabelForPhase('analysis', thinkingEvent.text)
+          ? progressLabelForPhase('analysis')
           : state.progressLabel;
 
       state = {

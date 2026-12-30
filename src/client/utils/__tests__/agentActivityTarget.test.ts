@@ -7,6 +7,8 @@ describe('withoutWorkspaceRoot', () => {
     [`${THREAD}/src/client/App.tsx`, 'src/client/App.tsx'],
     ['/agent/repos/Apex/src/client/App.tsx', 'src/client/App.tsx'],
     ['C:\\data\\a60f0d70-55cd-4cc5-b9ae-bb408c288e63\\src\\App.tsx', 'src\\App.tsx'],
+    ['/tmp/apex-document-attempt-0ocWQt/src/client/App.tsx', 'src/client/App.tsx'],
+    ['ls /tmp/apex-document-attempt-0ocWQt', 'ls .'],
     ['cd /agent/repos/Apex && npx jest', 'cd . && npx jest'],
     [`rg "x" ${THREAD}/src`, 'rg "x" src'],
     ['src/client/App.tsx', 'src/client/App.tsx'],
@@ -18,6 +20,7 @@ describe('withoutWorkspaceRoot', () => {
   it('is null when only the root is left', () => {
     expect(withoutWorkspaceRoot(THREAD)).toBeNull();
     expect(withoutWorkspaceRoot('/agent/repos/Apex/')).toBeNull();
+    expect(withoutWorkspaceRoot('/tmp/apex-document-attempt-0ocWQt')).toBeNull();
     expect(withoutWorkspaceRoot(undefined)).toBeNull();
   });
 });

@@ -58,6 +58,7 @@ const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const WORKSPACE_ROOTS = [
   new RegExp(`${PATH_START}(?:[\\\\/][\\w.@~-]+)*[\\\\/]${UUID}${PATH_END}`, 'gi'),
   new RegExp(`${PATH_START}[\\\\/]agent[\\\\/]repos[\\\\/][\\w.@~-]+${PATH_END}`, 'g'),
+  new RegExp(`${PATH_START}(?:[\\\\/][\\w.@~-]+)*[\\\\/]apex-document-attempt-\\w+${PATH_END}`, 'g'),
 ];
 
 /** Makes the paths in a tool target relative to the repository. Null when nothing is left to show. */
