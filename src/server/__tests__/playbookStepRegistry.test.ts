@@ -130,7 +130,6 @@ describe('TBI-016 VT-02 — the three production step types', () => {
       'connector',
       'cursor-agent',
       'foreach',
-      'ingest-artifact',
       'interactive-agent',
       'interview',
       'join',
@@ -178,6 +177,12 @@ describe('TBI-016 VT-02 — the three production step types', () => {
     expect(() => getStepTypeDescriptor('teleport')).toThrow(/cursor-agent/);
   });
 
+  it('refuses the removed ingest-artifact type by name, as it would any unknown type', () => {
+    expect(isRegisteredStepType('ingest-artifact')).toBe(false);
+    expect(() => getStepTypeDescriptor('ingest-artifact')).toThrow(UnknownPlaybookStepTypeError);
+    expect(() => getStepTypeDescriptor('ingest-artifact')).toThrow(/ingest-artifact/);
+  });
+
   it('passes the startup validation it will be given at boot', () => {
     expect(() => validateStepTypeRegistry()).not.toThrow();
   });
@@ -201,7 +206,7 @@ describe('Skill paths', () => {
 
 describe('TBI-016 VT-04 — the registry is the only place a step type is declared', () => {
   // `branch` is ordinary programming vocabulary and would match unrelated control-flow code.
-  const STEP_TYPE_NAMES = ['cursor-agent', 'approval-gate', 'notify', 'ingest-artifact'];
+  const STEP_TYPE_NAMES = ['cursor-agent', 'approval-gate', 'notify'];
   const OWNING_DIR = 'src/server/services/playbookSteps';
 
   function sourceFilesUnder(relativeDir: string): string[] {

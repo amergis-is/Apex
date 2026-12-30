@@ -14,7 +14,6 @@ describe('listPlaybookStepPaletteItems', () => {
         'connector',
         'cursor-agent',
         'foreach',
-        'ingest-artifact',
         'interactive-agent',
         'interview',
         'join',
