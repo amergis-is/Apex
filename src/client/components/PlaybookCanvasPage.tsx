@@ -29,7 +29,7 @@ import {
   useValidatePlaybookConnection,
 } from '../hooks/usePlaybookCanvas';
 import { layoutPlaybookGraph, positionsOverlap } from '../utils/playbookCanvasLayout';
-import { initialStepConfig, newPlaybookNodeId, syncBranchEdges } from '../utils/playbookCanvasGraph';
+import { initialStepConfig, nameBranchEdgesByTarget, newPlaybookNodeId, syncBranchEdges } from '../utils/playbookCanvasGraph';
 import { PlaybookCanvas } from './PlaybookCanvas';
 import { PlaybookDryRunPanel } from './PlaybookDryRunPanel';
 import { PlaybookIssueSummary } from './PlaybookIssueSummary';
@@ -142,8 +142,9 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
     const draft = detail.data?.draft;
     if (!draft || draft.updatedAt === savedRevision.current) return;
     savedRevision.current = draft.updatedAt;
-    setGraph(draft.graph);
-    setSavedGraphJson(JSON.stringify(draft.graph));
+    const loaded = nameBranchEdgesByTarget(draft.graph);
+    setGraph(loaded);
+    setSavedGraphJson(JSON.stringify(loaded));
   }, [detail.data?.draft]);
 
   // Apply a server layout once per saved revision. A draft save changes the graph identity while
@@ -153,8 +154,10 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
   const draftGraph = detail.data?.draft.graph;
   useEffect(() => {
     if (!savedPositions || !draftGraph || layoutDirty) return undefined;
-    if (!positionsOverlap(savedPositions)) {
-      if (appliedLayout.current === layoutUpdatedAt) return undefined;
+    if (appliedLayout.current === layoutUpdatedAt) return undefined;
+    // An installed or updated template has steps with no saved position.
+    const unplaced = draftGraph.nodes.some((node) => !savedPositions[node.id]);
+    if (!unplaced && !positionsOverlap(savedPositions)) {
       appliedLayout.current = layoutUpdatedAt;
       setPositions(savedPositions);
       return undefined;

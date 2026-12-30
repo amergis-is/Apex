@@ -107,7 +107,8 @@ export function flowToGraph(
 
 /**
  * Branch validation requires each outbound edge's `condition` to equal `whenTrue` or `whenFalse`.
- * The picker stores those as the target step id, so the edge condition is that same id.
+ * The picker stores those as the target step id, so the edge condition is that same id. A graph
+ * written by hand, such as a template, can use any name, and an edge that already has it keeps it.
  */
 function continuationCondition(
   data: PlaybookFlowNodeData | undefined,
@@ -115,11 +116,36 @@ function continuationCondition(
   existing: string | undefined,
 ): string | undefined {
   if (data?.stepType === 'branch') {
+    if (existing && (existing === data.config.whenTrue || existing === data.config.whenFalse)) return existing;
     if (data.config.whenTrue === target) return String(data.config.whenTrue);
     if (data.config.whenFalse === target) return String(data.config.whenFalse);
     return undefined;
   }
   return existing;
+}
+
+/**
+ * Rewrites a branch path that has a name of its own to the id of the step it leads to, which is the
+ * form the branch settings show and edit. Returns the same graph when nothing needs a new name.
+ */
+export function nameBranchEdgesByTarget(graph: PlaybookGraph): PlaybookGraph {
+  const renamed = new Map<string, Record<string, unknown>>();
+  for (const node of graph.nodes) {
+    if (node.stepType !== 'branch') continue;
+    const target = (key: 'whenTrue' | 'whenFalse') =>
+      graph.edges.find((edge) => edge.from === node.id && edge.condition !== undefined && edge.condition === node.config?.[key])?.to;
+    const [whenTrue, whenFalse] = [target('whenTrue'), target('whenFalse')];
+    // Two paths into one step need their own names, because the step id would not tell them apart.
+    if (!whenTrue || !whenFalse || whenTrue === whenFalse) continue;
+    if (node.config?.whenTrue === whenTrue && node.config.whenFalse === whenFalse) continue;
+    renamed.set(node.id, { ...node.config, whenTrue, whenFalse });
+  }
+  if (renamed.size === 0) return graph;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => (renamed.has(node.id) ? { ...node, config: renamed.get(node.id) } : node)),
+    edges: graph.edges.map((edge) => (renamed.has(edge.from) ? { ...edge, condition: edge.to } : edge)),
+  };
 }
 
 /** Make a branch step's chosen targets real outbound edges with those continuation names. */
@@ -132,10 +158,11 @@ export function syncBranchEdges(graph: PlaybookGraph): PlaybookGraph {
     if (node.stepType !== 'branch') continue;
     const seen = new Set<string>();
     for (const key of ['whenTrue', 'whenFalse'] as const) {
-      const target = node.config?.[key];
-      if (typeof target !== 'string' || !target || seen.has(target)) continue;
-      seen.add(target);
-      edges.push({ from: node.id, to: target, condition: target });
+      const name = node.config?.[key];
+      if (typeof name !== 'string' || !name || seen.has(name)) continue;
+      seen.add(name);
+      const existing = graph.edges.find((edge) => edge.from === node.id && edge.condition === name);
+      edges.push(existing ?? { from: node.id, to: name, condition: name });
     }
   }
   return { ...graph, edges };

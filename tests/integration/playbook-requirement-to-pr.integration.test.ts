@@ -338,7 +338,7 @@ it.each([
   });
   const reviewStep = await step(runId, 'pr-review');
   expect(reviewStep.status).toBe('suspended');
-  for (const text of [spec, qa, prUrl, result]) expect(reviewStep.input_inline.prompt).toContain(text);
+  for (const text of [spec, qa, prUrl, result, 'connector truncated: false']) expect(reviewStep.input_inline.prompt).toContain(text);
   await finishTurn(runId, 'pr-review', review);
   expect((await step(runId, 'pr-review')).output_inline.output).toBe(review);
   const report = await step(runId, 'report');
