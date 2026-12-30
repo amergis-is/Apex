@@ -59,22 +59,18 @@ describe('collectGraphIssues', () => {
   it('puts a branch that reads a missing step on the branch', () => {
     const issues = collectGraphIssues({
       nodes: [
-        {
-          id: 'ingest',
-          stepType: 'ingest-artifact',
-          config: { documentType: 'design_doc', documentId: 'd', validationThreadId: 't' },
-        },
+        { id: 'announce', stepType: 'notify', config: { title: 'Ready' } },
         {
           id: 'branch-1',
           stepType: 'branch',
           config: {
             condition: { sourceStepId: 'approval-1', field: 'decision', operator: 'eq', value: 'approved' },
-            whenTrue: 'ingest',
-            whenFalse: 'ingest',
+            whenTrue: 'announce',
+            whenFalse: 'announce',
           },
         },
       ],
-      edges: [{ from: 'ingest', to: 'branch-1' }],
+      edges: [{ from: 'announce', to: 'branch-1' }],
     });
 
     expect(issues).toContainEqual(
