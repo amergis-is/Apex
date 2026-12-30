@@ -147,4 +147,33 @@ describe('publish guard', () => {
     expect((thrown as PlaybookGuardViolationError).nodeId).toBe('b');
     expect((thrown as PlaybookGuardViolationError).edge).toEqual({ from: 'b', to: 'ghost' });
   });
+
+  it('refuses an otherwise valid graph that contains the removed ingest-artifact step, and names the step', () => {
+    const withRemovedStep: PlaybookGraph = {
+      nodes: [
+        VALID.nodes[0],
+        {
+          id: 'ingest',
+          stepType: 'ingest-artifact',
+          title: 'Save the scorecard',
+          config: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'thread-1' },
+        },
+        VALID.nodes[1],
+      ],
+      edges: [{ from: 'a', to: 'ingest' }, { from: 'ingest', to: 'b' }],
+    };
+
+    let thrown: unknown;
+    try {
+      assertGraphWithinGuards(withRemovedStep);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect((thrown as Error).message).toMatch(/"ingest".*"ingest-artifact"/);
+    expect((thrown as { nodeId?: string }).nodeId).toBe('ingest');
+
+    // Take the step out and the rest publishes, so the step is the only reason for the refusal.
+    expect(() => assertGraphWithinGuards(VALID)).not.toThrow();
+  });
 });
