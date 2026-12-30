@@ -2,8 +2,9 @@ import React from 'react';
 import type { AgentRunPhase } from '../../../shared/types/chat';
 import type { AgentActivityItem } from '../../chatHarness/types';
 import type { ToolProgress } from '../../hooks/useChatStream';
-import { AgentActivityLog } from './AgentActivityLog';
+import { ApexBotAvatar } from '../ApexBotAvatar';
 import { AgentRunStatusText } from './AgentRunStatusText';
+import { AgentThoughtProcess } from './AgentThoughtProcess';
 import styles from './agentChat.module.css';
 
 export interface AgentLiveWorkBoxTestIds {
@@ -14,6 +15,8 @@ export interface AgentLiveWorkBoxTestIds {
   thinking?: string;
   steps?: string;
   toolGroup?: string;
+  thoughtProcess?: string;
+  thoughtProcessToggle?: string;
 }
 
 export interface AgentLiveWorkBoxProps {
@@ -46,6 +49,8 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
   const effectiveFallback = progressLabel || fallbackLabel;
 
   const logTestIds = {
+    drawer: testIds?.thoughtProcess,
+    toggle: testIds?.thoughtProcessToggle,
     thinking: testIds?.thinking,
     steps: testIds?.steps,
     toolGroup: testIds?.toolGroup,
@@ -62,11 +67,7 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
         className={styles.activityHeader}
         {...(testIds?.progressLabel ? { 'data-testid': testIds.progressLabel } : {})}
       >
-        <span
-          className={styles.activitySpinner}
-          aria-hidden="true"
-          {...{ 'data-testid': busyTestId }}
-        />
+        <ApexBotAvatar testId={busyTestId} />
         <AgentRunStatusText
           progressPhase={progressPhase}
           progressLabel={progressLabel}
@@ -75,13 +76,12 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
           turnStartedAt={turnStartedAt}
         />
       </p>
-      {activity.length > 0 ? (
-        <AgentActivityLog
-          items={activity}
-          testIdPrefix={testIdPrefix}
-          testIds={logTestIds}
-        />
-      ) : null}
+      {/* The status line says what the agent does now. The full work opens on request. */}
+      <AgentThoughtProcess
+        items={activity}
+        testIdPrefix={testIdPrefix}
+        testIds={logTestIds}
+      />
     </div>
   );
 

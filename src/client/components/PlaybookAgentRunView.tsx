@@ -4,14 +4,18 @@ import type { PlaybookStepActivity, PlaybookStepRun } from '../../shared/types/p
 import type { AgentActivityItem } from '../chatHarness';
 import type { HarnessTranscriptItem } from '../chatHarness/types';
 import { useAgentChatSession } from '../hooks/useAgentChatSession';
+import { usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { AgentHarnessPanel } from './agentChat';
 import chatStyles from './agentChat/agentChat.module.css';
 import { LIVE_STATUSES, stepFailureReason, stepOutputText } from './PlaybookStepDetailDrawer';
+import { PlaybookResultCard } from './PlaybookResultCard';
 import { PlaybookStepFailure } from './PlaybookStepSummary';
 import { savedConversation, sessionTranscript } from './usePlaybookStepChat';
 import styles from './PlaybookAgentRunView.module.css';
 
 interface PlaybookAgentRunViewProps {
+  project: string;
+  runId: string;
   threadId: string;
   step: PlaybookStepRun;
   /** True when a person chatted with the agent in this step, and the chat has ended. */
@@ -46,7 +50,7 @@ function recordedReply(step: PlaybookStepRun, activity: PlaybookStepActivity | u
       : []);
 }
 
-export const PlaybookAgentRunView: React.FC<PlaybookAgentRunViewProps> = ({ threadId, step, interactive, activity }) => {
+export const PlaybookAgentRunView: React.FC<PlaybookAgentRunViewProps> = ({ project, runId, threadId, step, interactive, activity }) => {
   const session = useAgentChatSession(threadId, { harnessArea: 'playbook-step', locked: true });
   const live = LIVE_STATUSES.includes(step.status);
   const running = live || session.isRunning;
@@ -71,6 +75,16 @@ export const PlaybookAgentRunView: React.FC<PlaybookAgentRunViewProps> = ({ thre
   }
 
   const failed = Boolean(stepFailureReason(step));
+
+  // The result stays with the chat that led to it. A large one is fetched, because its row keeps
+  // only a summary. A result the chat already shows would repeat it.
+  const finishedChat = interactive && step.status === 'completed';
+  const inlineResult = finishedChat ? stepOutputText(step.outputInline) : null;
+  const spilled = finishedChat && !inlineResult && step.outputInline?.spilled === true;
+  const savedOutput = usePlaybookStepOutput(project, runId, step.id, spilled);
+  const result = inlineResult ?? (spilled ? stepOutputText(savedOutput.data) : null);
+  const resultInChat = Boolean(result) && items.some((item) =>
+    item.role === 'agent' && item.text.trim() === result?.trim());
   return (
     <div className={styles.view}>
       {failed ? <div className={styles.failure}><PlaybookStepFailure step={step} /></div> : null}
@@ -91,7 +105,14 @@ export const PlaybookAgentRunView: React.FC<PlaybookAgentRunViewProps> = ({ thre
         items={items}
         testIdPrefix="playbook-cursor-agent"
         testIds={{ root: 'playbook-cursor-agent-harness' }}
-        messageClassName={`${chatStyles.assistantReply} ${chatStyles.replyActionsBelow}`}
+        messageClassName={interactive
+          ? chatStyles.replyActionsBelow
+          : `${chatStyles.assistantReply} ${chatStyles.replyActionsBelow}`}
+        agentName={interactive ? 'Agent' : undefined}
+        slots={result && !resultInChat ? {
+          // data-testid-exempt — PlaybookResultCard owns the playbook-step-result root id
+          proposal: <PlaybookResultCard title="Result of this step" report={result} />,
+        } : undefined}
         fallbackProgressLabel="Agent is working"
         emptyState={failed ? undefined : 'The agent did not write a reply. Open Details to see its log.'}
         composer={{ hideComposer: true }}

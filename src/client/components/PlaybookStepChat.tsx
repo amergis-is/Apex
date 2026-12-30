@@ -43,16 +43,16 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const decision = useInteractiveAgentDecision(project, runId, stepRunId);
   const { attachments, attachmentError, addFiles, removeAttachment, clearAttachments } = useChatAttachments();
-  const { draft, settings, canWrite, working, session } = chat;
+  const { draft, settings, canWrite, working, busy, session } = chat;
   const modelPicker = useHarnessModelPicker(settings?.model);
 
   const attachable = Boolean(settings?.attachmentsSupported) && canWrite;
   const files = attachable ? attachments : [];
   const model = settings && !settings.modelLocked ? modelPicker.model : undefined;
   const assignee = settings?.assigneeName ?? 'the assignee';
-  const asking = canWrite && draft.turnCount > 0 && !draft.proposalText && !draft.lastTurnError && !working;
+  const asking = canWrite && draft.turnCount > 0 && !draft.proposalText && !draft.lastTurnError && !busy;
   // A decision sends the same text, so a message must wait for it.
-  const blocked = working || decision.isPending || !canWrite;
+  const blocked = busy || decision.isPending || !canWrite;
 
   const sendMessage = (message: string) => {
     if (blocked) {
@@ -78,7 +78,10 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
 
   /** Sends text that did not come from the message box: a picked choice, or a failed turn again. */
   const sendAside = (message: string, keepOnError: boolean) => {
-    if (blocked) return;
+    if (blocked) {
+      if (keepOnError) setText((current) => restore(message, current));
+      return;
+    }
     chat.sendTurn(
       { message, ...(model ? { model } : {}) },
       { onError: () => { if (keepOnError) setText((current) => restore(message, current)); } },
@@ -122,9 +125,10 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
     <PlaybookProposalCard
       draft={draft}
       canWrite={canWrite}
-      working={working}
+      working={busy}
       deciding={decision.isPending}
-      hasFeedback={Boolean(text.trim())}
+      feedback={text}
+      onFeedbackChange={setText}
       error={decisionError}
       onApprove={() => decision.mutate({ decision: 'approved' })}
       onRequestChanges={requestChanges}
@@ -162,7 +166,9 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
           composerStop: 'playbook-interactive-stop',
           composerSteer: 'playbook-interactive-steer',
         }}
-        messageClassName={`${chatStyles.assistantReply} ${chatStyles.replyActionsBelow}`}
+        messageClassName={chatStyles.replyActionsBelow}
+        agentName="Agent"
+        streamingStatus={chat.streamingStatus}
         emptyState="No messages yet. The agent starts from the step prompt."
         draft={text}
         onDraftChange={setText}
@@ -216,7 +222,11 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
               The agent cannot take a follow-up right now. Your text is still here. Send it again in a moment.
             </p>
           ) : undefined,
-          after: asking ? (
+          after: busy && !working ? (
+            <p className={styles.hint} role="status" {...{ 'data-testid': 'playbook-interactive-saving' }}>
+              Apex is saving the reply. You can send your next message in a moment.
+            </p>
+          ) : asking ? (
             <p className={styles.hint} role="status" {...{ 'data-testid': 'playbook-interactive-asking' }}>
               {draft.handoff
                 ? 'Reply to the agent. The next approval step reviews the finished proposal.'

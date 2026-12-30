@@ -41,6 +41,9 @@ export function assertAgentTaskConfigForMode(
     throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" needs interactive mode for review by the run initiator.`);
   }
   if (mode === 'interactive') {
+    if (typeof config?.repositoryRef === 'string' && config.repositoryRef.trim()) {
+      throw new PlaybookGraphNodeRuleError(nodeId, `Interactive agent "${nodeId}" reads the project branch. Use an Agent task to read another commit or branch.`);
+    }
     const hasAssignee = [config?.assigneeUserId, config?.assigneeEmail]
       .some((value) => typeof value === 'string' && value.trim().length > 0);
     if ((handoff || initiatorReviews) && (config?.assigneeUserId !== undefined || config?.assigneeEmail !== undefined)) {

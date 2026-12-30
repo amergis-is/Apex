@@ -66,6 +66,7 @@ import {
   draftAfterTurn,
   handoffProposalOutput,
   isInteractiveStepDraft,
+  lastProposalReport,
   type InteractiveStepDraft,
 } from './interactiveProposal';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
@@ -454,10 +455,10 @@ export async function startAgentTaskChat(input: {
     assigneeUserId,
     {
       type: 'user-action',
-      title: `Chat needed: ${node?.title?.trim() || 'An interactive Agent task'}`,
+      title: `Agent chat started: ${node?.title?.trim() || 'An interactive Agent task'}`,
       body: config.handoffToGate
-        ? 'Chat with the agent to prepare a proposal for the next approval gate.'
-        : 'A Playbook run is waiting for you to chat with an agent and approve its result.',
+        ? 'The agent is starting. Open the chat to answer it and prepare a proposal for the next approval gate.'
+        : 'The agent is starting. Open the chat to answer it and approve its result when it is ready.',
       link: `/playbooks/runs/${context.runId}`,
     },
     {
@@ -968,6 +969,7 @@ export async function decideInteractiveProposal(input: {
       rejectedRevisions: draft.rejectedRevisions + 1,
       proposalText: null,
       ...(draft.proposalReportMd ? { proposalReportMd: null } : {}),
+      ...(lastProposalReport(draft) ? { previousReportMd: lastProposalReport(draft) } : {}),
       proposalOutcome: null,
       proposalOk: false,
       proposalReason: null,

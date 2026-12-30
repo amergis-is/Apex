@@ -15,7 +15,7 @@ import { PlaybookStepChat } from './PlaybookStepChat';
 import { LIVE_STATUSES, StepLog, duration, useNow } from './PlaybookStepDetailDrawer';
 import { PlaybookStepDetailsPanel } from './PlaybookStepDetailsPanel';
 import { PlaybookStepHeader } from './PlaybookStepHeader';
-import { PlaybookStepSummary } from './PlaybookStepSummary';
+import { PlaybookStepLinks, PlaybookStepSummary } from './PlaybookStepSummary';
 import { stepStatusLabel, suspendReasonLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
 import { usePlaybookStepChat, type PlaybookStepChatState } from './usePlaybookStepChat';
@@ -138,17 +138,22 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
             />
           ) : agentThreadId ? (
             <PlaybookAgentRunView
+              project={project}
+              runId={runId}
               threadId={agentThreadId}
               step={step}
-              interactive={hasChatDraft || step.stepType === 'interactive-agent'}
+              interactive={hasChatDraft
+                || step.stepType === 'interactive-agent'
+                || Boolean(activity.data?.conversation?.length)}
               activity={activity.data}
             />
           ) : isCloudAgent && step.agentRunId ? (
             <div className={styles.log}>
-              <StepLog project={project} runId={runId} step={step} suspension={suspension} />
+              <PlaybookStepLinks output={step.outputInline} />
+              <StepLog project={project} runId={runId} step={step} suspension={suspension} repliesFirst />
             </div>
           ) : (
-            <PlaybookStepSummary step={step} suspension={suspension} />
+            <PlaybookStepSummary step={step} suspension={suspension} report={report} />
           )}
         </div>
         {detailsOpen ? (

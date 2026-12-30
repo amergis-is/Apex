@@ -42,6 +42,18 @@ describe('ChatRunProgressLabel', () => {
     expect(screen.getByText('Searching the codebase · 2 steps')).toBeTruthy();
   });
 
+  it('names the file the running tool works on', () => {
+    render(
+      <ChatRunProgressLabel
+        fallbackLabel="Thinking…"
+        progressPhase="implementation"
+        toolProgress={[tool({ toolName: 'read_file', args: { target: 'src/app.ts' } })]}
+      />,
+    );
+
+    expect(screen.getByText('Reading files: src/app.ts · 1 step')).toBeTruthy();
+  });
+
   it('names a finished connected tool instead of the raw tool id', () => {
     render(
       <ChatRunProgressLabel
@@ -64,6 +76,28 @@ describe('ChatRunProgressLabel', () => {
     );
 
     expect(screen.getByText('Thinking… · 1 step')).toBeTruthy();
+  });
+
+  it('keeps each step on screen long enough to read, then shows the latest one', () => {
+    const label = (target: string) => (
+      <ChatRunProgressLabel
+        fallbackLabel="Thinking…"
+        progressPhase="implementation"
+        toolProgress={[tool({ toolName: 'read_file', args: { target } })]}
+      />
+    );
+    const { rerender } = render(label('a.ts'));
+    rerender(label('b.ts'));
+    expect(screen.getByText(/b\.ts/)).toBeTruthy();
+
+    rerender(label('c.ts'));
+    act(() => jest.advanceTimersByTime(700));
+    rerender(label('d.ts'));
+    act(() => jest.advanceTimersByTime(700));
+    expect(screen.getByText(/b\.ts/)).toBeTruthy();
+
+    act(() => jest.advanceTimersByTime(200));
+    expect(screen.getByText(/d\.ts/)).toBeTruthy();
   });
 
   it('adds elapsed seconds after the first few seconds', () => {

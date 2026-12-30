@@ -133,7 +133,7 @@ describe('AgentToolGroup (VT-03, PBI-011 AC-2)', () => {
 });
 
 describe('AgentLiveWorkBox (VT-01, VT-42, PBI-011 AC-0)', () => {
-  it('renders a polite busy live region with spinner, progress label, and live activity log', () => {
+  it('renders a polite busy live region with spinner and progress label, and keeps the work collapsed', () => {
     const activity: AgentActivityItem[] = [
       { id: 'th-1', kind: 'thinking', text: 'Checking project files' },
       { id: 'tl-1', kind: 'tool', toolName: 'read', status: 'running', target: 'README.md' },
@@ -154,6 +154,7 @@ describe('AgentLiveWorkBox (VT-01, VT-42, PBI-011 AC-0)', () => {
     expect(screen.getByTestId('adr-agent-busy')).toBeInTheDocument();
     expect(progress).toHaveTextContent('Reading files');
     expect(progress).toHaveTextContent('1 step');
+    expect((screen.getByTestId('adr-thought-process') as HTMLDetailsElement).open).toBe(false);
     expect(screen.getByTestId('adr-agent-thinking')).toHaveTextContent('Checking project files');
     expect(screen.getByTestId('adr-agent-steps')).toHaveTextContent('Working: Reading files — README.md');
   });
@@ -605,6 +606,8 @@ describe('Custom testIds override (VT-42, TBI-018 DoD-3)', () => {
         <AgentLiveWorkBox
           activity={activity}
           testIds={{
+            thoughtProcess: 'brainstorm-live-thought-process',
+            thoughtProcessToggle: 'brainstorm-live-thought-process-toggle',
             root: 'brainstorm-streaming',
             progress: 'brainstorm-agent-progress',
             busy: 'brainstorm-agent-busy',

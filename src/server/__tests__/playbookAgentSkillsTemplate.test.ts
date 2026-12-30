@@ -25,7 +25,7 @@ const context = {
     qa: { output: 'QA plan: verify persistence after reload' },
     approve: { decision: 'approved', note: 'Keep existing URLs' },
     deliver: { pullRequestUrl: 'https://github.com/acme/apex/pull/42' },
-    'pr-evidence': { result: '{"headSha":"reviewed-commit","diff":"actual-diff"}', truncated: true },
+    'pr-evidence': { result: '{"headSha":"reviewed-commit","diff":"actual-diff"}', headSha: 'c'.repeat(40), truncated: true },
   },
 };
 
@@ -36,7 +36,7 @@ function bind(id: string, data = context) {
 
 describe('Agent Skills: Requirement to PR', () => {
   it('needs no launch form and gates external writes on approval, not just a completed review', () => {
-    expect(template.templateVersion).toBe(6);
+    expect(template.templateVersion).toBe(9);
     expect(template.runInputSchema).toBeUndefined();
     expect(JSON.stringify(graph)).not.toContain('${input.');
     expect(collectGraphIssues(graph)).toEqual([]);
@@ -106,7 +106,7 @@ describe('Agent Skills: Requirement to PR', () => {
     expect(review).toMatchObject({ mcpProfile: 'repository-read-only' });
     for (const text of [
       context.steps.deliver.pullRequestUrl, context.steps['pr-evidence'].result,
-      'connector truncated: true', context.steps.spec.output, context.steps.qa.output,
+      'connector truncated: true', 'not verified', context.steps.spec.output, context.steps.qa.output,
       'Do not edit code, post to GitHub, approve, or merge.',
     ]) expect(review.prompt).toContain(text);
   });

@@ -533,6 +533,26 @@ describe('GitHub read and write operations', () => {
         expect(writes()).toEqual([]);
       });
 
+      it('writes nothing when only the spacing differs, but restores a changed indent', async () => {
+        const approved = { path: spec.path, markdown: '# Scope\n\n| Item | 3 |\n\n- One\n  - Two' };
+        const run = (committed: string) => {
+          fetchMock
+            .mockResolvedValueOnce(pullRequest())
+            .mockResolvedValueOnce(asGitHubFile(committed))
+            .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+          return restoreApprovedPullRequestDocuments({
+            project: 'Apex', scope: SCOPE, pullRequestUrl: url, ...documents,
+            specification: JSON.stringify({ files: [approved] }),
+          });
+        };
+        expect(await run('# Scope  \r\n\r\n| Item |  3 |\r\n\r\n- One\r\n  - Two\r\n\r\n')).toEqual({ restored: [], linked: [] });
+        expect(writes()).toEqual([]);
+
+        const restoring = run('# Scope\n\n| Item | 3 |\n\n- One\n- Two');
+        mockCommit();
+        expect((await restoring).restored).toEqual([spec.path]);
+      });
+
       it.each([
         { name: 'a closed PR', overrides: { state: 'closed' } },
         { name: 'a PR from a fork', overrides: { head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'someone/api' } } } },
@@ -569,7 +589,8 @@ describe('GitHub read and write operations', () => {
         .mockResolvedValueOnce(respond({ message: 'Not authorized' }, { status: 403 }));
       const input = JSON.parse(await read());
       expect(input).toMatchObject({ diffStatus: 'truncated', checksSummary: null, headSha });
-      expect(largeDiff.startsWith(input.diff)).toBe(true);
+      expect(input.files).toEqual([{ path: 'file.ts', status: 'modified', additions: 0, deletions: 0, diff: 'cut' }]);
+      expect(largeDiff.startsWith(input.diff.split('\n[The diff of this file')[0])).toBe(true);
       expect(input.diff.length).toBeLessThan(largeDiff.length);
     });
 
@@ -592,6 +613,17 @@ describe('GitHub read and write operations', () => {
         pullRequestUrl: url, headSha, diffStatus: 'unavailable', diff: '',
         reason: expect.stringContaining('GitHub answered 404'),
         checksSummary: { total: 0 },
+      });
+    });
+
+    it('lists the changed files when GitHub cannot supply a diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond({ message: 'Too large' }, { status: 406 }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }))
+        .mockResolvedValueOnce(respond([{ filename: 'src/a.ts', status: 'added', additions: 9, deletions: 0 }]));
+      expect(JSON.parse(await read())).toMatchObject({
+        diffStatus: 'unavailable', files: [{ path: 'src/a.ts', status: 'added', additions: 9, deletions: 0, diff: 'missing' }],
       });
     });
   });
@@ -848,7 +880,7 @@ describe('GitHub read and write operations', () => {
       it('publishes a single primary once per step execution, not once per title', async () => {
         fetchMock.mockResolvedValueOnce(respond({ number: 31 })).mockResolvedValueOnce(respond({ number: 32 }));
         const first = await call();
-        expect(JSON.parse(first)).toEqual({ issueNumber: 31, issueUrl: url(31), issueLinks: `Primary #31: ${primary.title} — ${url(31)}` });
+        expect(JSON.parse(first)).toEqual({ issueNumber: 31, issueUrl: url(31), issueLinks: `Primary #31: ${primary.title} — ${url(31)}`, links: [{ label: 'Issue #31', url: url(31) }] });
         expect(await call()).toBe(first);
         expect(JSON.parse(await call(primary, 'other-step')).issueNumber).toBe(32);
         expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -964,6 +996,7 @@ describe('GitHub read and write operations', () => {
         repository: 'acme/api',
         workflow: 'deploy.yml',
         ref: 'main',
+        url: 'https://github.com/acme/api/actions/workflows/deploy.yml',
       });
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
         ref: 'main',

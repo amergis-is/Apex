@@ -924,22 +924,11 @@
   margin-bottom: 6px;
 }
 
-.runSpinner {
-  flex-shrink: 0;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--border-color, #e5e7eb);
-  border-top-color: var(--accent-color, #2563eb);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
 .runProgressLabel {
   min-width: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .runSpinner,
   .activitySpinner {
     animation: none;
   }

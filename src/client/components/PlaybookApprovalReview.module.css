@@ -30,6 +30,28 @@
   overflow-wrap: anywhere;
 }
 
+.report :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0.4em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.report h1 {
+  font-size: 1.15rem;
+}
+
+.report h2 {
+  font-size: 1.05rem;
+}
+
+.report h3 {
+  font-size: 0.95rem;
+}
+
+.report :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+
 .missing {
   margin: 0;
   color: var(--text-secondary);
@@ -120,7 +142,10 @@
   outline-offset: 2px;
 }
 
+/* On its own line above the buttons, clear of the notification that opens in the bottom right corner. */
 .hint {
+  flex: 0 0 100%;
+  order: -1;
   color: var(--text-muted);
   font-size: 0.78rem;
 }

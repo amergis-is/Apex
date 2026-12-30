@@ -135,6 +135,8 @@ async function routeStepThroughV2(input: {
   policy: PlaybookAgentRunPolicy;
   /** Absent when the project has no repository configured, so there is no code to read. */
   repository?: PlaybookRepository;
+  /** Commit or branch the step asks to read. Blank reads the project branch. */
+  repositoryRef?: string;
 }): Promise<{ runId: string } | { failure: string }> {
   let failure = 'Apex could not start the agent for this step. Retry the step.';
   const prepareTurn = async () => {
@@ -143,7 +145,7 @@ async function routeStepThroughV2(input: {
       return prepared;
     }
     try {
-      const pin = await resolvePlaybookRepositoryPin(input.repository, prepared.groundedSha);
+      const pin = await resolvePlaybookRepositoryPin(input.repository, prepared.groundedSha, input.repositoryRef);
       return {
         ...prepared,
         groundedSha: pin.groundedSha,
@@ -258,7 +260,12 @@ export async function executeCursorAgentStep(
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
 
-  const prompt = await withWorkItemSection(stepPrompt, context);
+  const viaV2 = await isV2TransportEnabled(context.initiatorUserId, context.project);
+  const basePrompt = await withWorkItemSection(stepPrompt, context);
+  // Only the V2 worker can read a named commit. The agent must know when its tools do not.
+  const prompt = !viaV2 && config.repositoryRef?.trim()
+    ? `${basePrompt}\n\n## Repository commit\n\nThis step asks for the code at ${config.repositoryRef.trim()}, but the repository tools read the project branch. Do not report a change as missing because the tools do not show it.`
+    : basePrompt;
 
   const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
   const agentTimeoutAt = deadlineFromNow(
@@ -308,7 +315,7 @@ export async function executeCursorAgentStep(
     playbookAgentPolicy: policy,
   };
 
-  if (await isV2TransportEnabled(context.initiatorUserId, context.project)) {
+  if (viaV2) {
     let routed: Awaited<ReturnType<typeof routeStepThroughV2>>;
     try {
       routed = await routeStepThroughV2({
@@ -320,6 +327,7 @@ export async function executeCursorAgentStep(
         skillContent,
         skillCompanions,
         policy,
+        repositoryRef: config.repositoryRef,
         ...(skillConfig?.skillRepo
           ? {
               repository: {

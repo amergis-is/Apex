@@ -335,6 +335,8 @@ export interface PlaybookStepRun {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Display names of the people named in this step's output, by user id. */
+  people?: Record<string, string>;
 }
 
 export type PlaybookStepActivityKind = 'prompt' | 'tool' | 'thinking' | 'message' | 'status' | 'error';
@@ -460,6 +462,15 @@ export interface PlaybookRunDetail extends PlaybookRunSummary {
   suspension: PlaybookSuspensionDetail | null;
 }
 
+/** A step's status note, read again after the step recorded it. */
+export interface PlaybookRunStatusNote {
+  stepRunId: string;
+  text: string;
+  attention: boolean;
+  /** True while a later read can give a different answer. */
+  pending: boolean;
+}
+
 // ── Step types ────────────────────────────────────────────────────────────────
 
 /**
@@ -573,6 +584,13 @@ export interface CursorAgentStepConfig {
   skillPath?: string;
   /** Results the agent must choose from. The choice becomes the step's `outcome` for branches. */
   outcomes?: string[];
+  /** The results from `outcomes` that the run header marks as needing attention. */
+  attentionOutcomes?: string[];
+  /**
+   * Commit or branch the repository tools read, usually bound from an earlier step. Blank reads the
+   * project branch. Autonomous steps only.
+   */
+  repositoryRef?: string;
   prompt: string;
   model?: string;
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */

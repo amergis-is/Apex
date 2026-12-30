@@ -111,6 +111,19 @@ describe('cursorCloudAgentClient', () => {
     expect(event?.detail).toBe(' needed');
   });
 
+  it('keeps a chunk that is only a line break, and names what a tool works on', () => {
+    const chunk = sdkMessageToActivity({
+      type: 'assistant', agent_id: 'bc-1', run_id: 'run-1',
+      message: { role: 'assistant', content: [{ type: 'text', text: '\n\n' }] },
+    }, 1);
+    expect(chunk?.detail).toBe('\n\n');
+    const tool = sdkMessageToActivity({
+      type: 'tool_call', agent_id: 'bc-1', run_id: 'run-1', call_id: 'c1', name: 'read', status: 'running',
+      args: { path: 'src/server/index.ts' },
+    }, 2);
+    expect(tool?.target).toContain('index.ts');
+  });
+
   it('strips a trailing .git from clone URLs', () => {
     expect(toCloudRepoUrl('https://github.com/amergis/Apex.git')).toBe(
       'https://github.com/amergis/Apex',

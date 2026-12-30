@@ -26,12 +26,19 @@ export interface InteractiveStepDraft {
   rejectedRevisions: number;
   proposalText: string | null;
   proposalReportMd?: string | null;
+  /** The report of the draft before this one, so the reader can see what a revision changed. */
+  previousReportMd?: string | null;
   proposalOutcome: string | null;
   proposalOk: boolean;
   proposalReason: string | null;
   kind: string | null;
   outcomes: string[];
   lastTurnError: string | null;
+}
+
+/** The last report the assignee saw. A turn without a new proposal does not drop it. */
+export function lastProposalReport(draft: InteractiveStepDraft): string | null {
+  return draft.proposalReportMd || draft.proposalText || draft.previousReportMd || null;
 }
 
 export function isInteractiveStepDraft(value: unknown): value is InteractiveStepDraft {
@@ -50,12 +57,15 @@ export function draftAfterTurn(input: {
   // Only a reply that ends with the marker line is a proposal. Any other reply is the agent asking
   // or talking, so there is nothing to approve until a later turn carries the marker.
   const { marked, text } = splitProposalMarker(input.reply?.text ?? '');
+  const previousReportMd = lastProposalReport(input.draft);
+  const previous = previousReportMd ? { previousReportMd } : {};
   if (!marked || input.draft.awaitingFirstReply) {
     return {
       ...input.draft,
       turnCount: input.draft.turnCount + 1,
       proposalText: null,
       ...(input.draft.proposalReportMd ? { proposalReportMd: null } : {}),
+      ...previous,
       proposalOutcome: null,
       proposalOk: false,
       proposalReason: marked && input.draft.awaitingFirstReply ? 'Describe your requirement in the chat before sending a proposal for review.' : null,
@@ -73,9 +83,10 @@ export function draftAfterTurn(input: {
     ...input.draft,
     turnCount: input.draft.turnCount + 1,
     proposalText: text,
-    ...(input.draft.kind === DELIVERY_DOCUMENTS_KIND ? {
+    ...(input.draft.kind === DELIVERY_DOCUMENTS_KIND || input.draft.kind === GITHUB_ISSUES_KIND ? {
       proposalReportMd: check.ok ? handoffProposalOutput(text, input.draft.kind).reportMd : null,
     } : {}),
+    ...previous,
     proposalOutcome: outcome ?? null,
     proposalOk: check.ok,
     proposalReason: check.ok ? null : check.reason,
@@ -93,6 +104,13 @@ function lastJsonBlock(text: string): string | null {
   return blocks.length > 0 ? blocks[blocks.length - 1][1] : null;
 }
 
+/** The exact issues Apex will file, as the approver reads them. */
+function issueProposalReport(json: string): string {
+  return parseGitHubIssueProposal(json)
+    .map(({ title, body }, index) => `**${index === 0 ? 'Issue' : `Related issue ${index}`}: ${title}**\n\n${body.trim()}`)
+    .join('\n\n---\n\n');
+}
+
 /** Keep the proposal readable at the gate and pass its validated JSON text to a connector. */
 export function handoffProposalOutput(text: string, kind: string | null): { output: string; reportMd?: string } {
   const json = kind && JSON_KIND_OUTPUT.has(kind) ? lastJsonBlock(text) : null;
@@ -102,6 +120,9 @@ export function handoffProposalOutput(text: string, kind: string | null): { outp
       output: JSON.stringify({ files }),
       reportMd: files.map(({ path, markdown }) => `**File: \`${path}\`**\n\n${markdown}`).join('\n\n---\n\n'),
     };
+  }
+  if (json !== null && kind === GITHUB_ISSUES_KIND) {
+    return { output: json.trim(), reportMd: issueProposalReport(json) };
   }
   return json === null ? { output: text } : { output: json.trim(), reportMd: text };
 }

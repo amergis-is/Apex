@@ -3,6 +3,7 @@ import {
   friendlyChatErrorMessage,
   friendlyDurableInteractiveLimitError,
   friendlyToolActivityLabel,
+  toolLogTitle,
 } from '../../../shared/utils/chatProgressCopy';
 
 describe('friendlyChatProgressLabel', () => {
@@ -112,6 +113,29 @@ describe('friendlyToolActivityLabel', () => {
     expect(friendlyChatProgressLabel('mcp:listAllApplications running')).toBe(
       'Listing applications',
     );
+  });
+
+  it.each([
+    ['grep_search', 'Searching the codebase'], ['file_search', 'Searching the codebase'], ['find_files', 'Searching the codebase'],
+    ['run_terminal_cmd', 'Running a command'], ['bash', 'Running a command'], ['execute_command', 'Running a command'],
+    ['edit_file', 'Editing files'], ['StrReplace', 'Editing files'], ['str_replace_based_edit_tool', 'Editing files'],
+    ['apply_patch', 'Editing files'], ['search_replace', 'Editing files'], ['create_file', 'Editing files'],
+    ['view_file', 'Reading files'], ['readFile', 'Reading files'], ['list_directory', 'Browsing folders'],
+    ['await', 'Waiting for a command'], ['TodoWrite', 'Updating the plan'], ['read_lints', 'Checking the code'],
+    ['WebSearch', 'Searching the web'], ['web_fetch', 'Reading a web page'], ['spawn_subagent', 'Working on a subtask'],
+  ])('names the work of %s from any agent product', (name, label) => {
+    expect(friendlyToolActivityLabel(name)).toBe(label);
+  });
+
+  it('does not call other work a code search or a file change', () => {
+    expect(friendlyToolActivityLabel('create_issue')).toBe('Create issue');
+    expect(friendlyToolActivityLabel('search_issues')).toBe('Searching issues');
+    expect(friendlyToolActivityLabel('mcp:search')).toBe('Search');
+  });
+
+  it('never puts a raw tool name in a log', () => {
+    expect(toolLogTitle('something_new')).toBe('Using a tool');
+    expect(toolLogTitle('grep_search')).toBe('Searching the codebase');
   });
 
   it('falls back for unknown tools', () => {

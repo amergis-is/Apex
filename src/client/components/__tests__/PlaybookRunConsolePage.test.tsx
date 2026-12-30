@@ -9,6 +9,7 @@ let mockRun: { data?: PlaybookRunDetail; isPending: boolean; isError: boolean };
 
 jest.mock('../../hooks/usePlaybookRuns', () => ({
   usePlaybookRun: () => mockRun,
+  usePlaybookRunWithCurrentNotes: (_project: string, run: unknown) => run,
   usePlaybookGateDecision: () => idle,
   useInteractiveAgentDecision: () => idle,
   useInteractiveAgentTurn: () => idle,
@@ -203,6 +204,75 @@ describe('PlaybookRunConsolePage', () => {
 
     expect(screen.getAllByTestId('playbook-run-console-step')[1]).toHaveAttribute('aria-current', 'step');
     expect(screen.queryByTestId('playbook-run-console-jump')).not.toBeInTheDocument();
+  });
+
+  it('moves on with the run after a decision on a step the user picked', () => {
+    const page = () => (
+      <MemoryRouter><PlaybookRunConsolePage project="Apex" runId="run-1" /></MemoryRouter>
+    );
+    const { rerender } = render(page());
+    fireEvent.click(screen.getAllByTestId('playbook-run-console-step')[1]);
+
+    const run = parkedRun();
+    run.status = 'running';
+    run.suspension = null;
+    run.steps[1] = { ...run.steps[1], status: 'completed', outputInline: { decision: 'approved' } };
+    run.steps.push(step({ id: 'row-next', stepId: 'next-node', title: 'Send notes', status: 'running', completedAt: null }));
+    mockRun = { data: run, isPending: false, isError: false };
+    rerender(page());
+
+    expect(screen.getAllByTestId('playbook-run-console-step')[2]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('moves on when a running step the user picked finishes, but keeps a finished step open', () => {
+    const page = () => (
+      <MemoryRouter><PlaybookRunConsolePage project="Apex" runId="run-1" /></MemoryRouter>
+    );
+    const run = parkedRun();
+    run.status = 'running';
+    run.suspension = null;
+    run.steps[1] = step({ id: 'row-build', stepId: 'build-node', title: 'Build', status: 'running', completedAt: null });
+    mockRun = { data: run, isPending: false, isError: false };
+    const { rerender } = render(page());
+    const items = () => screen.getAllByTestId('playbook-run-console-step');
+    fireEvent.click(items()[1]);
+
+    const next = { ...run, steps: [run.steps[0], { ...run.steps[1], status: 'completed' as const },
+      step({ id: 'row-next', stepId: 'next-node', title: 'Send notes', status: 'running', completedAt: null })] };
+    mockRun = { data: next, isPending: false, isError: false };
+    rerender(page());
+    expect(items()[2]).toHaveAttribute('aria-current', 'step');
+
+    fireEvent.click(items()[0]);
+    mockRun = { data: { ...next, steps: next.steps.map((item) => ({ ...item })) }, isPending: false, isError: false };
+    rerender(page());
+    expect(items()[0]).toHaveAttribute('aria-current', 'step');
+  });
+
+  it('puts the declared outcome and links at the top of a finished run', () => {
+    const run = parkedRun();
+    run.status = 'completed';
+    run.suspension = null;
+    run.steps = [
+      step({ id: 'row-build', stepId: 'build', outputInline: { links: [{ label: 'Work item #42', url: 'https://dev.azure.com/org/proj/_workitems/edit/42' }] } }),
+      step({
+        id: 'row-review',
+        stepId: 'review',
+        title: 'Review',
+        inputInline: { outcomes: ['approved', 'changes-requested'], attentionOutcomes: ['changes-requested'] },
+        outputInline: { outcome: 'changes-requested' },
+      }),
+      step({ id: 'row-end', stepId: 'end' }),
+    ];
+    mockRun = { data: run, isPending: false, isError: false };
+    renderConsole();
+
+    const result = screen.getByTestId('playbook-run-result');
+    expect(result).toHaveTextContent('Result: Changes requested');
+    expect(screen.getByText('Completed · Changes requested')).toBeInTheDocument();
+    expect(within(result).getByRole('link', { name: 'Work item #42' })).toHaveAttribute('href', 'https://dev.azure.com/org/proj/_workitems/edit/42');
+    fireEvent.click(screen.getByTestId('playbook-run-result-open-step'));
+    expect(screen.getAllByTestId('playbook-run-console-step')[1]).toHaveAttribute('aria-current', 'step');
   });
 
   it('reports a run that failed to load', () => {

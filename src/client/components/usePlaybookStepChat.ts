@@ -13,6 +13,11 @@ import type {
   PlaybookStepChatSettings,
   PlaybookStepRun,
 } from '../../shared/types/playbook';
+import {
+  hidesProposalJson,
+  proposalDisplayText,
+  streamingProposalText,
+} from '../../shared/utils/playbookProposalText';
 import type { HarnessTranscriptItem } from '../chatHarness/types';
 import { useAgentChatSession, type AgentChatSession } from '../hooks/useAgentChatSession';
 import { useInteractiveAgentTurn, useRefreshPlaybookStep } from '../hooks/usePlaybookRuns';
@@ -24,6 +29,8 @@ export interface PlaybookStepChatDraft {
   handoff: boolean;
   proposalText: string;
   proposalReport: string;
+  /** The report of the draft before this one. Empty for a first draft. */
+  previousReport: string;
   proposalOk: boolean;
   proposalReason: string;
   lastTurnError: string;
@@ -45,7 +52,12 @@ export interface PlaybookStepChatState {
   /** True only when the harness has a live run that can take a follow-up. */
   canSteer: boolean;
   items: HarnessTranscriptItem[];
+  /** The agent has work in progress. False as soon as its reply is complete on screen. */
   working: boolean;
+  /** The turn is still open on the server, so a new message has to wait. */
+  busy: boolean;
+  /** What the agent writes for Apex under the streamed text, for example a specification file. */
+  streamingStatus: string | null;
   hasAgentMessage: boolean;
   /** The message to send again after a failed turn, or null when it cannot be repeated as it was. */
   retryMessage: string | null;
@@ -76,10 +88,16 @@ export function readChatDraft(step: PlaybookStepRun): PlaybookStepChatDraft {
     handoff: Boolean(output?.handoffToGate),
     proposalText: textField(output, 'proposalText'),
     proposalReport: textField(output, 'proposalReportMd'),
+    previousReport: textField(output, 'previousReportMd'),
     proposalOk: output?.proposalOk === true,
     proposalReason: textField(output, 'proposalReason'),
     lastTurnError: textField(output, 'lastTurnError'),
   };
+}
+
+/** True when the replies of this step end with a json block that Apex shows as a document. */
+function hidesStepJson(step: PlaybookStepRun): boolean {
+  return hidesProposalJson(step.outputInline?.kind ?? step.inputInline?.proposalKind);
 }
 
 /** What the person and the agent said. Reasoning and tool rows show in the thought process. */
@@ -119,6 +137,22 @@ function withSavedUserMessages(
 }
 
 /**
+ * Adds the saved reply the live session missed. The session can hold only the person's message when
+ * its stream ended before the reply arrived.
+ */
+function withSavedReply(
+  items: HarnessTranscriptItem[],
+  conversation: readonly PlaybookStepChatMessage[],
+): HarnessTranscriptItem[] {
+  const reply = conversation[conversation.length - 1];
+  const last = items[items.length - 1];
+  if (reply?.role !== 'agent' || last?.role !== 'user' || items.some((item) => item.id === reply.id)) return items;
+  const question = [...conversation].reverse().find((entry) => entry.role === 'user');
+  if (question && question.id !== last.id && question.text.trim() !== last.text.trim()) return items;
+  return [...items, { id: reply.id, role: 'agent', text: reply.text, ts: reply.at }];
+}
+
+/**
  * The saved conversation of an interactive task. It comes from the session, with the person's
  * messages from the activity endpoint, or only from that endpoint while the session has no messages.
  */
@@ -131,17 +165,22 @@ export function savedConversation(
   // The activity endpoint removes the approval marker and the outcome line from each reply. Use its
   // text when it is the start of the same message. A joined reply is longer, so it does not match.
   const cleanText = new Map(conversation.map((entry) => [entry.id, entry.text]));
-  const saved: HarnessTranscriptItem[] = sessionItems.length > 0
-    ? withSavedUserMessages(sessionItems.map((item) => {
+  const hideJson = hidesStepJson(step);
+  const merged: HarnessTranscriptItem[] = sessionItems.length > 0
+    ? withSavedReply(withSavedUserMessages(sessionItems.map((item) => {
       const clean = cleanText.get(item.id);
       return clean && item.text.trim().startsWith(clean) ? { ...item, text: clean } : item;
-    }), conversation)
+    }), conversation), conversation)
     : conversation.map((entry) => ({
       id: entry.id,
       role: entry.role,
       text: entry.text,
       ts: entry.at,
     }));
+
+  const saved = merged.map((item) => (item.role === 'agent'
+    ? { ...item, text: proposalDisplayText(item.text, hideJson) }
+    : item));
 
   // Apex sends the step prompt as the first message. The person did not write it, so it stays hidden.
   const prompt = textField(step.inputInline, 'prompt').trim();
@@ -207,15 +246,38 @@ export function usePlaybookStepChat({
     return () => clearTimeout(again);
   }, [chatting, endedTurns, refreshStep]);
 
-  const running = Boolean(live.isRunning || step.agentRunId);
-  const working = running || turn.isPending;
+  const lastItem = items[items.length - 1];
+  // The step has no open run and the server saved the reply, so the session only missed the end.
+  const missedEnd = !step.agentRunId
+    && lastItem?.role === 'agent'
+    && !sessionTranscript(live).some((item) => item.id === lastItem.id)
+    && (live.visibleMessages?.length ?? 0) > 0;
+  const running = Boolean((live.isRunning && !missedEnd) || step.agentRunId);
+  const busy = running || turn.isPending;
+  // The run can end some seconds after the reply is on screen. The harness uses the same conditions.
+  const replyIsComplete = lastItem?.role === 'agent' && !turn.isPending && (missedEnd || (
+    !live.streamingText
+    && !live.isSending
+    && !live.isAwaitingAgentResponse
+    && !live.isRetrying
+    && !live.progressLabel
+    && !live.progressPhase
+    && !live.thinkingText
+    && !live.activity?.length
+    && !live.toolProgress?.length));
+  const working = busy && !replyIsComplete;
+  const streaming = streamingProposalText(missedEnd ? '' : live.streamingText ?? '');
+  const shownStream = hidesStepJson(step) ? streaming : { text: missedEnd ? '' : live.streamingText ?? '', writing: null };
   const canWrite = settings ? settings.viewerCanSend : live.canWrite ?? true;
   const activityLoaded = activity !== undefined;
 
   const session: Partial<AgentChatSession> = {
     ...live,
     canWrite,
-    isRunning: running,
+    isRunning: running && !replyIsComplete,
+    streamingText: shownStream.text,
+    // With no text on screen yet, the working row says what the agent writes.
+    ...(shownStream.writing && !shownStream.text ? { progressLabel: shownStream.writing, progressPhase: null } : {}),
     isSending: Boolean(live.isSending || turn.isPending),
     // The conversation above is a complete fallback, so a session that did not load is not an error.
     snapshotLoaded: activityLoaded || live.snapshotLoaded,
@@ -223,7 +285,7 @@ export function usePlaybookStepChat({
     retryableRunId: null,
     // The step decides if the last turn failed. The harness keeps an old failure, because these turns
     // do not use its send command. Its text is better, so it shows when the step has an error too.
-    lastFailure: working || !draft.lastTurnError
+    lastFailure: busy || !draft.lastTurnError
       ? null
       : live.lastFailure ?? { runId: null, reason: draft.lastTurnError, failedAt: step.updatedAt },
     // A harness retry would start a run the step does not track. The chat sends the turn again.
@@ -238,6 +300,8 @@ export function usePlaybookStepChat({
     canSteer: Boolean(live.isRunning) && live.canWrite !== false,
     items,
     working,
+    busy,
+    streamingStatus: shownStream.text ? shownStream.writing : null,
     hasAgentMessage: visible.some((item) => item.role === 'agent'),
     retryMessage: lastUser && !lastUser.attachments?.length ? lastUser.text : null,
     turnError: turn.isError ? turn.error.message : null,

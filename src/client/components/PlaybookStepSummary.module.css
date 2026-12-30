@@ -9,11 +9,24 @@
   overflow-y: auto;
 }
 
-.description {
-  margin: 0;
-  color: var(--text-secondary);
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 8px;
   font-size: 0.875rem;
-  line-height: 1.5;
+  font-weight: 600;
+}
+
+.links a {
+  color: var(--accent-color);
+}
+
+.sectionTitle {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  font-weight: 650;
 }
 
 .facts {

@@ -266,7 +266,7 @@ describe('opening the chat', () => {
     expect(outcome.kind).toBe('suspended');
     expect(createNotification).toHaveBeenCalledWith(
       ASSIGNEE,
-      expect.objectContaining({ title: 'Chat needed: Review the incident', link: '/playbooks/runs/run-1' }),
+      expect.objectContaining({ title: 'Agent chat started: Review the incident', link: '/playbooks/runs/run-1' }),
       { dedupeKey: 'playbook-interactive-open:step-run-1', onTeamsSent: expect.any(Function) },
     );
   });

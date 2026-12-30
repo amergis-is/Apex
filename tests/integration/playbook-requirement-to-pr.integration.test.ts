@@ -105,7 +105,7 @@ beforeAll(async () => {
   // Installing an editable draft does not launch a cloud agent or require a delivery repository.
   await client.query(`UPDATE feature_flags SET enabled=false WHERE key='my-work-cloud-agent'`);
   const installed = await post('/templates/agent-skills-to-pr/install', {}, 201);
-  expect(installed.definition.templateVersion).toBe(6);
+  expect(installed.definition.templateVersion).toBe(9);
   definitionId = installed.definition.id;
   const settings = await client.query(`INSERT INTO project_skill_settings
     (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)

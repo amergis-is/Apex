@@ -10,7 +10,13 @@ import { db } from '../db/drizzle';
 import { brainstormRepositories, projectSkillSettings } from '../db/schema';
 import { parseGitHubIssueProposal } from './githubIssueProposal';
 import { publishGitHubIssueSet } from './githubIssueSet';
-import { normalizeDeliveryMarkdown, parseApprovedDeliveryDocuments, type PlaybookDeliveryDocument } from './playbookDeliveryDocuments';
+import { fileListFromApi, reviewDiff, type ReviewFile } from './pullRequestReviewDiff';
+import {
+  normalizeDeliveryMarkdown,
+  parseApprovedDeliveryDocuments,
+  sameDeliveryMarkdown,
+  type PlaybookDeliveryDocument,
+} from './playbookDeliveryDocuments';
 
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
@@ -514,8 +520,13 @@ async function getPullRequestChecks(base: string, headSha: string) {
     )) as { total_count?: unknown; check_runs?: unknown };
     const runs = Array.isArray(checks.check_runs) ? (checks.check_runs as Record<string, unknown>[]) : [];
     const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+    const total = typeof checks.total_count === 'number' ? checks.total_count : runs.length;
     return {
-      total: typeof checks.total_count === 'number' ? checks.total_count : runs.length,
+      total,
+      // A reviewer agent reads this result, and zero is not proof that the repository has no CI.
+      ...(total === 0
+        ? { note: 'GitHub had no check results for this commit when Apex read it. CI can still start. Report CI as pending, not as missing.' }
+        : {}),
       passed: runs.filter((run) => run.conclusion === 'success').length,
       failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
       pending: runs.filter((run) => run.status !== 'completed').length,
@@ -530,7 +541,6 @@ async function getPullRequestChecks(base: string, headSha: string) {
   }
 }
 
-const REVIEW_DIFF_MAX_CHARS = 64_000;
 const REVIEW_BODY_MAX_CHARS = 8_000;
 const GITHUB_COMMIT_SHA = /^[a-f0-9]{40}$/i;
 
@@ -549,7 +559,7 @@ async function hasApprovedContent(base: string, headSha: string, document: Playb
     `${base}/contents/${encodePathSegments(document.path, 'Document path')}?ref=${headSha}`,
   ) as { type?: unknown; encoding?: unknown; content?: unknown } | null;
   return file?.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string'
-    && normalizeDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8')) === normalizeDeliveryMarkdown(document.markdown);
+    && sameDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8'), document.markdown);
 }
 
 async function verifyPullRequestDocuments(input: {
@@ -589,6 +599,13 @@ function resolvePullRequest(scope: GitHubProjectScope, rawUrl: string) {
   }
   const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
   return { owner, repo, number: match[3], base: repoBasePath(owner, repo) };
+}
+
+/** The CI checks of one commit of a pull request as they are now, or null when they cannot be read. */
+export async function readPullRequestChecks(input: { project: string; pullRequestUrl: string; headSha: string }) {
+  if (!GITHUB_COMMIT_SHA.test(input.headSha)) return null;
+  const { base } = resolvePullRequest(await resolveProjectGitHubScope(input.project), input.pullRequestUrl);
+  return getPullRequestChecks(base, input.headSha);
 }
 
 const PR_HEAD_REFRESH_ATTEMPTS = 5;
@@ -668,6 +685,26 @@ export async function restoreApprovedPullRequestDocuments(input: {
   return { restored: changed.map(({ path }) => path), linked: unlinked.map(({ path }) => path) };
 }
 
+const CHANGED_FILE_PAGES = 3;
+
+async function getChangedFiles(base: string, number: string): Promise<ReviewFile[]> {
+  const files: ReviewFile[] = [];
+  try {
+    for (let page = 1; page <= CHANGED_FILE_PAGES; page += 1) {
+      const batch = await githubApiGet(`${base}/pulls/${number}/files?per_page=100&page=${page}`) as Record<string, unknown>[];
+      if (!Array.isArray(batch)) break;
+      files.push(...batch.map((file) => ({
+        path: String(file.filename ?? ''), status: String(file.status ?? 'changed'),
+        additions: Number(file.additions ?? 0), deletions: Number(file.deletions ?? 0), diff: 'missing' as const,
+      })));
+      if (batch.length < 100) break;
+    }
+  } catch (error) {
+    console.warn('[playbook] could not list the changed files:', error instanceof Error ? error.message : String(error));
+  }
+  return files;
+}
+
 async function getPullRequestReviewInput(context: GitHubOperationContext): Promise<string> {
   const rawUrl = required(context.parameters, 'pullRequestUrl', 'Pull request URL');
   const documents = parseApprovedDeliveryDocuments(context.parameters.specification, context.parameters.implementationPlan);
@@ -681,6 +718,7 @@ async function getPullRequestReviewInput(context: GitHubOperationContext): Promi
     if (documents.length) throw error;
     return json({
       pullRequestUrl,
+      headSha: '',
       diffStatus: 'unavailable',
       reason: `Could not read the pull request: ${error instanceof Error ? error.message : String(error)}`,
     });
@@ -718,19 +756,23 @@ async function getPullRequestReviewInput(context: GitHubOperationContext): Promi
   const { diff } = diffResult;
   const nonDiffResponse = Boolean(diff.trim()) && !diff.startsWith('diff --git ');
   const unavailable = Boolean(diffResult.reason) || nonDiffResponse;
-  const fileCount = (diff.match(/^diff --git /gm) ?? []).length;
-  const fileCountMismatch = typeof pr.changed_files === 'number' && pr.changed_files !== fileCount;
-  const exceedsLimit = diff.length > REVIEW_DIFF_MAX_CHARS;
+  const review = unavailable ? null : reviewDiff(diff);
+  const fileCountMismatch = review !== null && typeof pr.changed_files === 'number' && pr.changed_files !== review.fileCount;
+  const exceedsLimit = review !== null && !review.complete;
   const diffStatus = unavailable ? 'unavailable' : exceedsLimit || fileCountMismatch ? 'truncated' : 'complete';
   const reason = diffResult.reason
     || (nonDiffResponse && 'GitHub did not return a unified diff.')
-    || (exceedsLimit && 'The diff exceeds the review input limit.')
+    || (exceedsLimit && 'The diff exceeds the review input limit. The files list shows which files are cut or missing from it.')
     || (fileCountMismatch && 'The diff file count does not match the pull request.')
     || '';
+  // The file list still tells a reviewer what changed when the diff itself cannot be read.
+  const fileList = review ?? fileListFromApi(await getChangedFiles(base, number));
   return json({
     ...summary, baseSha, checksSummary, diffStatus, reason,
     ...(verifiedDocuments ? { verifiedDocuments } : {}),
-    diff: unavailable ? '' : diff.slice(0, REVIEW_DIFF_MAX_CHARS),
+    files: fileList.files,
+    ...(fileList.omittedFiles > 0 ? { omittedFiles: fileList.omittedFiles } : {}),
+    diff: review?.diff ?? '',
   });
 }
 
@@ -1430,6 +1472,8 @@ export const GITHUB_WRITE_OPERATIONS: Readonly<Record<string, GitHubOperation>> 
       repository: `${owner}/${repo}`,
       workflow,
       ref,
+      // The dispatch API returns no run. The workflow page lists the new run first.
+      ...(/\.ya?ml$/i.test(workflow) ? { url: `https://github.com/${owner}/${repo}/actions/workflows/${workflow}` } : {}),
     });
   },
 

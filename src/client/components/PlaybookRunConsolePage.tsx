@@ -8,14 +8,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { PlaybookGraph } from '../../shared/types/playbook';
-import { usePlaybookRun, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
+import { usePlaybookRun, usePlaybookRunWithCurrentNotes, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { usePlaybookRunInvalidation } from '../hooks/usePlaybookRunInvalidation';
 import { usePlaybookVersionGraph } from '../hooks/usePlaybookCanvas';
 import { PlaybookLiveStepPanel } from './PlaybookLiveStepPanel';
 import { PlaybookRunConsoleHeader } from './PlaybookRunConsoleHeader';
 import { PlaybookRunConsoleMap } from './PlaybookRunConsoleMap';
 import { PlaybookRunConsoleSteps } from './PlaybookRunConsoleSteps';
-import { useNow } from './PlaybookStepDetailDrawer';
+import { LIVE_STATUSES, useNow } from './PlaybookStepDetailDrawer';
 import { stepMeta } from './playbookStepCatalog';
 import { stepStatusLabel } from './playbookStatusFormat';
 import {
@@ -75,10 +75,11 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
 
   const run = usePlaybookRun(project, runId);
   usePlaybookRunInvalidation(project, runId, true);
-  const definitionId = run.data?.definitionId ?? null;
-  const versionId = run.data?.definitionVersionId ?? null;
+  const runData = usePlaybookRunWithCurrentNotes(project, run.data);
+  const definitionId = runData?.definitionId ?? null;
+  const versionId = runData?.definitionVersionId ?? null;
   const graphQuery = usePlaybookVersionGraph(project, definitionId, versionId, true);
-  const now = useNow(run.data ? LIVE_RUN_STATUSES.includes(run.data.status) : false);
+  const now = useNow(runData ? LIVE_RUN_STATUSES.includes(runData.status) : false);
 
   if (view === 'map' && !mapMounted) setMapMounted(true);
 
@@ -97,16 +98,28 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
   }, [view]);
 
   const graph = graphQuery.data?.graph ?? null;
-  const focus = run.data ? focusedStep(run.data, selectedStepRunId) : null;
+  const focus = runData ? focusedStep(runData, selectedStepRunId) : null;
   const report = useApprovalReport(
     project,
     runId,
-    graph && focus ? approvalReportSource(run.data?.steps ?? [], graph.edges, focus.stepId) : null,
+    graph && focus ? approvalReportSource(runData?.steps ?? [], graph.edges, focus.stepId) : null,
   );
+
+  // A step that finishes while it is open lets the page move on with the run. A step that was
+  // already finished when the person opened it stays open.
+  const picked = runData?.steps.find((step) => step.id === selectedStepRunId) ?? null;
+  const pickedBefore = useRef<{ id: string; live: boolean } | null>(null);
+  useEffect(() => {
+    const before = pickedBefore.current;
+    if (picked?.status === 'completed' && before?.id === picked.id && before.live) {
+      setSelectedStepRunId(null);
+    }
+    pickedBefore.current = picked ? { id: picked.id, live: LIVE_STATUSES.includes(picked.status) } : null;
+  }, [picked]);
 
   // A failed refresh keeps the last data. Only a run that never loaded replaces the page, because
   // unmounting the workspace would drop what the user is typing.
-  if (!run.data) {
+  if (!runData) {
     return run.isPending ? (
       <p className={styles.loading}>Loading run…</p>
     ) : (
@@ -114,7 +127,7 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
     );
   }
 
-  const data = run.data;
+  const data = runData;
   const suspension = data.suspension;
   const attention = attentionStep(data);
   // The workspace already shows the step that needs attention, so the notice is only for another one.
@@ -155,6 +168,7 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
         now={now}
         view={view}
         onViewChange={setView}
+        onOpenStep={mapShown ? openFromMap : setSelectedStepRunId}
       />
 
       <div className={styles.views}>

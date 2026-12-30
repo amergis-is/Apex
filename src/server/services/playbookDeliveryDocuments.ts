@@ -43,3 +43,15 @@ function assertDistinctDeliveryPaths(files: readonly PlaybookDeliveryDocument[])
 export function normalizeDeliveryMarkdown(markdown: string): string {
   return markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '');
 }
+
+/**
+ * True when two documents differ only in spacing: line endings, spaces at the end of a line, or the
+ * number of spaces between words. Indentation and blank lines still count, because they change Markdown.
+ */
+export function sameDeliveryMarkdown(left: string, right: string): boolean {
+  const comparable = (markdown: string) => normalizeDeliveryMarkdown(markdown)
+    .replace(/[^\S\n]+$/gm, '')
+    .replace(/(\S)[^\S\n]+/g, '$1 ')
+    .trimEnd();
+  return comparable(left) === comparable(right);
+}

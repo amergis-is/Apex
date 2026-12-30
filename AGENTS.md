@@ -160,3 +160,14 @@ src/
 5. **Check `.cursor/skills/`** for detailed procedures and rules that AI agents follow for specific workflows.
 6. **Do not modify files** unless explicitly instructed — many agents operate in read-only mode.
 7. **Respect the scope discipline rule** — do not touch config, environment, or infrastructure files without explicit permission.
+
+## Cursor Cloud specific instructions
+
+- **Dependencies**: `node_modules` is preinstalled by `.cursor/environment.json` (`npm ci`). Do not run `npm install` or `npm ci` unless `package-lock.json` changed.
+- **PostgreSQL**: The `start` hook starts local PostgreSQL 16, creates the local-only `test` superuser role and `aipilot_e2e` database, and runs `npm run migrate:up`. Pass `TEST_DATABASE_URL=postgresql://test:test@localhost:5432/aipilot_e2e` when running integration tests.
+- **Verification order**:
+  1. Type-check first: `npx tsc -p tsconfig.client.json --noEmit` and `npx tsc -p tsconfig.server.json --noEmit`.
+  2. Run focused Jest unit tests for changed files: `npx jest <test-file>`.
+  3. Run relevant integration tests: `TEST_DATABASE_URL=postgresql://test:test@localhost:5432/aipilot_e2e npx jest --config jest.config.integration.js <test-file>`.
+- **Lint and build**: Do not run the full `npm run lint:check`, the full `npm run build`, or a full test suite on the cloud VM. PR CI (`.github/workflows/pr-tests.yml`) runs all of them for every pull request, whatever its base branch. In the VM, run the type checks and the focused tests for the files you changed.
+- **PR reporting**: State in the PR description which checks did not run in the cloud VM (for example, full `npm run lint:check`, full `npm run build`, or skipped test suites) and why.

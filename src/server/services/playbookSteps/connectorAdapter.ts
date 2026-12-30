@@ -11,7 +11,9 @@ import {
 import { playbookConnectorHandler } from '../playbookConnectorHandlers';
 import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
+import { pullRequestCheckStatus } from './pullRequestCheckStatus';
 import { APPROVAL_GATE_DEADLINE_MS } from './registry';
+import { connectorResponseLinks, type PlaybookStepLink } from './stepLinks';
 import {
   completeStepRun,
   deadlineFromNow,
@@ -57,6 +59,16 @@ function capResult(text: string): { result: string; truncated: boolean } {
   };
 }
 
+/** The commit a response describes, or undefined when it names none. Later steps bind it as `headSha`. */
+function responseHeadSha(text: string): string | undefined {
+  try {
+    const headSha = (JSON.parse(text) as { headSha?: unknown } | null)?.headSha;
+    return typeof headSha === 'string' ? headSha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function executeConnectorStep(
   context: PlaybookStepExecutionContext,
 ): Promise<PlaybookStepOutcome> {
@@ -74,6 +86,10 @@ export async function executeConnectorStep(
 
   const handler = operation.recordsOnly ? undefined : playbookConnectorHandler(config.integration, config.operation);
   const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
+  let statusNote: string | null = null;
+  let statusAttention = false;
+  let responseLinks: PlaybookStepLink[] = [];
+  let headSha: string | undefined;
   let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
   if (!operation.recordsOnly && !handler) {
     return failWith(
@@ -97,6 +113,13 @@ export async function executeConnectorStep(
       if (publishesIssues) {
         issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
       }
+      responseLinks = connectorResponseLinks(text, operation);
+      headSha = responseHeadSha(text);
+      if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
+        const checks = pullRequestCheckStatus((JSON.parse(text) as { checksSummary?: unknown }).checksSummary);
+        statusNote = checks?.text ?? null;
+        statusAttention = checks?.attention ?? false;
+      }
       response = capResult(text);
     } catch (error) {
       if (publishesIssues && error instanceof RetryableIssueSetError) {
@@ -114,6 +137,9 @@ export async function executeConnectorStep(
     operation: config.operation,
     ...(config.parameters ? { parameters: config.parameters } : {}),
     ...issueFields,
+    ...(responseLinks.length > 0 ? { links: responseLinks } : {}),
+    ...(headSha !== undefined ? { headSha } : {}),
+    ...(statusNote ? { statusNote, statusAttention } : {}),
     ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
     recordedAt: new Date().toISOString(),
   });

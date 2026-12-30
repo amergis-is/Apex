@@ -165,6 +165,17 @@ describe('VT-10 — the response is the projection, unreshaped', () => {
     expect(res.status).toBe(404);
   });
 
+  it('guards the status notes by project permission, and 404s an unknown run', async () => {
+    const notes = () => request(buildApp()).get('/api/playbooks/runs/run-1/status-notes').query({ project: PROJECT });
+    expect((await notes()).body).toEqual([]);
+
+    getRun.mockResolvedValue(null);
+    expect((await notes()).status).toBe(404);
+
+    grantIn('SomeOtherProject', 'playbooks:view');
+    expect((await notes()).status).toBe(403);
+  });
+
   it('clamps limit to the display cap and defaults when it is absent or junk', async () => {
     const app = buildApp();
 

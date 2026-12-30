@@ -146,6 +146,7 @@ import {
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
+import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -1552,6 +1553,20 @@ router.get(
       return;
     }
     res.json(rollup);
+  },
+);
+
+/** The notes that steps recorded, read again from the system they describe, such as CI. */
+router.get(
+  '/runs/:runId/status-notes',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const notes = await getPlaybookRunStatusNotes(resolveRequestProject(req)!, req.params.runId);
+    if (!notes) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(notes);
   },
 );
 

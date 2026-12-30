@@ -9,6 +9,7 @@ import { reviewPrd } from '../prdService';
 import { markdownToAdoHtml } from './adoDescriptionHtml';
 import { apexActionParameterSchema } from './registry';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
+import { validStepLinks, type PlaybookStepLink } from './stepLinks';
 import { completeStepRun, type PlaybookStepExecutionContext, type PlaybookStepOutcome } from './stepRuns';
 
 const STEP_TYPE = 'apex-action';
@@ -74,20 +75,26 @@ export async function executeApexActionStep(
   );
   const parameters = apexActionParameterSchema(config.operation).parse(config.parameters);
   const result = await runApexAction(context, config.operation, parameters);
+  const links = validStepLinks(result.links);
   const output = parseStepOutput(STEP_TYPE, {
     operation: config.operation,
     summary: result.summary,
     ...(result.workItemId !== undefined ? { workItemId: result.workItemId } : {}),
+    ...(links.length > 0 ? { links } : {}),
   });
   await completeStepRun({ stepRunId: context.stepRunId, output });
   return { kind: 'completed', output };
+}
+
+function workItemLink(id: number, url: string): PlaybookStepLink {
+  return { label: `Work item #${id}`, url };
 }
 
 async function runApexAction(
   context: PlaybookStepExecutionContext,
   operation: string,
   parameters: unknown,
-): Promise<{ summary: string; workItemId?: number }> {
+): Promise<{ summary: string; workItemId?: number; links?: PlaybookStepLink[] }> {
   if (operation === 'create-ado-items') {
     const body = parameters as {
       epic: { id: string; title: string };
@@ -101,7 +108,13 @@ async function runApexAction(
       body.pbis,
       footer,
     );
-    return { summary: `Created Azure DevOps epic ${created.epicAdoId}.` };
+    // Every item of the backlog is in the same project, so its address differs only in the id.
+    const itemUrl = (id: number) => created.epicAdoUrl.replace(/\d+$/, String(id));
+    return {
+      summary: `Created Azure DevOps epic ${created.epicAdoId}.`,
+      links: [created.epicAdoId, ...Object.values(created.featureMap), ...Object.values(created.pbiMap)]
+        .map((id) => workItemLink(id, itemUrl(id))),
+    };
   }
   if (operation === 'create-work-item') {
     const body = parameters as { workItemType: string; title: string; description: string };
@@ -118,6 +131,7 @@ async function runApexAction(
     return {
       summary: `Created Azure DevOps ${body.workItemType} ${created.id}.`,
       workItemId: created.id,
+      links: [workItemLink(created.id, created.url)],
     };
   }
   if (operation === 'post-ado-comment') {
@@ -133,9 +147,13 @@ async function runApexAction(
     const missed = mentions.missing.length
       ? ` Could not find ${mentions.missing.join(', ')} in Azure DevOps to mention.`
       : '';
-    if (!body.tag) return { summary: `Posted Azure DevOps comment ${comment.id}.${missed}` };
+    const orgUrl = (process.env.ADO_ORG ?? '').trim().replace(/\/+$/, '');
+    const links = orgUrl
+      ? [workItemLink(body.workItemId, `${orgUrl}/${encodeURIComponent(context.project)}/_workitems/edit/${body.workItemId}`)]
+      : [];
+    if (!body.tag) return { summary: `Posted Azure DevOps comment ${comment.id}.${missed}`, links };
     await ado.addTagToWorkItem(body.workItemId, body.tag);
-    return { summary: `Posted Azure DevOps comment ${comment.id} and tagged the work item ${body.tag}.${missed}` };
+    return { summary: `Posted Azure DevOps comment ${comment.id} and tagged the work item ${body.tag}.${missed}`, links };
   }
   const body = parameters as { documentType: 'design_doc' | 'prd'; documentId: string; status: 'approved' };
   if (body.documentType === 'design_doc') {

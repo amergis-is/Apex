@@ -658,6 +658,20 @@
   font-size: 0.75rem;
 }
 
+.outcomeAttention {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.outcomeAttention input {
+  margin: 0;
+  accent-color: var(--accent-color);
+}
+
 .outcomeRemove {
   display: inline-flex;
   padding: 0.1rem;
