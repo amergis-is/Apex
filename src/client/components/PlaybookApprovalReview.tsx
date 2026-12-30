@@ -1,5 +1,5 @@
 /** An approval step waiting for a decision: the report first, then the decision in a fixed footer. */
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { PLAYBOOK_GATE_NOTE_MAX } from '../../shared/types/playbook';
 import type { PlaybookStepRun } from '../../shared/types/playbook';
 import { usePlaybookGateDecision } from '../hooks/usePlaybookRuns';
@@ -32,6 +32,12 @@ export const PlaybookApprovalReview: React.FC<PlaybookApprovalReviewProps> = ({
   reportStatus,
 }) => {
   const [note, setNote] = useState('');
+  const contentRef = useRef<HTMLDivElement>(null);
+  const hasReport = Boolean(report);
+  // Reading starts at the top, also when the report arrives after the step opens.
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0;
+  }, [step.id, hasReport]);
   const decision = usePlaybookGateDecision(project, runId, step.id);
   const subject = typeof step.inputInline?.subject === 'string' ? step.inputInline.subject : '';
   const decide = (value: 'approved' | 'rejected') => decision.mutate({
@@ -41,7 +47,7 @@ export const PlaybookApprovalReview: React.FC<PlaybookApprovalReviewProps> = ({
 
   return (
     <div className={styles.review} {...{ 'data-testid': 'playbook-live-step-decision' }}>
-      <div className={styles.content}>
+      <div ref={contentRef} className={styles.content} {...{ 'data-testid': 'playbook-live-step-content' }}>
         {subject ? <h3 className={styles.subject}>{subject}</h3> : null}
         {report ? (
           <div className={styles.report} {...{ 'data-testid': 'playbook-live-step-report' }}>

@@ -110,6 +110,10 @@ export function adoGet(project: string, relativePath: string): Promise<unknown> 
   return adoRequest(project, relativePath, { method: 'GET' });
 }
 
+function workItemUrl(project: string, id: number): string {
+  return `${adoOrganizationUrl()}/${encodeURIComponent(project)}/_workitems/edit/${id}`;
+}
+
 export interface AdoOperationContext {
   project: string;
   parameters: Record<string, string>;
@@ -366,7 +370,7 @@ export const ADO_WRITE_OPERATIONS: Readonly<Record<string, AdoOperation>> = {
       body: JSON.stringify(patch),
       contentType: 'application/json-patch+json',
     })) as { id?: number; rev?: number } | null;
-    return json({ id: updated?.id ?? id, rev: updated?.rev });
+    return json({ id: updated?.id ?? id, rev: updated?.rev, url: workItemUrl(project, id) });
   },
 
   'post-comment': async ({ project, parameters }) => {
@@ -375,7 +379,7 @@ export const ADO_WRITE_OPERATIONS: Readonly<Record<string, AdoOperation>> = {
       id,
       required(parameters, 'text', 'Comment'),
     );
-    return json({ commentId: comment.id, workItemId: id });
+    return json({ commentId: comment.id, workItemId: id, url: workItemUrl(project, id) });
   },
 
   'create-pull-request': async ({ project, parameters }) => {

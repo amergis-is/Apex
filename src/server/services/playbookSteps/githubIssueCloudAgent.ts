@@ -8,6 +8,7 @@ import { CLOUD_AGENT_QUEUE_WAIT_MS } from '../cloudAgentQueue';
 import { CloudAgentEligibilityError, pumpCloudAgentQueue } from '../cloudAgentService';
 import { isFeatureEnabled } from '../featureFlagService';
 import { parseApprovedDeliveryDocuments } from '../playbookDeliveryDocuments';
+import { RECORD_LINK_INSTRUCTION } from './stepLinks';
 import { suspendStepRunWithQueuedAgent, type PlaybookStepExecutionContext } from './stepRuns';
 
 export async function executeGitHubIssueCloudAgent(
@@ -50,6 +51,7 @@ export async function executeGitHubIssueCloudAgent(
         ...(requiredReviewers.length
           ? [`Review handoff: ${requiredReviewers.join(', ')}. These are project reviewer names; the GitHub App does not assign them. List them in the change summary for manual review.`]
           : []),
+        RECORD_LINK_INSTRUCTION,
       ].join('\n\n');
       await tx.insert(devSessions).values({
         id: sessionId, project, authorId: userId, status: 'in_progress', currentRunId: runId,

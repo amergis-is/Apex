@@ -15,7 +15,7 @@ import { PlaybookLiveStepPanel } from './PlaybookLiveStepPanel';
 import { PlaybookRunConsoleHeader } from './PlaybookRunConsoleHeader';
 import { PlaybookRunConsoleMap } from './PlaybookRunConsoleMap';
 import { PlaybookRunConsoleSteps } from './PlaybookRunConsoleSteps';
-import { useNow } from './PlaybookStepDetailDrawer';
+import { LIVE_STATUSES, useNow } from './PlaybookStepDetailDrawer';
 import { stepMeta } from './playbookStepCatalog';
 import { stepStatusLabel } from './playbookStatusFormat';
 import {
@@ -104,19 +104,17 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
     graph && focus ? approvalReportSource(run.data?.steps ?? [], graph.edges, focus.stepId) : null,
   );
 
-  // After a decision the page moves on with the run. Without this the finished step would stay open.
+  // A step that finishes while it is open lets the page move on with the run. A step that was
+  // already finished when the person opened it stays open.
   const picked = run.data?.steps.find((step) => step.id === selectedStepRunId) ?? null;
-  const pickedWaits = Boolean(run.data && picked && personWaitLabel(run.data, picked));
-  const pickedBefore = useRef<{ id: string; waited: boolean } | null>(null);
+  const pickedBefore = useRef<{ id: string; live: boolean } | null>(null);
   useEffect(() => {
     const before = pickedBefore.current;
-    if (picked?.status === 'completed' && before?.id === picked.id && before.waited) {
+    if (picked?.status === 'completed' && before?.id === picked.id && before.live) {
       setSelectedStepRunId(null);
     }
-    // The run can stop waiting one refresh before the step shows as completed.
-    const waited = pickedWaits || (before?.id === picked?.id && Boolean(before?.waited));
-    pickedBefore.current = picked ? { id: picked.id, waited } : null;
-  }, [picked, pickedWaits]);
+    pickedBefore.current = picked ? { id: picked.id, live: LIVE_STATUSES.includes(picked.status) } : null;
+  }, [picked]);
 
   // A failed refresh keeps the last data. Only a run that never loaded replaces the page, because
   // unmounting the workspace would drop what the user is typing.

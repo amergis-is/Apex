@@ -1,5 +1,6 @@
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
-import { friendlyToolActivityLabel } from '../../shared/utils/chatProgressCopy';
+import { activityStatusLine } from '../../shared/utils/agentActivity';
+import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 import { toolCallKey } from './cloudRunActivityRows';
 
 /** How many activity rows the log keeps. Merged reply chunks count as one row. */
@@ -55,7 +56,7 @@ export function appendCloudActivityEvent(
   return [...current.slice(current.length - MAX_EVENTS + 1), event];
 }
 
-/** Cursor's run states, in words a person can read. */
+/** Run states the agent service reports, in words a person can read. */
 const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
   CREATING: 'Setting up the agent workspace',
   RUNNING: 'Agent is working',
@@ -65,15 +66,16 @@ const RUN_STATE_LABELS: Readonly<Record<string, string>> = {
   EXPIRED: 'Agent ran out of time',
 };
 
-/** What a tool does, in words. A tool Apex does not know keeps its own name. */
-export function toolLogTitle(toolName: string): string {
-  const label = friendlyToolActivityLabel(toolName);
-  return label === 'Working…' ? toolName : label;
+/** A state code this list does not have, such as `PENDING_REVIEW`, still reads as words. */
+function runStateLabel(title: string): string {
+  if (RUN_STATE_LABELS[title]) return RUN_STATE_LABELS[title];
+  if (!/^[A-Z][A-Z_]+$/.test(title)) return title;
+  return `Agent status: ${title.replace(/_/g, ' ').toLowerCase()}`;
 }
 
 export function cloudActivityTitle(event: CloudAgentActivityEvent): string {
   if (event.kind === 'tool') return toolLogTitle(event.title);
-  return event.kind === 'status' ? RUN_STATE_LABELS[event.title] ?? event.title : event.title;
+  return event.kind === 'status' ? runStateLabel(event.title) : event.title;
 }
 
 /**
@@ -94,7 +96,7 @@ export function cloudAgentActivityLabel(
     if (event.kind === 'tool') {
       if (event.status === 'failed') return `${toolLogTitle(event.title)} failed`;
       if (event.status === 'completed') continue;
-      return event.target ? `${toolLogTitle(event.title)}: ${event.target}` : toolLogTitle(event.title);
+      return activityStatusLine(toolLogTitle(event.title), event.target);
     }
     if (event.kind === 'thinking') return 'Thinking';
     if (event.kind === 'assistant') return 'Writing the reply';

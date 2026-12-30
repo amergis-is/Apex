@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import type { AgentRunPhase } from '../../shared/types/chat';
 import { friendlyChatProgressLabel, friendlyToolActivityLabel } from '../../shared/utils/chatProgressCopy';
+import { activityStatusLine } from '../../shared/utils/agentActivity';
+import { cleanTargetLabel } from './agentChat/AgentToolGroup';
 import type { ToolProgress } from '../hooks/useChatStream';
 
 const SHOW_ELAPSED_AFTER_SECONDS = 3;
 const TOOL_LABEL_HOLD_MS = 600;
+
+function toolTarget(args: unknown): string | null {
+  const summary = args as { target?: unknown; args?: { target?: unknown } } | null | undefined;
+  const target = summary?.target ?? summary?.args?.target;
+  return typeof target === 'string' ? cleanTargetLabel(target) : null;
+}
 
 export interface ChatRunProgressLabelProps {
   /** Label shown when no tool is running (and always while queued or dispatched). */
@@ -44,7 +52,7 @@ export const ChatRunProgressLabel: React.FC<ChatRunProgressLabelProps> = ({
 
   const running = [...toolProgress].reverse().find((tool) => tool.status === 'running');
   const activeToolLabel = running
-    ? friendlyToolActivityLabel(running.toolName, running.args)
+    ? activityStatusLine(friendlyToolActivityLabel(running.toolName, running.args), toolTarget(running.args))
     : null;
 
   useEffect(() => {

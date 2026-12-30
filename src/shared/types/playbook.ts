@@ -573,6 +573,13 @@ export interface CursorAgentStepConfig {
   skillPath?: string;
   /** Results the agent must choose from. The choice becomes the step's `outcome` for branches. */
   outcomes?: string[];
+  /** The results from `outcomes` that the run header marks as needing attention. */
+  attentionOutcomes?: string[];
+  /**
+   * Commit or branch the repository tools read, usually bound from an earlier step. Blank reads the
+   * project branch. Autonomous steps only.
+   */
+  repositoryRef?: string;
   prompt: string;
   model?: string;
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */

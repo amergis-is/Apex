@@ -12,6 +12,7 @@ import { playbookConnectorHandler } from '../playbookConnectorHandlers';
 import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { APPROVAL_GATE_DEADLINE_MS } from './registry';
+import { connectorResponseLinks, type PlaybookStepLink } from './stepLinks';
 import {
   completeStepRun,
   deadlineFromNow,
@@ -78,38 +79,14 @@ export function pullRequestCheckSummary(text: string): string | null {
   ].join(', ') + '.';
 }
 
-/** Extracts readable external links from a connector's JSON response, regardless of integration. */
-export function connectorResponseLinks(text: string): Array<{ label: string; url: string }> {
-  let parsed: unknown;
+/** The commit a response describes, or undefined when it names none. Later steps bind it as `headSha`. */
+function responseHeadSha(text: string): string | undefined {
   try {
-    parsed = JSON.parse(text);
+    const headSha = (JSON.parse(text) as { headSha?: unknown } | null)?.headSha;
+    return typeof headSha === 'string' ? headSha : undefined;
   } catch {
-    return [];
+    return undefined;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-  const data = parsed as Record<string, unknown>;
-  const links: Array<{ label: string; url: string }> = [];
-  const add = (label: string, raw: unknown) => {
-    if (typeof raw === 'string' && /^https?:\/\//i.test(raw.trim()) && !links.some((l) => l.url === raw.trim())) {
-      links.push({ label, url: raw.trim() });
-    }
-  };
-  const prUrl = data.pullRequestUrl ?? (typeof data.url === 'string' && /\/pull(?:request)?\/\d+/i.test(data.url) ? data.url : undefined);
-  if (typeof prUrl === 'string') {
-    const num = /\/pull(?:request)?\/(\d+)/i.exec(prUrl)?.[1];
-    add(num ? `Pull request #${num}` : 'Pull request', prUrl);
-  }
-  const issueUrl = data.issueUrl ?? (typeof data.htmlUrl === 'string' && /\/issues\/\d+/i.test(data.htmlUrl) ? data.htmlUrl : undefined);
-  if (typeof issueUrl === 'string') {
-    const num = data.issueNumber ?? /\/issues\/(\d+)/i.exec(issueUrl)?.[1];
-    add(num ? `Issue #${num}` : 'Issue', issueUrl);
-  }
-  const workItemUrl = data.workItemUrl ?? (typeof data.url === 'string' && /\/_workitems\/edit\/\d+/i.test(data.url) ? data.url : undefined);
-  if (typeof workItemUrl === 'string') {
-    const num = data.id ?? /\/_workitems\/edit\/(\d+)/i.exec(workItemUrl)?.[1];
-    add(num ? `Work item #${num}` : 'Work item', workItemUrl);
-  }
-  return links;
 }
 
 export async function executeConnectorStep(
@@ -131,7 +108,8 @@ export async function executeConnectorStep(
   const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
   let statusNote: string | null = null;
   let statusAttention = false;
-  let responseLinks: Array<{ label: string; url: string }> = [];
+  let responseLinks: PlaybookStepLink[] = [];
+  let headSha: string | undefined;
   let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
   if (!operation.recordsOnly && !handler) {
     return failWith(
@@ -155,7 +133,8 @@ export async function executeConnectorStep(
       if (publishesIssues) {
         issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
       }
-      responseLinks = connectorResponseLinks(text);
+      responseLinks = connectorResponseLinks(text, operation);
+      headSha = responseHeadSha(text);
       if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
         statusNote = pullRequestCheckSummary(text);
         statusAttention = Boolean(statusNote) && !/^CI checks: (\d+) of \1 passed\.$/.test(statusNote!);
@@ -178,6 +157,7 @@ export async function executeConnectorStep(
     ...(config.parameters ? { parameters: config.parameters } : {}),
     ...issueFields,
     ...(responseLinks.length > 0 ? { links: responseLinks } : {}),
+    ...(headSha !== undefined ? { headSha } : {}),
     ...(statusNote ? { statusNote, statusAttention } : {}),
     ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
     recordedAt: new Date().toISOString(),

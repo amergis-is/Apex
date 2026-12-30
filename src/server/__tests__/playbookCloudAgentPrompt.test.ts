@@ -26,6 +26,7 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
 }));
 
 import { executeCloudAgentStep } from '../services/playbookSteps/cloudAgentAdapter';
+import { RECORD_LINK_INSTRUCTION } from '../services/playbookSteps/stepLinks';
 import { getStepTypeDescriptor } from '../services/playbookSteps/registry';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
 import {
@@ -55,14 +56,16 @@ describe('cloud-agent step prompt', () => {
 
     expect(startCloudAgentRun).toHaveBeenCalledWith(expect.objectContaining({
       workItemId: 4821,
-      playbookPrompt: '# Investigation\nThe cache key drops the tenant.',
+      playbookPrompt: expect.stringMatching(/# Investigation\nThe cache key drops the tenant\.$/),
     }));
   });
 
-  it('sends no prompt when the step has none', async () => {
+  it('asks for the records the agent creates, before a prompt that can be cut', async () => {
     await executeCloudAgentStep(context({}));
+    await executeCloudAgentStep(context({ prompt: 'Fix it.' }));
 
-    expect(startCloudAgentRun.mock.calls[0][0]).not.toHaveProperty('playbookPrompt');
+    expect(startCloudAgentRun.mock.calls[0][0].playbookPrompt).toBe(RECORD_LINK_INSTRUCTION);
+    expect(startCloudAgentRun.mock.calls[1][0].playbookPrompt).toBe(`${RECORD_LINK_INSTRUCTION}\n\nFix it.`);
   });
 });
 

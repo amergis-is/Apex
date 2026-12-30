@@ -39,6 +39,8 @@
 }
 
 .panelCentered .proposalSlot {
+  display: flex;
+  flex-direction: column;
   flex-shrink: 1;
   overflow-y: auto;
 }

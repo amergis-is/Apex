@@ -31,7 +31,8 @@ import type {
 import type { CloudAgentActivityKind } from '../../shared/types/devWorkbench';
 import { usePlaybookStepActivity, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
-import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex, toolLogTitle } from '../utils/cloudAgentActivityLog';
+import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
+import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { absoluteTime, stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
@@ -200,6 +201,7 @@ export const LogConsole: React.FC<{
   startingLabel = 'The agent is starting. Its work shows here as it happens.',
 }) => {
   const ref = useRef<HTMLOListElement>(null);
+  const lastScrollTop = useRef(0);
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState<LogFilter>('all');
   const shown = useMemo(
@@ -215,7 +217,8 @@ export const LogConsole: React.FC<{
   }, [entries]);
   useEffect(() => {
     if (follow && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [shown.length, follow]);
+    // A growing reply keeps the row count, so the rows themselves are the trigger.
+  }, [shown, liveLabel, follow]);
   return (
     <div className={styles.console}>
       <div className={styles.consoleBar}>
@@ -255,7 +258,11 @@ export const LogConsole: React.FC<{
         className={styles.timeline}
         onScroll={(event) => {
           const el = event.currentTarget;
-          setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+          const movedUp = el.scrollTop < lastScrollTop.current;
+          lastScrollTop.current = el.scrollTop;
+          // New rows also move the end away. Only a person who scrolls up turns Follow off.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) setFollow(true);
+          else if (movedUp) setFollow(false);
         }}
         {...{ 'data-testid': "playbook-step-log" }}
       >

@@ -248,6 +248,22 @@ function cursorCloudCredentials(
   return cursorCredential ? { cursorCredential } : {};
 }
 
+/**
+ * The final reply of a cloud agent run, read from the provider because Apex does not store it.
+ * Null when the run never started or the provider has no reply.
+ */
+export async function readCloudAgentReply(agentRunId: string): Promise<string | null> {
+  const run = await db.query.agentRuns.findFirst({ where: eq(agentRuns.id, agentRunId) });
+  if (!run?.projectId || !run.cloudAgentIdentity || !run.dispatchMessageId) return null;
+  const observed = await getCloudAgentRun({
+    project: run.projectId,
+    cloudAgentId: run.cloudAgentIdentity,
+    cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
+  });
+  return observed.resultText;
+}
+
 /** Older guided runs omit opensPullRequest and do not wait for a pull request. */
 function guidedSkipsPullRequest(snapshot: AgentRunExecutionSnapshot | null | undefined): boolean {
   const cloud = backgroundSnapshot(snapshot)?.cloudAgent;

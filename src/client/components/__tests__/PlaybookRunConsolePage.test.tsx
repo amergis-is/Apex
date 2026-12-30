@@ -223,6 +223,31 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.getAllByTestId('playbook-run-console-step')[2]).toHaveAttribute('aria-current', 'step');
   });
 
+  it('moves on when a running step the user picked finishes, but keeps a finished step open', () => {
+    const page = () => (
+      <MemoryRouter><PlaybookRunConsolePage project="Apex" runId="run-1" /></MemoryRouter>
+    );
+    const run = parkedRun();
+    run.status = 'running';
+    run.suspension = null;
+    run.steps[1] = step({ id: 'row-build', stepId: 'build-node', title: 'Build', status: 'running', completedAt: null });
+    mockRun = { data: run, isPending: false, isError: false };
+    const { rerender } = render(page());
+    const items = () => screen.getAllByTestId('playbook-run-console-step');
+    fireEvent.click(items()[1]);
+
+    const next = { ...run, steps: [run.steps[0], { ...run.steps[1], status: 'completed' as const },
+      step({ id: 'row-next', stepId: 'next-node', title: 'Send notes', status: 'running', completedAt: null })] };
+    mockRun = { data: next, isPending: false, isError: false };
+    rerender(page());
+    expect(items()[2]).toHaveAttribute('aria-current', 'step');
+
+    fireEvent.click(items()[0]);
+    mockRun = { data: { ...next, steps: next.steps.map((item) => ({ ...item })) }, isPending: false, isError: false };
+    rerender(page());
+    expect(items()[0]).toHaveAttribute('aria-current', 'step');
+  });
+
   it('puts the declared outcome and links at the top of a finished run', () => {
     const run = parkedRun();
     run.status = 'completed';

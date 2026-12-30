@@ -1026,7 +1026,7 @@ describe('DevWorkbenchView', () => {
     const activity = screen.getByTestId('my-work-cloud-run-activity-42');
     expect(within(activity).getByText('I found the affected route and am updating it.'))
       .toBeInTheDocument();
-    expect(within(activity).getByText('edit · grep_search ×2')).toBeInTheDocument();
+    expect(within(activity).getByText('Editing files · Searching the codebase ×2')).toBeInTheDocument();
     expect(within(activity).queryByText('Running')).not.toBeInTheDocument();
     expect(screen.getByText('Live')).toBeInTheDocument();
   });

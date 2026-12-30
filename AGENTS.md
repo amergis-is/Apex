@@ -169,5 +169,5 @@ src/
   1. Type-check first: `npx tsc -p tsconfig.client.json --noEmit` and `npx tsc -p tsconfig.server.json --noEmit`.
   2. Run focused Jest unit tests for changed files: `npx jest <test-file>`.
   3. Run relevant integration tests: `TEST_DATABASE_URL=postgresql://test:test@localhost:5432/aipilot_e2e npx jest --config jest.config.integration.js <test-file>`.
-- **Lint and build**: Do not run `npm run lint:check` and `npm run build` at the same time on the cloud VM. PR CI (`.github/workflows/pr-tests.yml`) runs both only for pull requests into `main`, so leave them to CI only when the pull request targets `main`. For any other base branch, run lint and then the build once, at the end.
+- **Lint and build**: Do not run the full `npm run lint:check`, the full `npm run build`, or a full test suite on the cloud VM. PR CI (`.github/workflows/pr-tests.yml`) runs all of them for every pull request, whatever its base branch. In the VM, run the type checks and the focused tests for the files you changed.
 - **PR reporting**: State in the PR description which checks did not run in the cloud VM (for example, full `npm run lint:check`, full `npm run build`, or skipped test suites) and why.

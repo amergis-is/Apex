@@ -26,7 +26,8 @@ export async function publishGitHubIssueSet(
   github: IssueSetGitHub,
 ) {
   const fingerprint = hash(JSON.stringify([repository.toLowerCase(), items]));
-  const links: string[] = [];
+  const lines: string[] = [];
+  const links: Array<{ label: string; url: string }> = [];
   let primary = 0;
   const url = (number: number) => `https://github.com/${repository}/issues/${number}`;
   try {
@@ -83,10 +84,11 @@ export async function publishGitHubIssueSet(
         }
       }
       if (index === 0) primary = number;
-      links.push(`${index === 0 ? 'Primary' : 'Related'} #${number}: ${item.title} — ${url(number)}`);
+      links.push({ label: `Issue #${number}`, url: url(number) });
+      lines.push(`${index === 0 ? 'Primary' : 'Related'} #${number}: ${item.title} — ${url(number)}`);
     }
   } catch (error) {
     throw new RetryableIssueSetError(error instanceof Error ? error.message : String(error));
   }
-  return { issueNumber: primary, issueUrl: url(primary), issueLinks: links.join('\n') };
+  return { issueNumber: primary, issueUrl: url(primary), issueLinks: lines.join('\n'), links };
 }

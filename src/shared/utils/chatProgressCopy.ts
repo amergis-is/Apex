@@ -1,4 +1,5 @@
 import type { AgentRunPhase } from '../types/chat';
+import { toolActivity, toolNameWords } from './agentActivity';
 import { INTERACTIVE_USER_SLOT_WAIT_LABEL } from '../types/durableInteractiveTurn';
 
 type RepoReadTool = 'get_skill_file' | 'list_repo_dir' | 'search_repo_code';
@@ -99,26 +100,11 @@ export function friendlyChatProgressLabel(
   return 'Thinking…';
 }
 
-const TOOL_ACTIVITY: Record<string, string> = {
-  grep: 'Searching the codebase',
-  search_repo_code: 'Searching the codebase',
-  codebase_search: 'Searching the codebase',
-  semantic_search: 'Searching the codebase',
-  glob: 'Browsing folders',
-  ls: 'Browsing folders',
-  list_dir: 'Browsing folders',
-  list_repo_dir: 'Browsing folders',
-  read: 'Reading files',
-  read_file: 'Reading files',
-  get_skill_file: 'Reading files',
-  shell: 'Running a command',
-  edit: 'Editing files',
-  write: 'Editing files',
-  delete: 'Editing files',
-  task: 'Working on a subtask',
-  web_search: 'Searching the web',
-  web_fetch: 'Reading a web page',
-};
+/** A connected tool works on files only when its name says so. A plain `search` can search anything. */
+const NAMES_FILES = /\b(?:grep|glob|files?|dir|repo|codebase|code|shell|bash|command|terminal|web)\b/;
+
+/** First words that tell what a tool does, even when Apex does not know the tool. */
+const KNOWN_VERB = /^(?:list|get|read|view|fetch|search|find|query|create|update|add|post|send|delete|remove) \w/;
 
 /**
  * Chat copy for the tool an agent is running. Tool arguments arrive redacted to
@@ -126,17 +112,10 @@ const TOOL_ACTIVITY: Record<string, string> = {
  * calls carry the underlying tool name in `args.toolName`.
  */
 function humanizeConnectedTool(name: string): string {
-  const lower = name.trim().toLowerCase();
-  const known = TOOL_ACTIVITY[lower];
+  const words = toolNameWords(name);
+  const known = NAMES_FILES.test(words) ? toolActivity(name) : null;
   if (known) return known;
-  if (lower === 'whoami') return 'Checking account';
-  const words = name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .replace(/[_:-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+  if (words === 'whoami') return 'Checking account';
   if (!words) return 'Using a connected tool';
   if (words.startsWith('list all ')) return `Listing ${words.slice(9)}`;
   if (words.startsWith('list ')) return `Listing ${words.slice(5)}`;
@@ -179,7 +158,15 @@ export function friendlyToolActivityLabel(toolName: string, args?: unknown): str
   if (connected !== null) {
     return connected ? humanizeConnectedTool(connected) : 'Using a connected tool';
   }
-  return TOOL_ACTIVITY[toolName.trim().toLowerCase()] ?? 'Working…';
+  const known = toolActivity(toolName);
+  if (known) return known;
+  return KNOWN_VERB.test(toolNameWords(toolName)) ? humanizeConnectedTool(toolName) : 'Working…';
+}
+
+/** The same words for a log row. A finished call is not "Working…", and a raw tool name helps nobody. */
+export function toolLogTitle(toolName: string): string {
+  const label = friendlyToolActivityLabel(toolName);
+  return label === 'Working…' ? 'Using a tool' : label;
 }
 
 const CHAT_ERROR_BY_CODE: Record<string, string> = {

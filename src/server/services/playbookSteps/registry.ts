@@ -79,6 +79,9 @@ const READABLE_TIMESTAMP = z
   .string()
   .refine((value) => !Number.isNaN(Date.parse(value)), 'must be a timestamp that reads as a time');
 
+/** Links to the records a step created, changed or read, shown on the step and in the run header. */
+const STEP_LINKS_SCHEMA = z.array(z.object({ label: z.string().min(1), url: z.string().min(1) })).optional();
+
 /**
  * What each step type takes and returns, per TBI-032.
  *
@@ -94,6 +97,9 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   // Optional for immutable Phase 0 history; every newly published graph is checked separately.
   mcpProfile: z.enum(['repository-read-only']).optional().describe(
     'Read-only repository and network access; no external writes or deployment.'
+  ),
+  repositoryRef: z.string().max(300).optional().describe(
+    'Commit or branch the repository tools read. Blank reads the project branch.'
   ),
   // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
   allowExternalWrites: z.boolean().optional().describe(
@@ -128,6 +134,10 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   }
   if (config.handoffToGate && config.reviewByInitiator) {
     ctx.addIssue({ code: 'custom', path: ['reviewByInitiator'], message: 'Use either an approval gate handoff or review in the Agent task.' });
+  }
+  const unknownResult = config.attentionOutcomes?.find((outcome) => !config.outcomes?.includes(outcome));
+  if (unknownResult !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['attentionOutcomes'], message: `"${unknownResult}" is not one of the results of this step.` });
   }
 });
 
@@ -174,8 +184,9 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
   issueNumber: z.number().int().positive().optional(),
   issueUrl: z.string().optional(),
   issueLinks: z.string().min(1).optional(),
-  /** Links to external records this step created or read, shown on the step and run header. */
-  links: z.array(z.object({ label: z.string().min(1), url: z.string().min(1) })).optional(),
+  links: STEP_LINKS_SCHEMA,
+  /** Commit the response describes. Blank when the operation could not read one. */
+  headSha: z.string().optional(),
   /** One-line status note from the integration, shown on the step and run header. */
   statusNote: z.string().optional(),
   /** True when the status note needs attention. */
@@ -319,6 +330,7 @@ const APEX_ACTION_OUTPUT_SCHEMA = z.object({
   operation: z.string().min(1),
   summary: z.string().min(1),
   workItemId: z.number().int().positive().optional(),
+  links: STEP_LINKS_SCHEMA,
 });
 
 const CLOUD_AGENT_DEADLINE_MS = 6 * HOUR_MS;
@@ -375,6 +387,7 @@ const CLOUD_AGENT_OUTPUT_SCHEMA = z.object({
   runId: z.string().min(1),
   status: z.string().min(1),
   pullRequestUrl: z.string().nullable(),
+  links: STEP_LINKS_SCHEMA,
 });
 
 const JOIN_INPUT_SCHEMA = z.object({

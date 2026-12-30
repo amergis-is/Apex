@@ -42,6 +42,18 @@ describe('ChatRunProgressLabel', () => {
     expect(screen.getByText('Searching the codebase · 2 steps')).toBeTruthy();
   });
 
+  it('names the file the running tool works on', () => {
+    render(
+      <ChatRunProgressLabel
+        fallbackLabel="Thinking…"
+        progressPhase="implementation"
+        toolProgress={[tool({ toolName: 'read_file', args: { target: 'src/app.ts' } })]}
+      />,
+    );
+
+    expect(screen.getByText('Reading files: src/app.ts · 1 step')).toBeTruthy();
+  });
+
   it('names a finished connected tool instead of the raw tool id', () => {
     render(
       <ChatRunProgressLabel
