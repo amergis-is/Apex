@@ -538,7 +538,7 @@ describe('ChatAgentPanel shared Home shell', () => {
     );
 
     expect(screen.queryByText('Searching')).not.toBeInTheDocument();
-    expect(screen.getByTestId('chat-agent-progress-label')).toHaveTextContent('Working…');
+    expect(screen.getByTestId('chat-agent-progress-label')).toHaveTextContent('Listing users');
   });
 
   it('explains an empty transcript instead of rendering a blank pane', () => {

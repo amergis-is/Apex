@@ -5,6 +5,7 @@ import {
   friendlyToolActivityLabel,
 } from '../../shared/utils/chatProgressCopy';
 import { ApexLoader } from './ApexLoader';
+import { ApexBotAvatar } from './ApexBotAvatar';
 import { ChatRunProgressLabel } from './ChatRunProgressLabel';
 import styles from './QaLabGenerationStatus.module.css';
 
@@ -111,7 +112,7 @@ export const QaLabGenerationStatus: React.FC<QaLabGenerationStatusProps> = ({ th
 
       <div className={styles.liveWorkBox}>
         <p className={styles.activity} {...{ 'data-testid': 'qa-lab-generating-step' }}>
-          <span className={styles.spinner} aria-hidden="true" />
+          <ApexBotAvatar />
           <ChatRunProgressLabel
             fallbackLabel={progressPhase || progressLabel
               ? friendlyChatProgressLabel(progressLabel, progressPhase)

@@ -16,6 +16,7 @@ import {
 } from './AgentComposer';
 import { AgentConnectionBanner } from './AgentConnectionBanner';
 import { AgentLiveWorkBox } from './AgentLiveWorkBox';
+import { ApexBotAvatar } from '../ApexBotAvatar';
 import { AgentMessage } from './AgentMessage';
 import { AgentMessageFailure } from './AgentMessageFailure';
 import { AgentSummaryNotice } from './AgentSummaryNotice';
@@ -513,7 +514,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
           role="status"
           {...{ 'data-testid': `${testIdPrefix}-streaming-status` }}
         >
-          <span className={chatStyles.activitySpinner} aria-hidden="true" />
+          <ApexBotAvatar />
           {streamingStatus}
         </p>
       ) : null}

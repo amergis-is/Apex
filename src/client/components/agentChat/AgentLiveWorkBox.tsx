@@ -2,6 +2,7 @@ import React from 'react';
 import type { AgentRunPhase } from '../../../shared/types/chat';
 import type { AgentActivityItem } from '../../chatHarness/types';
 import type { ToolProgress } from '../../hooks/useChatStream';
+import { ApexBotAvatar } from '../ApexBotAvatar';
 import { AgentActivityLog } from './AgentActivityLog';
 import { AgentRunStatusText } from './AgentRunStatusText';
 import styles from './agentChat.module.css';
@@ -62,11 +63,7 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
         className={styles.activityHeader}
         {...(testIds?.progressLabel ? { 'data-testid': testIds.progressLabel } : {})}
       >
-        <span
-          className={styles.activitySpinner}
-          aria-hidden="true"
-          {...{ 'data-testid': busyTestId }}
-        />
+        <ApexBotAvatar testId={busyTestId} />
         <AgentRunStatusText
           progressPhase={progressPhase}
           progressLabel={progressLabel}

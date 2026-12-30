@@ -34,6 +34,7 @@ import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
 import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
 import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
+import { ApexBotAvatar } from './ApexBotAvatar';
 import { absoluteTime, stepStatusLabel } from './playbookStatusFormat';
 import { stepMeta } from './playbookStepCatalog';
 import { MarkdownWithMermaid } from './MarkdownWithMermaid';
@@ -423,11 +424,11 @@ export const StepLog: React.FC<{
       ) : null}
       {cloudLabel ? (
         <p className={styles.nowDoing} {...{ 'data-testid': 'playbook-cloud-agent-now' }}>
-          <Loader2 size={13} aria-hidden className={styles.spin} /> {cloudLabel}
+          <ApexBotAvatar /> {cloudLabel}
         </p>
       ) : agentRun?.label && live && !awaitingMessage ? (
         <p className={styles.nowDoing}>
-          <Loader2 size={13} aria-hidden className={styles.spin} /> {agentRun.label}
+          <ApexBotAvatar /> {agentRun.label}
         </p>
       ) : null}
       {activity.isError ? <p className={styles.error}>The live log could not be loaded.</p> : null}

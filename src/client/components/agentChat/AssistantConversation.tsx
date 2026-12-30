@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { AgentRunPhase, ChatMessage } from '../../../shared/types/chat';
 import type { ToolProgress } from '../../hooks/useChatStream';
+import { ApexBotAvatar } from '../ApexBotAvatar';
 import { AgentMessage } from './AgentMessage';
 import { AgentRunStatusText } from './AgentRunStatusText';
 import styles from './agentChat.module.css';
@@ -42,7 +43,7 @@ function RunProgress({
 }) {
   return (
     <div className={styles.runProgress} role="status" aria-live="polite" {...{ 'data-testid': testId }}>
-      <span className={styles.runSpinner} aria-hidden="true" />
+      <ApexBotAvatar />
       <span className={styles.runProgressLabel}>
         <AgentRunStatusText
           progressPhase={progressPhase}
