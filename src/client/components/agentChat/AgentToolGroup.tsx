@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AgentActivityItem, AgentActivityToolItem } from '../../chatHarness/types';
+import { withoutWorkspaceRoot } from '../../../shared/utils/agentActivity';
 import { friendlyToolActivityLabel } from '../../../shared/utils/chatProgressCopy';
 import styles from './agentChat.module.css';
 
@@ -12,7 +13,7 @@ export function cleanTargetLabel(raw: string | null | undefined): string | null 
   if (sourcesIdx >= 0) {
     return normalized.slice(sourcesIdx);
   }
-  return trimmed;
+  return withoutWorkspaceRoot(trimmed);
 }
 
 export function formatToolStatusPrefix(

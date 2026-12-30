@@ -609,6 +609,38 @@ describe('PlaybookLiveStepPanel', () => {
       expect(messageBox()).toHaveValue('');
     });
 
+    it('opens the proposal in a full view with the same decision and the same feedback text', () => {
+      renderPanel(agentStep(draft(2, { proposalText: 'Draft.', proposalOk: true })));
+      type('Use the 1.13');
+      fireEvent.click(screen.getByTestId('playbook-interactive-proposal-expand'));
+      const full = screen.getByRole('dialog', { name: 'Proposal to approve' });
+      expect(full).toHaveTextContent('Draft.');
+
+      const feedback = screen.getByTestId('playbook-interactive-proposal-full-feedback');
+      expect(feedback).toHaveValue('Use the 1.13');
+      fireEvent.change(feedback, { target: { value: 'Use the 1.13 release.' } });
+      expect(messageBox()).toHaveValue('Use the 1.13 release.');
+
+      fireEvent.click(screen.getByTestId('playbook-interactive-proposal-full-approve'));
+      expect(mockDecision.mutate).toHaveBeenCalledWith({ decision: 'approved' });
+      fireEvent.click(screen.getByTestId('playbook-interactive-proposal-full-reject'));
+      expect(mockDecision.mutate).toHaveBeenLastCalledWith(
+        { decision: 'rejected', feedback: 'Use the 1.13 release.' }, expect.anything(),
+      );
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('closes the full view with Escape, and offers no decision to a viewer', () => {
+      mockChat = chatSettings({ viewerCanSend: false });
+      renderPanel(agentStep(draft(1, { proposalText: 'Ship it.', proposalOk: true })));
+      fireEvent.click(screen.getByTestId('playbook-interactive-proposal-expand'));
+      expect(screen.getByRole('dialog')).toHaveTextContent('Ship it.');
+      expect(screen.queryByTestId('playbook-interactive-proposal-full-approve')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('playbook-interactive-proposal-full-feedback')).not.toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
     it('sends the files and the model with the feedback, then clears the files', async () => {
       mockChat = chatSettings();
       renderPanel(agentStep(draft(2, { proposalText: 'Draft.', proposalOk: true })));
@@ -936,6 +968,24 @@ describe('PlaybookLiveStepPanel', () => {
       mockCloudStream = { events: [], isConnected: true, error: null };
       renderPanel(build);
       expect(screen.getByTestId('playbook-cloud-agent-now')).toHaveTextContent('Setting up the agent workspace…');
+      mockCloudStream = { events: [], isConnected: false, error: null };
+    });
+
+    it('opens a build step on the replies, with the reasoning behind its filter', () => {
+      mockCloudStream = {
+        isConnected: true,
+        error: null,
+        events: [
+          { id: 'e1', kind: 'thinking', title: 'Thinking', detail: 'Private reasoning.', at: '2026-11-24T19:21:00.000Z' },
+          { id: 'e2', kind: 'assistant', title: 'Agent', detail: 'I will add a test.', at: '2026-11-24T19:21:05.000Z' },
+        ],
+      };
+      renderPanel(agentStep({
+        stepType: 'cloud-agent', status: 'suspended', outputInline: null, agentRunId: 'agent-run-8', resumeToken: 'session-8',
+      }));
+      const log = screen.getByTestId('playbook-step-log');
+      expect(log).toHaveTextContent('I will add a test.');
+      expect(log).not.toHaveTextContent('Private reasoning.');
       mockCloudStream = { events: [], isConnected: false, error: null };
     });
 

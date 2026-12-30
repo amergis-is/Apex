@@ -11,7 +11,12 @@ import { brainstormRepositories, projectSkillSettings } from '../db/schema';
 import { parseGitHubIssueProposal } from './githubIssueProposal';
 import { publishGitHubIssueSet } from './githubIssueSet';
 import { fileListFromApi, reviewDiff, type ReviewFile } from './pullRequestReviewDiff';
-import { normalizeDeliveryMarkdown, parseApprovedDeliveryDocuments, type PlaybookDeliveryDocument } from './playbookDeliveryDocuments';
+import {
+  normalizeDeliveryMarkdown,
+  parseApprovedDeliveryDocuments,
+  sameDeliveryMarkdown,
+  type PlaybookDeliveryDocument,
+} from './playbookDeliveryDocuments';
 
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
@@ -515,8 +520,13 @@ async function getPullRequestChecks(base: string, headSha: string) {
     )) as { total_count?: unknown; check_runs?: unknown };
     const runs = Array.isArray(checks.check_runs) ? (checks.check_runs as Record<string, unknown>[]) : [];
     const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+    const total = typeof checks.total_count === 'number' ? checks.total_count : runs.length;
     return {
-      total: typeof checks.total_count === 'number' ? checks.total_count : runs.length,
+      total,
+      // A reviewer agent reads this result, and zero is not proof that the repository has no CI.
+      ...(total === 0
+        ? { note: 'GitHub had no check results for this commit when Apex read it. CI can still start. Report CI as pending, not as missing.' }
+        : {}),
       passed: runs.filter((run) => run.conclusion === 'success').length,
       failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
       pending: runs.filter((run) => run.status !== 'completed').length,
@@ -549,7 +559,7 @@ async function hasApprovedContent(base: string, headSha: string, document: Playb
     `${base}/contents/${encodePathSegments(document.path, 'Document path')}?ref=${headSha}`,
   ) as { type?: unknown; encoding?: unknown; content?: unknown } | null;
   return file?.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string'
-    && normalizeDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8')) === normalizeDeliveryMarkdown(document.markdown);
+    && sameDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8'), document.markdown);
 }
 
 async function verifyPullRequestDocuments(input: {
@@ -589,6 +599,13 @@ function resolvePullRequest(scope: GitHubProjectScope, rawUrl: string) {
   }
   const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
   return { owner, repo, number: match[3], base: repoBasePath(owner, repo) };
+}
+
+/** The CI checks of one commit of a pull request as they are now, or null when they cannot be read. */
+export async function readPullRequestChecks(input: { project: string; pullRequestUrl: string; headSha: string }) {
+  if (!GITHUB_COMMIT_SHA.test(input.headSha)) return null;
+  const { base } = resolvePullRequest(await resolveProjectGitHubScope(input.project), input.pullRequestUrl);
+  return getPullRequestChecks(base, input.headSha);
 }
 
 const PR_HEAD_REFRESH_ATTEMPTS = 5;

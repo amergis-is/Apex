@@ -460,6 +460,15 @@ export interface PlaybookRunDetail extends PlaybookRunSummary {
   suspension: PlaybookSuspensionDetail | null;
 }
 
+/** A step's status note, read again after the step recorded it. */
+export interface PlaybookRunStatusNote {
+  stepRunId: string;
+  text: string;
+  attention: boolean;
+  /** True while a later read can give a different answer. */
+  pending: boolean;
+}
+
 // ── Step types ────────────────────────────────────────────────────────────────
 
 /**

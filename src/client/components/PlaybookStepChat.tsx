@@ -127,7 +127,8 @@ export const PlaybookStepChat: React.FC<PlaybookStepChatProps> = ({
       canWrite={canWrite}
       working={busy}
       deciding={decision.isPending}
-      hasFeedback={Boolean(text.trim())}
+      feedback={text}
+      onFeedbackChange={setText}
       error={decisionError}
       onApprove={() => decision.mutate({ decision: 'approved' })}
       onRequestChanges={requestChanges}
