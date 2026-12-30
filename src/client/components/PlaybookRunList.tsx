@@ -21,17 +21,30 @@ import type { PlaybookRunSummary } from '../../shared/types/playbook';
 import { SkillRating } from './SkillRating';
 import styles from './PlaybookStatusView.module.css';
 
+export type PlaybookInitiatorDisplayMode = 'you' | 'name';
+
+export function initiatorLabel(
+  run: PlaybookRunSummary,
+  mode: PlaybookInitiatorDisplayMode,
+): string {
+  if (mode === 'you') return 'You';
+  if (run.initiatorName?.trim()) return run.initiatorName.trim();
+  return 'Unknown user';
+}
+
 interface PlaybookRunListProps {
   runs: PlaybookRunSummary[];
   project: string;
+  initiatorDisplayMode?: PlaybookInitiatorDisplayMode;
 }
 
 interface PlaybookRunRowProps {
   run: PlaybookRunSummary;
   project: string;
+  initiatorDisplayMode: PlaybookInitiatorDisplayMode;
 }
 
-const PlaybookRunRow: React.FC<PlaybookRunRowProps> = ({ run, project }) => {
+const PlaybookRunRow: React.FC<PlaybookRunRowProps> = ({ run, project, initiatorDisplayMode }) => {
   const selectedRunId = typeof window !== 'undefined'
     ? new URLSearchParams(window.location.search).get('run')
     : null;
@@ -72,8 +85,11 @@ const PlaybookRunRow: React.FC<PlaybookRunRowProps> = ({ run, project }) => {
           {runStatusLabel(run.status)}
         </span>
 
-        <span className={styles.runMeta}>
-          started {absoluteTime(run.startedAt)} by {run.initiatorUserId}
+        <span
+          className={styles.runMeta}
+          {...{ 'data-testid': 'playbook-run-initiator' }}
+        >
+          started {absoluteTime(run.startedAt)} by {initiatorLabel(run, initiatorDisplayMode)}
         </span>
         <Link
           className={styles.runMeta}
@@ -116,10 +132,19 @@ const PlaybookRunRow: React.FC<PlaybookRunRowProps> = ({ run, project }) => {
   );
 };
 
-export const PlaybookRunList: React.FC<PlaybookRunListProps> = ({ runs, project }) => (
+export const PlaybookRunList: React.FC<PlaybookRunListProps> = ({
+  runs,
+  project,
+  initiatorDisplayMode = 'name',
+}) => (
   <ul className={styles.runList} {...{ 'data-testid': 'playbook-run-list' }}>
     {runs.map((run) => (
-      <PlaybookRunRow key={run.runId} run={run} project={project} />
+      <PlaybookRunRow
+        key={run.runId}
+        run={run}
+        project={project}
+        initiatorDisplayMode={initiatorDisplayMode}
+      />
     ))}
   </ul>
 );

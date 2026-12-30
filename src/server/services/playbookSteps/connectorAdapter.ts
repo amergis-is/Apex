@@ -11,6 +11,7 @@ import {
 import { playbookConnectorHandler } from '../playbookConnectorHandlers';
 import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
+import { pullRequestCheckStatus } from './pullRequestCheckStatus';
 import { APPROVAL_GATE_DEADLINE_MS } from './registry';
 import { connectorResponseLinks, type PlaybookStepLink } from './stepLinks';
 import {
@@ -56,27 +57,6 @@ function capResult(text: string): { result: string; truncated: boolean } {
     result: text.slice(0, PLAYBOOK_CONNECTOR_RESULT_LIMIT - marker.length) + marker,
     truncated: true,
   };
-}
-
-/** One line about the CI checks in a pull request review result, or null when it has none. */
-export function pullRequestCheckSummary(text: string): string | null {
-  let checks: unknown;
-  try {
-    checks = (JSON.parse(text) as { checksSummary?: unknown }).checksSummary;
-  } catch {
-    return null;
-  }
-  if (!checks || typeof checks !== 'object') return 'Apex could not read the CI checks of this pull request.';
-  const { total, passed, failed, pending } = checks as Record<string, unknown>;
-  if (![total, passed, failed, pending].every((value) => typeof value === 'number')) return null;
-  if (total === 0) return 'No CI checks ran on this pull request.';
-  const other = Number(total) - Number(passed) - Number(failed) - Number(pending);
-  return [
-    `CI checks: ${passed} of ${total} passed`,
-    ...(failed ? [`${failed} failed`] : []),
-    ...(pending ? [`${pending} still running`] : []),
-    ...(other > 0 ? [`${other} skipped or neutral`] : []),
-  ].join(', ') + '.';
 }
 
 /** The commit a response describes, or undefined when it names none. Later steps bind it as `headSha`. */
@@ -136,8 +116,9 @@ export async function executeConnectorStep(
       responseLinks = connectorResponseLinks(text, operation);
       headSha = responseHeadSha(text);
       if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
-        statusNote = pullRequestCheckSummary(text);
-        statusAttention = Boolean(statusNote) && !/^CI checks: (\d+) of \1 passed\.$/.test(statusNote!);
+        const checks = pullRequestCheckStatus((JSON.parse(text) as { checksSummary?: unknown }).checksSummary);
+        statusNote = checks?.text ?? null;
+        statusAttention = checks?.attention ?? false;
       }
       response = capResult(text);
     } catch (error) {

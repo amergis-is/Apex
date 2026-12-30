@@ -745,6 +745,7 @@ describe('useChatStream', () => {
       }
     });
     expect(result.current.thinkingText).toBe('Keep each case concise by writing steps');
+    expect(result.current.progressLabel).toBe('Thinking…');
   });
 
   it('trims pre-tool narration on running tool events without breaking offset token alignment', () => {

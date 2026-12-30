@@ -721,7 +721,7 @@ export function useChatStream(
           );
           setProgressLabel((prev) =>
             !prev || prev === 'Queued' || prev === 'Dispatched' || prev === 'Starting…'
-              ? progressLabelForPhase('analysis', thinkingEvent.text)
+              ? progressLabelForPhase('analysis')
               : prev
           );
           setStatus((prev) => (prev === 'idle' ? 'running' : prev));

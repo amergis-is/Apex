@@ -9,7 +9,7 @@
  * Polling stops once every step is terminal. A view left open on a finished run should not keep
  * asking, and "is anything still moving" is a question the data already answers.
  */
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PLAYBOOK_STEP_RUN_OPEN_STATUSES } from '../../shared/types/playbook';
 import type { ChatAttachment } from '../../shared/types/chat';
@@ -17,6 +17,7 @@ import type {
   PlaybookRunDetail,
   PlaybookRunListResult,
   PlaybookRunStatus,
+  PlaybookRunStatusNote,
   PlaybookStepRunStatus,
   CancelPlaybookRunResponse,
   RetryPlaybookStepResponse,
@@ -90,7 +91,7 @@ export function usePlaybookRuns(
   filter?: PlaybookRunFilter,
 ) {
   return useQuery<PlaybookRunListResult>({
-    queryKey: ['playbook-runs', project, filter],
+    queryKey: ['playbook-runs', project, filter ?? 'everyone'],
     queryFn: () =>
       apiFetch<PlaybookRunListResult>(
         `/api/playbooks/runs?project=${encodeURIComponent(project!)}${filter ? `&filter=${filter}` : ''}`
@@ -222,6 +223,47 @@ export function usePlaybookRun(project: string | undefined, runId: string | null
     staleTime: 0,
     refetchInterval: (result) => (hasLiveStep(result.state.data) ? POLL_INTERVAL_MS : false),
   });
+}
+
+const STATUS_NOTE_POLL_MS = 30_000;
+/** One hour. A repository without CI never reports, so an open page must stop asking. */
+const STATUS_NOTE_MAX_READS = 120;
+
+/** The run with the status notes of its steps as they are now, such as CI that finished later. */
+export function usePlaybookRunWithCurrentNotes(
+  project: string,
+  run: PlaybookRunDetail | undefined,
+): PlaybookRunDetail | undefined {
+  const hasNotes = Boolean(run?.steps.some((step) =>
+    step.status === 'completed' && (step.outputInline?.statusNote || step.outputInline?.checkSummary)));
+  const runId = run?.runId ?? '';
+  const { data: notes } = useQuery<PlaybookRunStatusNote[]>({
+    queryKey: ['playbook-run-status-notes', project, runId],
+    queryFn: () =>
+      apiFetch<PlaybookRunStatusNote[]>(
+        `/api/playbooks/runs/${encodeURIComponent(runId)}/status-notes?project=${encodeURIComponent(project)}`
+      ),
+    enabled: hasNotes,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      (state.dataUpdateCount < STATUS_NOTE_MAX_READS && state.data?.some((note) => note.pending)
+        ? STATUS_NOTE_POLL_MS
+        : false),
+  });
+  return useMemo(() => {
+    if (!run || !notes?.length) return run;
+    const byStep = new Map(notes.map((note) => [note.stepRunId, note]));
+    return {
+      ...run,
+      steps: run.steps.map((step) => {
+        const note = byStep.get(step.id);
+        return note
+          ? { ...step, outputInline: { ...step.outputInline, statusNote: note.text, statusAttention: note.attention } }
+          : step;
+      }),
+    };
+  }, [run, notes]);
 }
 
 export function usePlaybookStepOutput(

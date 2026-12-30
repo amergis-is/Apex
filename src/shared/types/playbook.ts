@@ -425,6 +425,8 @@ export interface PlaybookRunSummary {
   versionNumber: number;
   status: PlaybookRunStatus;
   initiatorUserId: string;
+  /** Resolved from app_users on list responses; null when the row is missing. */
+  initiatorName?: string | null;
   startedAt: string;
   completedAt: string | null;
 }
@@ -458,6 +460,15 @@ export interface PlaybookRunDetail extends PlaybookRunSummary {
   /** The step the run is currently on: the parked one, or the first that has not finished. */
   currentStepId: string | null;
   suspension: PlaybookSuspensionDetail | null;
+}
+
+/** A step's status note, read again after the step recorded it. */
+export interface PlaybookRunStatusNote {
+  stepRunId: string;
+  text: string;
+  attention: boolean;
+  /** True while a later read can give a different answer. */
+  pending: boolean;
 }
 
 // ── Step types ────────────────────────────────────────────────────────────────
@@ -825,7 +836,8 @@ export interface PlaybookGateDetail {
   canDecide: boolean;
 }
 
-export type PlaybookRunFilter = 'assigned-to-me';
+/** Omitting filter on the API requests the project-wide list (Everyone). */
+export type PlaybookRunFilter = 'assigned-to-me' | 'initiated-by-me';
 
 export const playbookAssignedToMeHref = (runId?: string): string =>
   `/playbooks?filter=assigned-to-me${runId ? `&run=${encodeURIComponent(runId)}` : ''}`;

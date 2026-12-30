@@ -31,7 +31,9 @@ import type {
 import type { CloudAgentActivityKind } from '../../shared/types/devWorkbench';
 import { usePlaybookStepActivity, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
 import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
+import { useSteadyText } from '../hooks/useSteadyText';
 import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
+import { withoutWorkspaceRoot } from '../../shared/utils/agentActivity';
 import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
 import { ApexBotAvatar } from './ApexBotAvatar';
@@ -192,6 +194,8 @@ export const LogConsole: React.FC<{
   emptyLabel?: string;
   /** Shown while the log is empty and live. */
   startingLabel?: string;
+  /** Opens on the agent's replies. Its tools and reasoning stay behind their filters. */
+  repliesFirst?: boolean;
 }> = ({
   entries,
   live,
@@ -200,11 +204,12 @@ export const LogConsole: React.FC<{
   liveLabel,
   emptyLabel = 'Nothing was logged.',
   startingLabel = 'The agent is starting. Its work shows here as it happens.',
+  repliesFirst = false,
 }) => {
   const ref = useRef<HTMLOListElement>(null);
   const lastScrollTop = useRef(0);
   const [follow, setFollow] = useState(true);
-  const [filter, setFilter] = useState<LogFilter>('all');
+  const [filter, setFilter] = useState<LogFilter>(repliesFirst ? 'message' : 'all');
   const shown = useMemo(
     () => (filter === 'all' ? entries : entries.filter((entry) => entry.kind === filter || entry.kind === 'error')),
     [entries, filter],
@@ -269,7 +274,9 @@ export const LogConsole: React.FC<{
       >
         {shown.length === 0 ? (
           <li className={styles.consoleEmpty}>
-            {live && filter === 'all' ? startingLabel : filter === 'all' ? emptyLabel : 'No entries of this kind.'}
+            {filter !== 'all' && entries.length > 0
+              ? live && filter === 'message' ? 'The replies of the agent show here.' : 'No entries of this kind.'
+              : live ? startingLabel : emptyLabel}
           </li>
         ) : null}
         {shown.map((entry) => {
@@ -326,7 +333,8 @@ export const StepLog: React.FC<{
   runId: string;
   step: PlaybookStepRun;
   suspension?: PlaybookSuspensionDetail | null;
-}> = ({ project, runId, step, suspension }) => {
+  repliesFirst?: boolean;
+}> = ({ project, runId, step, suspension, repliesFirst }) => {
   const live = LIVE_STATUSES.includes(step.status);
   const isAgent = step.stepType === 'cursor-agent' || step.stepType === 'interactive-agent';
   const isCloud = step.stepType === 'cloud-agent' && Boolean(step.agentRunId);
@@ -341,7 +349,9 @@ export const StepLog: React.FC<{
   const entries = useMemo<PlaybookStepActivityEntry[]>(() => {
     if (isAgent) {
       return (activity.data?.entries ?? []).map((entry) =>
-        (entry.kind === 'tool' ? { ...entry, title: toolLogTitle(entry.title) } : entry));
+        (entry.kind === 'tool'
+          ? { ...entry, title: toolLogTitle(entry.title), detail: withoutWorkspaceRoot(entry.detail) ?? undefined }
+          : entry));
     }
     if (isCloud) {
       const kinds: Record<CloudAgentActivityKind, PlaybookStepActivityKind> = {
@@ -356,7 +366,7 @@ export const StepLog: React.FC<{
         id: event.id,
         kind: event.status === 'failed' ? 'error' : kinds[event.kind],
         title: cloudActivityTitle(event),
-        detail: event.kind === 'tool' ? event.target : event.detail,
+        detail: event.kind === 'tool' ? withoutWorkspaceRoot(event.target) ?? undefined : event.detail,
         at: '',
       }));
     }
@@ -377,10 +387,10 @@ export const StepLog: React.FC<{
     && typeof (step.outputInline as { lastTurnError?: unknown }).lastTurnError === 'string'
     && Boolean((step.outputInline as { lastTurnError: string }).lastTurnError);
   const agentRun = activity.data?.agentRun;
-  const cloudLabel = isCloud && live
+  const cloudLabel = useSteadyText(isCloud && live
     ? (cloudAgentActivityLabel(cloud.events)
       ?? (cloud.isLoading && cloud.isConnected ? 'Loading the log…' : cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
-    : null;
+    : null);
   const phase = isCloud
     ? cloudAgentPhaseIndex(cloud.events.length, live)
     : agentPhaseIndex(agentRun?.status, step.status);
@@ -442,6 +452,7 @@ export const StepLog: React.FC<{
         emptyLabel={awaitingMessage
           ? 'Nothing yet. Agent replies and tool calls show here.'
           : cloud.isLoading ? 'Loading the log…' : undefined}
+        repliesFirst={repliesFirst}
         startingLabel={cloud.isLoading ? 'Loading the log…' : undefined}
       />
     </div>

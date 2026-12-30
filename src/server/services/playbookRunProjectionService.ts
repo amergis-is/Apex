@@ -129,19 +129,29 @@ function suspensionOf(steps: PlaybookStepRun[]): PlaybookSuspensionDetail | null
  * runs and reports twenty, when there are three hundred, is worse than one that shows twenty and
  * says so.
  */
+export interface ListRunsOptions {
+  assignedToUserId?: string;
+  initiatorUserId?: string;
+}
+
 export async function listRuns(
   project: string,
   limit: number,
-  assignedToUserId?: string,
+  options?: ListRunsOptions,
 ): Promise<PlaybookRunListResult> {
+  const assignedToUserId = options?.assignedToUserId;
+  const initiatorUserId = options?.initiatorUserId;
   const assigned = assignedToUserId
     ? await listPendingGateRows({ project, userId: assignedToUserId, limit: 10_000 })
     : null;
   if (assigned && assigned.total === 0) return { runs: [], total: 0 };
   const runIds = assigned ? [...new Set(assigned.rows.map((row) => row.runId))] : [];
-  const where = assigned
+  let where = assigned
     ? and(eq(playbookRuns.project, project), inArray(playbookRuns.id, runIds))
     : eq(playbookRuns.project, project);
+  if (initiatorUserId) {
+    where = and(where, eq(playbookRuns.initiatorUserId, initiatorUserId));
+  }
   const rows = await db.query.playbookRuns.findMany({
     where,
     orderBy: [desc(playbookRuns.startedAt)],
@@ -159,8 +169,15 @@ export async function listRuns(
     .from(playbookRuns)
     .where(where);
 
+  const summaries = (rows as unknown as RunRow[]).map(toSummary);
+  const initiatorIds = [...new Set(summaries.map((run) => run.initiatorUserId))];
+  const names = initiatorIds.length > 0 ? await getDisplayNamesByIds(initiatorIds) : new Map<string, string>();
+
   return {
-    runs: (rows as unknown as RunRow[]).map(toSummary),
+    runs: summaries.map((run) => ({
+      ...run,
+      initiatorName: names.get(run.initiatorUserId) ?? null,
+    })),
     total: totals?.total ?? 0,
   };
 }

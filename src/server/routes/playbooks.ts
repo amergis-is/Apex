@@ -146,6 +146,7 @@ import {
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
+import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -1509,17 +1510,25 @@ router.get(
       Number.isFinite(requested) && requested > 0 ? Math.min(requested, MAX_RUN_PAGE) : MAX_RUN_PAGE;
 
     const filter = req.query.filter;
-    if (filter !== undefined && filter !== 'assigned-to-me') {
+    if (filter !== undefined && filter !== 'assigned-to-me' && filter !== 'initiated-by-me') {
       res.status(400).json({ error: 'Unknown Playbook run filter.' });
       return;
     }
-    if (filter === 'assigned-to-me') {
+    if (filter === 'assigned-to-me' || filter === 'initiated-by-me') {
       const userId = getUserId(req);
       if (!userId) {
         res.status(401).json({ error: 'Unauthorized' });
         return;
       }
-      res.json(await listRuns(project, limit, userId));
+      res.json(
+        await listRuns(
+          project,
+          limit,
+          filter === 'assigned-to-me'
+            ? { assignedToUserId: userId }
+            : { initiatorUserId: userId },
+        ),
+      );
       return;
     }
     res.json(await listRuns(project, limit));
@@ -1544,6 +1553,20 @@ router.get(
       return;
     }
     res.json(rollup);
+  },
+);
+
+/** The notes that steps recorded, read again from the system they describe, such as CI. */
+router.get(
+  '/runs/:runId/status-notes',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const notes = await getPlaybookRunStatusNotes(resolveRequestProject(req)!, req.params.runId);
+    if (!notes) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(notes);
   },
 );
 

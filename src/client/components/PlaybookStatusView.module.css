@@ -41,6 +41,45 @@
   font-size: 0.875rem;
 }
 
+.scopeSwitch {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+}
+
+.scopeOption,
+.scopeOptionActive {
+  padding: 6px 14px;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: all 0.2s ease;
+}
+
+.scopeOption:hover {
+  color: var(--text-primary);
+}
+
+.scopeOptionActive {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.scopeOption:focus-visible,
+.scopeOptionActive:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
 .runList,
 .stepList {
   list-style: none;

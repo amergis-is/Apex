@@ -533,6 +533,26 @@ describe('GitHub read and write operations', () => {
         expect(writes()).toEqual([]);
       });
 
+      it('writes nothing when only the spacing differs, but restores a changed indent', async () => {
+        const approved = { path: spec.path, markdown: '# Scope\n\n| Item | 3 |\n\n- One\n  - Two' };
+        const run = (committed: string) => {
+          fetchMock
+            .mockResolvedValueOnce(pullRequest())
+            .mockResolvedValueOnce(asGitHubFile(committed))
+            .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+          return restoreApprovedPullRequestDocuments({
+            project: 'Apex', scope: SCOPE, pullRequestUrl: url, ...documents,
+            specification: JSON.stringify({ files: [approved] }),
+          });
+        };
+        expect(await run('# Scope  \r\n\r\n| Item |  3 |\r\n\r\n- One\r\n  - Two\r\n\r\n')).toEqual({ restored: [], linked: [] });
+        expect(writes()).toEqual([]);
+
+        const restoring = run('# Scope\n\n| Item | 3 |\n\n- One\n- Two');
+        mockCommit();
+        expect((await restoring).restored).toEqual([spec.path]);
+      });
+
       it.each([
         { name: 'a closed PR', overrides: { state: 'closed' } },
         { name: 'a PR from a fork', overrides: { head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'someone/api' } } } },

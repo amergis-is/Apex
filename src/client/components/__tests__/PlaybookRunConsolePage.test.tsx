@@ -9,6 +9,7 @@ let mockRun: { data?: PlaybookRunDetail; isPending: boolean; isError: boolean };
 
 jest.mock('../../hooks/usePlaybookRuns', () => ({
   usePlaybookRun: () => mockRun,
+  usePlaybookRunWithCurrentNotes: (_project: string, run: unknown) => run,
   usePlaybookGateDecision: () => idle,
   useInteractiveAgentDecision: () => idle,
   useInteractiveAgentTurn: () => idle,

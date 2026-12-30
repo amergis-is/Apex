@@ -503,6 +503,7 @@ describe('S3 chatHarness store and eventReducer', () => {
       store.applyEvent({ type: 'thinking', text: 'routes.', seq: 2 }, '');
 
       expect(store.getState().thinkingText).toBe('Inspecting routes.');
+      expect(store.getState().progressLabel).toBe('Thinking…');
       expect(store.getState().activity).toEqual([
         { id: 'thinking-1', kind: 'thinking', text: 'Inspecting routes.' },
       ]);
