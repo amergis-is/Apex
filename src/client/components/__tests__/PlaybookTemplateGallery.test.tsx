@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PlaybookTemplateSummary } from '../../../shared/types/playbookTemplates';
+import catalog from '../../../server/playbookTemplates/catalog.json';
 import { PlaybookTemplateGallery } from '../PlaybookTemplateGallery';
 
 let isSuperAdmin = false;
@@ -92,6 +93,25 @@ describe('PlaybookTemplateGallery', () => {
     expect(screen.getByTestId('playbook-template-shared-heading')).toBeInTheDocument();
     expect(screen.getByTestId('playbook-template-core-interview')).toBeInTheDocument();
     expect(screen.getByTestId('playbook-template-shared:abc')).toHaveAttribute('data-source', 'shared');
+  });
+
+  it('shows the shipped templates, without the removed Design doc validation template', () => {
+    templatesState = {
+      isPending: false,
+      isError: false,
+      data: {
+        templates: catalog.templates.map((entry) => template({
+          templateKey: entry.templateKey,
+          displayName: entry.displayName,
+          summary: entry.summary,
+        })),
+      },
+    };
+    renderGallery();
+    expect(screen.getByTestId('playbook-template-core-interview')).toHaveTextContent('Core interview');
+    expect(screen.getByTestId('playbook-template-build-from-prompt')).toHaveTextContent('Build from prompt');
+    expect(screen.queryByTestId('playbook-template-design-doc-validation')).not.toBeInTheDocument();
+    expect(screen.queryByText('Design doc validation')).not.toBeInTheDocument();
   });
 
   it('omits the shared heading when nothing is shared', () => {
