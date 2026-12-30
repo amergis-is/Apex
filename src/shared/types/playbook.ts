@@ -432,6 +432,8 @@ export interface PlaybookRunSummary {
   completedAt: string | null;
   /** Why the run failed. Null for other statuses and for older failed runs. */
   failureReason?: string | null;
+  /** When the recorded cost reached the author's warning value. The run is not stopped. */
+  costWarnedAt?: string | null;
 }
 
 /**

@@ -61,6 +61,10 @@ jest.mock('../services/playbookSteps/agentTaskChat', () => ({
   warnInteractiveExpiring: (...a: unknown[]) => warnInteractiveExpiring(...a),
 }));
 
+jest.mock('../services/playbookRunCostWarningService', () => ({
+  warnCostlyRuns: jest.fn().mockResolvedValue(0),
+}));
+
 const resumeStepRun = jest.fn();
 const settleFailedAgentStep = jest.fn();
 jest.mock('../services/playbookSteps/stepRuns', () => ({

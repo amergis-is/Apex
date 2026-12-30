@@ -187,6 +187,11 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
               <span>This run failed: {data.failureReason}</span>
             </div>
           ) : null}
+          {data.costWarnedAt ? (
+            <div className={styles.banner} role="status" {...{ 'data-testid': 'playbook-run-console-cost-warning' }}>
+              <span>The recorded cost of this run reached the warning value of this Playbook. The run was not stopped.</span>
+            </div>
+          ) : null}
           {elsewhere ? (
             <div
               className={styles.banner}

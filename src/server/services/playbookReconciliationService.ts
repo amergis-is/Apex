@@ -27,6 +27,7 @@ import { advanceStalledRuns } from './playbookAdvanceService';
 import { drainAllQueuedRuns } from './playbookRunService';
 import { cloudAgentCompletionOutput } from './playbookSteps/cloudAgentCompletion';
 import { cursorAgentCompletionOutput } from './playbookSteps/cursorAgentCompletion';
+import { warnCostlyRuns } from './playbookRunCostWarningService';
 import { recordInteractiveTurnFinished, warnInteractiveExpiring } from './playbookSteps/agentTaskChat';
 import { isInteractiveAgentTaskRow } from './playbookSteps/registry';
 import { describeAgentRunFailure } from './playbookSteps/agentRunFailure';
@@ -323,6 +324,7 @@ export async function runReconciliationPass(
   try {
     const resumed = await resumeMissedTerminalEvents();
     await warnInteractiveExpiring(clock());
+    await warnCostlyRuns(clock());
     await failGatesWithEmptyCurrentPools();
     const expired = await expireOverdueSuspensions(clock());
     await expireOverdueQueuedRuns(clock());

@@ -3708,6 +3708,8 @@ export const playbookDefinitions = pgTable('playbook_definitions', {
   templateKey: text('template_key'),
   /** Null when templateKey is null. Monotonic shipped template version at install. */
   templateVersion: integer('template_version'),
+  // Apex warns the run initiator above this cost. Null means no warning. It never stops a run.
+  costWarningUsd: numeric('cost_warning_usd', { precision: 10, scale: 2 }),
   createdBy: text('created_by').notNull().references(() => appUsers.oid, { onDelete: 'restrict' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
@@ -3826,6 +3828,7 @@ export const playbookRuns = pgTable('playbook_runs', {
   runInput: jsonb('run_input').$type<Record<string, unknown>>(),
   // Why the run failed. Null for every other status and for runs that failed before this column.
   failureReason: text('failure_reason'),
+  costWarnedAt: timestamp('cost_warned_at', { withTimezone: true, mode: 'string' }),
   // Incremented by the runtime, never computed on read — the structural guards that read them are
   // synchronous, and an aggregate scan in an admission check is how guards get disabled.
   stepCount: integer('step_count').notNull().default(0),

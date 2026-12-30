@@ -57,6 +57,7 @@ function toSummary(run: RunRow): PlaybookRunSummary {
     startedAt: run.startedAt,
     completedAt: run.completedAt,
     failureReason: run.failureReason ?? null,
+    costWarnedAt: run.costWarnedAt ?? null,
   };
 }
 

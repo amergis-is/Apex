@@ -5,6 +5,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Bell, BellOff, LayoutTemplate, PenLine, Play, Trash2 } from 'lucide-react';
+import { PlaybookCostWarningField } from './PlaybookCostWarningField';
 import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import { PlaybookRunLimitsPanel } from './PlaybookRunLimitsPanel';
 import type { PlaybookDefinitionDetail } from '../../shared/types/playbook';
@@ -397,6 +398,12 @@ export const PlaybookDashboardPage: React.FC<PlaybookDashboardPageProps> = ({
             canManage={canAuthor}
             showHeading={false}
             {...{ 'data-testid': 'playbook-dashboard-notification-rules' }}
+          />
+          <PlaybookCostWarningField
+            project={project}
+            definitionId={definitionId}
+            canManage={canAuthor}
+            {...{ 'data-testid': 'playbook-dashboard-cost-warning' }}
           />
         </section>
       ) : null}
