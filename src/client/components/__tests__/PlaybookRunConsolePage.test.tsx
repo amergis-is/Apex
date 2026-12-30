@@ -167,6 +167,40 @@ describe('PlaybookRunConsolePage', () => {
     expect(screen.getByTestId('playbook-live-step-decision')).toBeInTheDocument();
   });
 
+  it('opens a past run that failed at a removed step type', () => {
+    const reason = 'Unknown Playbook step type "ingest-artifact". Registered types: notify.';
+    const run = parkedRun();
+    run.status = 'failed';
+    run.suspension = null;
+    run.completedAt = '2026-12-07T10:06:00.000Z';
+    run.currentStepId = 'ingest-node';
+    run.steps[1] = step({
+      id: 'row-ingest',
+      stepId: 'ingest-node',
+      stepType: 'ingest-artifact',
+      title: undefined,
+      status: 'failed',
+      outputInline: { error: reason },
+    });
+    mockRun = { data: run, isPending: false, isError: false };
+    mockGraph = {
+      nodes: [
+        { id: 'draft-node', stepType: 'cursor-agent' },
+        { id: 'ingest-node', stepType: 'ingest-artifact', config: { documentType: 'design_doc' } },
+      ],
+      edges: [{ from: 'draft-node', to: 'ingest-node' }],
+    };
+    renderConsole();
+
+    const items = screen.getAllByTestId('playbook-run-console-step');
+    expect(items).toHaveLength(2);
+    expect(items[1]).toHaveTextContent('ingest-artifact');
+    fireEvent.click(items[1]);
+    const workspace = screen.getByTestId('playbook-run-console-workspace');
+    expect(workspace).toHaveAttribute('data-status', 'failed');
+    expect(workspace).toHaveTextContent('Unknown Playbook step type');
+  });
+
   it('moves the workspace to a step the user picks', () => {
     renderConsole();
 
