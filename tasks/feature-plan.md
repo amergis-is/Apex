@@ -66,7 +66,7 @@ Authorized users who open Playbook or Skill Library URLs while project permissio
 | --- | --- |
 | 1 — Run URL, no not-found flash | Task 1 + Task 3 (`/playbooks/runs/:runId`) |
 | 2 — Definition deep link | Task 3 (`/playbooks/definitions/:id` and/or `/playbooks/:id`) |
-| 3 — Hub query links (`?run=`, `?filter=`) | Task 4 |
+|  3 — Hub query links (`?run=`, `?filter=`) | Task 4 |
 | 4 — No access after load → not-found, not infinite loader | Task 4 |
 | 5 — Automated regression | Tasks 2–4 |
 
