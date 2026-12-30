@@ -31,6 +31,9 @@ import {
   notifications,
   playbookDefinitions,
   playbookDefinitionVersions,
+  playbookRuns,
+  playbookStepRuns,
+  playbookTriggerSubscriptions,
   prds,
   projectApprovalModes,
   projectApprovers,
@@ -47,6 +50,7 @@ import { clerkTicketFetchStub, setMcpServerFetchStub } from '../services/mcpServ
 import type { ValidationScorecard } from '../../shared/types/interview';
 import type { EffortLevel } from '../../shared/types/effort';
 import type { SafeTraceDetails, TraceEventType } from '../../shared/types/observability';
+import type { PlaybookGraph, PlaybookRunStatus, PlaybookStepRunStatus } from '../../shared/types/playbook';
 import type { ProjectSkillConfig } from '../../shared/types/projectSettings';
 import { legacyWorkflowFields } from '../../shared/constants/projectSkillWorkflows';
 import { saveWorkflowSettings } from '../services/projectSkillWorkflowSettings';
@@ -110,6 +114,14 @@ function defaultScorecard(score: number, threshold = 90): ValidationScorecard {
 // DELETE all records created by E2E tests (idempotent, safe to call repeatedly).
 router.post('/reset', async (_req, res) => {
   try {
+    // A run restricts deletes of the version it pins, so seeded runs go before their definitions.
+    await db.delete(playbookRuns).where(inArray(
+      playbookRuns.definitionVersionId,
+      db.select({ id: playbookDefinitionVersions.id })
+        .from(playbookDefinitionVersions)
+        .innerJoin(playbookDefinitions, eq(playbookDefinitionVersions.definitionId, playbookDefinitions.id))
+        .where(like(playbookDefinitions.name, `${E2E_PREFIX}%`)),
+    ));
     await db.delete(playbookDefinitions).where(like(playbookDefinitions.name, `${E2E_PREFIX}%`));
     await db.delete(mcpServers).where(like(mcpServers.name, `${E2E_PREFIX}%`));
     await db.delete(appRoles).where(like(appRoles.name, `${E2E_PREFIX}%`));
@@ -189,7 +201,8 @@ router.post('/reset', async (_req, res) => {
   }
 });
 
-// Seed project-scoped lifecycle RBAC and a definition for the Playbook browser smoke.
+// Seed project-scoped lifecycle RBAC and a definition for the Playbook browser smoke. The rows go
+// straight to the database, so a spec can seed a graph or a trigger that the API now refuses.
 router.post('/seed/playbook-lifecycle', async (req, res) => {
   try {
     const {
@@ -198,13 +211,32 @@ router.post('/seed/playbook-lifecycle', async (req, res) => {
       viewerId,
       name,
       published = false,
+      graph = {
+        nodes: [{ id: 'seeded', stepType: 'notify', config: { title: 'Seeded lifecycle' } }],
+        edges: [],
+      },
+      triggers = [],
+      pastRun,
     } = req.body as {
       project: string;
       authorId: string;
       viewerId: string;
       name: string;
       published?: boolean;
+      graph?: PlaybookGraph;
+      triggers?: Array<{ name: string; eventType: string }>;
+      /** A finished run of the published version. Needs `published`. */
+      pastRun?: {
+        status: PlaybookRunStatus;
+        steps: Array<{
+          stepId: string;
+          stepType: string;
+          status: PlaybookStepRunStatus;
+          output?: Record<string, unknown>;
+        }>;
+      };
     };
+    if (pastRun && !published) throw new Error('pastRun needs published: true');
 
     const result = await db.transaction(async (tx) => {
       const permissions = await tx
@@ -266,20 +298,17 @@ router.post('/seed/playbook-lifecycle', async (req, res) => {
         })
         .returning();
 
-      const graph = {
-        nodes: [{ id: 'seeded', stepType: 'notify', config: { title: 'Seeded lifecycle' } }],
-        edges: [],
-      };
-      if (published) {
-        await tx.insert(playbookDefinitionVersions).values({
+      const now = new Date().toISOString();
+      const [publishedVersion] = published
+        ? await tx.insert(playbookDefinitionVersions).values({
           definitionId: definition.id,
           versionNumber: 1,
           graph,
           status: 'published',
           publishedBy: authorId,
-          publishedAt: new Date().toISOString(),
-        });
-      }
+          publishedAt: now,
+        }).returning()
+        : [];
       const [draft] = await tx
         .insert(playbookDefinitionVersions)
         .values({
@@ -290,7 +319,39 @@ router.post('/seed/playbook-lifecycle', async (req, res) => {
         })
         .returning();
 
-      return { definition, draft };
+      const seededTriggers = triggers.length
+        ? await tx.insert(playbookTriggerSubscriptions).values(triggers.map((trigger) => ({
+          project,
+          definitionId: definition.id,
+          name: trigger.name,
+          kind: 'apex_event',
+          eventType: trigger.eventType,
+          initiatorUserId: authorId,
+          createdBy: authorId,
+          concurrencyPolicy: 'allow',
+          dedupeKeyTemplate: '{event.type}:{event.entityId}',
+        }))).returning({ id: playbookTriggerSubscriptions.id, name: playbookTriggerSubscriptions.name })
+        : [];
+
+      if (!pastRun) return { definition, draft, triggers: seededTriggers, run: null };
+      const [run] = await tx.insert(playbookRuns).values({
+        project,
+        definitionVersionId: publishedVersion.id,
+        initiatorUserId: authorId,
+        status: pastRun.status,
+        stepCount: pastRun.steps.length,
+        completedAt: now,
+      }).returning({ id: playbookRuns.id });
+      await tx.insert(playbookStepRuns).values(pastRun.steps.map((step) => ({
+        runId: run.id,
+        stepId: step.stepId,
+        stepType: step.stepType,
+        status: step.status,
+        outputInline: step.output,
+        startedAt: now,
+        completedAt: now,
+      })));
+      return { definition, draft, triggers: seededTriggers, run };
     });
 
     // Playbook role grants are ignored; only platform admins get access (see rbacService).
