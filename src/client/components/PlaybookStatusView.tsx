@@ -9,25 +9,36 @@
  * The expanded detail adds only Phase 1's cancel/retry controls. The status projection remains the
  * source of truth; action mutations invalidate and re-read it rather than editing cached rows.
  */
-import React from 'react';
+import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { PlaybookRunList } from './PlaybookRunList';
 import { usePlaybookRuns } from '../hooks/usePlaybookRuns';
+import type { PlaybookRunFilter } from '../../shared/types/playbook';
 import styles from './PlaybookStatusView.module.css';
 
 interface PlaybookStatusViewProps {
   selectedProject: string;
 }
 
+type RunsScope = 'my' | 'everyone';
+
 export const PlaybookStatusView: React.FC<PlaybookStatusViewProps> = ({ selectedProject }) => {
-  const assignedFilter = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).get('filter') === 'assigned-to-me'
+  const [scope, setScope] = useState<RunsScope>('my');
+  const [searchParams] = useSearchParams();
+  const assignedFilter = searchParams.get('filter') === 'assigned-to-me'
     ? 'assigned-to-me' as const
     : undefined;
+
+  const listFilter: PlaybookRunFilter | undefined = assignedFilter
+    ?? (scope === 'my' ? 'initiated-by-me' : undefined);
+
   const { data, isPending, isError, error, refetch } = usePlaybookRuns(
     selectedProject,
-    assignedFilter,
+    listFilter,
   );
+
+  const initiatorDisplayMode = assignedFilter || scope === 'everyone' ? 'name' : 'you';
 
   return (
     <div className={styles.view} {...{ 'data-testid': 'playbook-status-view' }}>
@@ -39,11 +50,40 @@ export const PlaybookStatusView: React.FC<PlaybookStatusViewProps> = ({ selected
         <p className={styles.hint}>
           {assignedFilter
             ? `Pending Playbook gates assigned to you in ${selectedProject}.`
-            : `Live step status for ${selectedProject}, read from Apex's own tables.`}
+            : scope === 'my'
+              ? `Your Playbook runs in ${selectedProject}, newest first.`
+              : `All Playbook runs in ${selectedProject}, newest first.`}
         </p>
         {assignedFilter ? (
           <a href="/playbooks?view=runs" data-testid="playbook-clear-assigned-filter">Show all runs</a>
-        ) : null}
+        ) : (
+          <div
+            className={styles.scopeSwitch}
+            role="tablist"
+            aria-label="Playbook runs scope"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'my'}
+              className={scope === 'my' ? styles.scopeOptionActive : styles.scopeOption}
+              onClick={() => setScope('my')}
+              data-testid="playbook-runs-scope-my"
+            >
+              My runs
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'everyone'}
+              className={scope === 'everyone' ? styles.scopeOptionActive : styles.scopeOption}
+              onClick={() => setScope('everyone')}
+              data-testid="playbook-runs-scope-everyone"
+            >
+              Everyone
+            </button>
+          </div>
+        )}
       </header>
 
       {isPending ? (
@@ -64,7 +104,11 @@ export const PlaybookStatusView: React.FC<PlaybookStatusViewProps> = ({ selected
         </div>
       ) : data && data.runs.length > 0 ? (
         <>
-          <PlaybookRunList runs={data.runs} project={selectedProject} />
+          <PlaybookRunList
+            runs={data.runs}
+            project={selectedProject}
+            initiatorDisplayMode={initiatorDisplayMode}
+          />
 
           {/*
             * Shown only when rows are actually hidden. The PRD's data-volume requirement is that

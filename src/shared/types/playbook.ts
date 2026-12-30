@@ -425,6 +425,8 @@ export interface PlaybookRunSummary {
   versionNumber: number;
   status: PlaybookRunStatus;
   initiatorUserId: string;
+  /** Resolved from app_users on list responses; null when the row is missing. */
+  initiatorName?: string | null;
   startedAt: string;
   completedAt: string | null;
 }
@@ -834,7 +836,8 @@ export interface PlaybookGateDetail {
   canDecide: boolean;
 }
 
-export type PlaybookRunFilter = 'assigned-to-me';
+/** Omitting filter on the API requests the project-wide list (Everyone). */
+export type PlaybookRunFilter = 'assigned-to-me' | 'initiated-by-me';
 
 export const playbookAssignedToMeHref = (runId?: string): string =>
   `/playbooks?filter=assigned-to-me${runId ? `&run=${encodeURIComponent(runId)}` : ''}`;

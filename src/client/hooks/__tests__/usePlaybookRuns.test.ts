@@ -6,7 +6,10 @@
  * its assertions on TanStack Query's scheduler instead, while leaving the decision itself covered
  * only by implication.
  */
-import { hasLiveStep, isRunLive } from '../usePlaybookRuns';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import React from 'react';
+import { hasLiveStep, isRunLive, usePlaybookRuns } from '../usePlaybookRuns';
 import {
   PLAYBOOK_RUN_STATUSES,
   PLAYBOOK_STEP_RUN_STATUSES,
@@ -56,6 +59,68 @@ function run(
     suspension: null,
   };
 }
+
+function wrapper(client: QueryClient) {
+  return function Wrapper({ children }: { children: React.ReactNode }) {
+    return React.createElement(QueryClientProvider, { client }, children);
+  };
+}
+
+describe('usePlaybookRuns — list filter URL (#360)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('requests filter=initiated-by-me when that filter is passed', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ runs: [], total: 0 }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(() => usePlaybookRuns('Apex', 'initiated-by-me'), { wrapper: wrapper(client) });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const calls = fetchMock.mock.calls as unknown as Array<[string]>;
+    expect(calls[0][0]).toContain('filter=initiated-by-me');
+  });
+
+  it('omits filter from the URL when no filter is passed', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ runs: [], total: 0 }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderHook(() => usePlaybookRuns('Apex'), { wrapper: wrapper(client) });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const calls = fetchMock.mock.calls as unknown as Array<[string]>;
+    expect(calls[0][0]).not.toContain('filter=');
+  });
+
+  it('uses distinct query keys for initiated-by-me and everyone', () => {
+    const client = new QueryClient();
+    const keyMy = ['playbook-runs', 'Apex', 'initiated-by-me'] as const;
+    const keyAll = ['playbook-runs', 'Apex', 'everyone'] as const;
+
+    const findKey = (key: readonly string[]) =>
+      client.getQueryCache().find({ queryKey: [...key] });
+
+    expect(findKey(keyMy)).toBeUndefined();
+    expect(findKey(keyAll)).toBeUndefined();
+
+    renderHook(() => usePlaybookRuns('Apex', 'initiated-by-me'), { wrapper: wrapper(client) });
+    renderHook(() => usePlaybookRuns('Apex'), { wrapper: wrapper(client) });
+
+    expect(findKey(keyMy)).toBeDefined();
+    expect(findKey(keyAll)).toBeDefined();
+  });
+});
 
 describe('isRunLive', () => {
   it('treats running and suspended as live', () => {
