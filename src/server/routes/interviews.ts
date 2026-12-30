@@ -195,12 +195,6 @@ import {
 import { isFeatureEnabled, isProjectRepositoryCheckoutReadinessEnabled } from '../services/featureFlagService';
 import { writeThreadFolderFile } from '../services/threadFolder';
 import {
-  DesignDocValidationPlaybookConfigurationError,
-  DesignDocValidationPlaybookForbiddenError,
-  DesignDocValidationPlaybookNotFoundError,
-  startDesignDocValidationPlaybook,
-} from '../services/designDocValidationPlaybookService';
-import {
   assertResolvedProjectRepositoryReady,
   ProjectRepositoryNotReady,
 } from '../services/projectRepositoryReadinessService';
@@ -2698,46 +2692,6 @@ router.post('/design-docs/:id/validation-thread', requirePermission('interviews:
     next(err);
   }
 });
-
-router.post(
-  '/design-docs/:id/validation-playbook',
-  requirePermission('playbooks:run'),
-  async (req, res, next) => {
-    try {
-      const callerUserId = getUserId(req);
-      const project = typeof req.body?.project === 'string' ? req.body.project : '';
-      if (!callerUserId) {
-        res.status(401).json({ error: 'Unauthorized' });
-        return;
-      }
-      if (!project.trim()) {
-        res.status(400).json({ error: 'project is required' });
-        return;
-      }
-
-      const result = await startDesignDocValidationPlaybook({
-        designDocId: req.params.id,
-        project,
-        callerUserId,
-      });
-      res.status(result.outcome === 'started' ? 201 : 200).json(result);
-    } catch (err) {
-      if (err instanceof DesignDocValidationPlaybookForbiddenError) {
-        res.status(403).json({ error: err.message });
-        return;
-      }
-      if (err instanceof DesignDocValidationPlaybookNotFoundError) {
-        res.status(404).json({ error: err.message });
-        return;
-      }
-      if (err instanceof DesignDocValidationPlaybookConfigurationError) {
-        res.status(409).json({ error: err.message });
-        return;
-      }
-      next(err);
-    }
-  },
-);
 
 // GET /design-docs/:id/validation — get validation state
 router.get('/design-docs/:id/validation', requirePermission('interviews:view'), async (req, res, next) => {
