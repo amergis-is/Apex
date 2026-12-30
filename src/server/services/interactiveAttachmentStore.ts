@@ -7,12 +7,13 @@ import {
   type ImmutableInteractiveAttachmentRef,
 } from '../../shared/types/durableInteractiveTurn';
 import {
+  chatAttachmentContentType,
+  chatAttachmentKind,
+} from '../../shared/utils/chatAttachmentFiles';
+import {
   artifactContainerName,
   resolveArtifactContainerClient,
 } from './aiRunV2/artifactContainer';
-
-const DOCX_CONTENT_TYPE =
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 export class InteractiveAttachmentError extends Error {
   constructor(
@@ -41,19 +42,6 @@ function sanitizeAttachmentName(name: string): string {
   const baseName = path.basename(name || fallback);
   const sanitized = baseName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
   return sanitized || fallback;
-}
-
-function normalizedContentType(contentType: string): string {
-  return contentType.split(';', 1)[0].trim().toLowerCase();
-}
-
-function isSupportedContentType(contentType: string): boolean {
-  const normalized = normalizedContentType(contentType);
-  return (
-    normalized.startsWith('text/') ||
-    normalized.startsWith('image/') ||
-    normalized === DOCX_CONTENT_TYPE
-  );
 }
 
 function decodeBase64(value: string): Buffer {
@@ -151,12 +139,14 @@ export function createInteractiveAttachmentStore(options?: {
           400,
         );
       }
-      if (!isSupportedContentType(input.attachment.type)) {
+      const { name, type } = input.attachment;
+      if (chatAttachmentKind(name, type) === null) {
         throw new InteractiveAttachmentError(
           'INTERACTIVE_V2_ATTACHMENT_UNSUPPORTED',
           415,
         );
       }
+      const contentType = chatAttachmentContentType(name, type);
 
       const bytes = attachmentBytes(input.attachment);
       const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -173,7 +163,7 @@ export function createInteractiveAttachmentStore(options?: {
         await blockBlob.uploadData(bytes, {
           conditions: { ifNoneMatch: '*' },
           blobHTTPHeaders: {
-            blobContentType: input.attachment.type,
+            blobContentType: contentType,
           },
           metadata: {
             sha256,
@@ -195,8 +185,8 @@ export function createInteractiveAttachmentStore(options?: {
 
       return {
         attachmentId: input.attachment.id,
-        name: input.attachment.name,
-        contentType: input.attachment.type,
+        name,
+        contentType,
         sizeBytes: bytes.byteLength,
         sha256,
         blobRef: {
@@ -207,7 +197,7 @@ export function createInteractiveAttachmentStore(options?: {
           '.ai-pilot',
           'attachments',
           input.turnId,
-          `${String(attachmentIndex + 1).padStart(2, '0')}-${sanitizeAttachmentName(input.attachment.name)}`,
+          `${String(attachmentIndex + 1).padStart(2, '0')}-${sanitizeAttachmentName(name)}`,
         ),
       };
     },

@@ -3907,11 +3907,17 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
   agentRunId: text('agent_run_id').references(() => agentRuns.id, { onDelete: 'set null' }),
   resumeToken: text('resume_token'),
   inputInline: jsonb('input_inline').$type<Record<string, unknown>>(),
+  githubIssueReceipts: jsonb('github_issue_receipts').$type<{
+    fingerprint: string;
+    items: Record<string, { marker: string; since: string; number?: number }>;
+  }>(),
   gatePoolKey: text('gate_pool_key').$type<ReviewerDocumentType>(),
   gateApprovalMode: text('gate_approval_mode').$type<ApprovalMode>(),
   outputInline: jsonb('output_inline').$type<Record<string, unknown>>(),
   outputBlobRef: jsonb('output_blob_ref').$type<PlaybookStepBlobRef>(),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }),
+  // Attempts Apex made by itself after a temporary problem. A person's Retry sets it back to zero.
+  automaticRetryCount: integer('automatic_retry_count').notNull().default(0),
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'string' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),

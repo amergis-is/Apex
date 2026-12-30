@@ -1,4 +1,5 @@
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
+import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 
 export type CloudRunToolStatus = NonNullable<CloudAgentActivityEvent['status']>;
 
@@ -13,7 +14,7 @@ export type CloudRunActivityRow =
   | { type: 'tools'; id: string; tools: CloudRunToolCall[] };
 
 /** Tool event ids end with the call status, so every update for one call shares the prefix. */
-function toolCallKey(event: CloudAgentActivityEvent): string {
+export function toolCallKey(event: CloudAgentActivityEvent): string {
   const cut = event.id.lastIndexOf(':');
   return cut > 0 ? event.id.slice(0, cut) : event.id;
 }
@@ -39,7 +40,7 @@ export function toCloudRunActivityRows(
       if (status !== 'running') known.status = status;
       continue;
     }
-    const call: CloudRunToolCall = { key, name: event.title || 'Tool', status };
+    const call: CloudRunToolCall = { key, name: toolLogTitle(event.title), status };
     callsByKey.set(key, call);
     const last = rows[rows.length - 1];
     if (last?.type === 'tools') {

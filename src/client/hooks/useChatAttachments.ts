@@ -1,5 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { ChatAttachment } from '../../shared/types/chat';
+import {
+  chatAttachmentContentType,
+  chatAttachmentKind,
+  unsupportedAttachmentMessage,
+} from '../../shared/utils/chatAttachmentFiles';
 
 export const MAX_CHAT_ATTACHMENTS = 5;
 export const MAX_CHAT_ATTACHMENT_BYTES = 1024 * 1024;
@@ -16,6 +21,35 @@ export function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readFile<T extends string | ArrayBuffer>(
+  start: (reader: FileReader) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as T);
+    reader.onerror = () => reject(reader.error);
+    start(reader);
+  });
+}
+
+async function readBase64(file: File): Promise<string> {
+  const dataUrl = await readFile<string>((reader) => reader.readAsDataURL(file));
+  return dataUrl.split(',')[1] ?? '';
+}
+
+/** Excel on Windows saves "CSV" in the Windows character set and "Unicode Text" as UTF-16. */
+async function readText(file: File): Promise<string> {
+  const bytes = new Uint8Array(
+    await readFile<ArrayBuffer>((reader) => reader.readAsArrayBuffer(file)),
+  );
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
 }
 
 export function useChatAttachments() {
@@ -45,6 +79,13 @@ export function useChatAttachments() {
       : null;
 
     for (const file of selectedFiles) {
+      const type = file.type || 'text/plain';
+      const kind = chatAttachmentKind(file.name, type);
+      if (kind === null) {
+        error = unsupportedAttachmentMessage(file.name);
+        continue;
+      }
+
       if (file.size > MAX_CHAT_ATTACHMENT_BYTES) {
         error = `${file.name} is larger than ${formatAttachmentSize(MAX_CHAT_ATTACHMENT_BYTES)}.`;
         continue;
@@ -55,36 +96,29 @@ export function useChatAttachments() {
         continue;
       }
 
-      const isImage = file.type.startsWith('image/');
-      const isBinary = isImage || file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        || file.name.toLowerCase().endsWith('.docx');
       let content: string;
-      let encoding: 'base64' | undefined;
-
-      if (isBinary) {
-        content = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const dataUrl = reader.result as string;
-            resolve(dataUrl.split(',')[1]);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-        encoding = 'base64';
-      } else {
-        content = await file.text();
+      try {
+        content = kind === 'text' ? await readText(file) : await readBase64(file);
+      } catch {
+        error = `${file.name} could not be opened. Close it in other programs and try again.`;
+        continue;
+      }
+      // Decoding can change the length of a text file, and the server checks the size it receives.
+      const size = kind === 'text' ? new TextEncoder().encode(content).length : file.size;
+      if (size > MAX_CHAT_ATTACHMENT_BYTES) {
+        error = `${file.name} is larger than ${formatAttachmentSize(MAX_CHAT_ATTACHMENT_BYTES)}.`;
+        continue;
       }
 
       nextAttachments.push({
         id: makeAttachmentId(),
         name: file.name,
-        type: file.type || 'text/plain',
-        size: file.size,
+        type: chatAttachmentContentType(file.name, type),
+        size,
         content,
-        encoding,
+        encoding: kind === 'text' ? undefined : 'base64',
       });
-      nextTotalBytes += file.size;
+      nextTotalBytes += size;
     }
 
     if (nextAttachments.length > 0) {

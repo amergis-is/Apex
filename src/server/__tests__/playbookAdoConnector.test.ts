@@ -352,7 +352,7 @@ describe('Azure DevOps read operations', () => {
         { op: 'add', path: '/fields/System.State', value: 'Resolved' },
         { op: 'add', path: '/fields/Custom.Risk', value: 3 },
       ]);
-      expect(result).toEqual({ id: 12, rev: 4 });
+      expect(result).toEqual({ id: 12, rev: 4, url: `${ORG}/MaxView/_workitems/edit/12` });
     });
 
     it.each([
@@ -378,7 +378,7 @@ describe('Azure DevOps read operations', () => {
       }));
 
       expect(addWorkItemComment).toHaveBeenCalledWith(12, 'Shipped in 2026.17.0');
-      expect(result).toEqual({ commentId: 77, workItemId: 12 });
+      expect(result).toEqual({ commentId: 77, workItemId: 12, url: `${ORG}/MaxView/_workitems/edit/12` });
     });
 
     it('creates a pull request between two branches the playbook names', async () => {

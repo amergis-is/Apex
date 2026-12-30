@@ -81,6 +81,7 @@ import {
 } from '../services/playbookSkillDraftService';
 import type { SkillBundleCompanion } from '../services/playbookSkillBundle';
 import { saveRequestAdoRefreshToken } from '../services/adoStoredUserToken';
+import { validateHarnessAttachments } from '../services/chatHarness/toolGrantResolver';
 import { getPlaybookStepActivity } from '../services/playbookStepActivityService';
 import {
   PlaybookRecommendationError,
@@ -145,6 +146,7 @@ import {
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
+import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
   PlaybookRunActionConflictError,
   PlaybookRunActionForbiddenError,
@@ -954,7 +956,7 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const project = resolveRequestProject(req);
     const cloudAgentGap = project
-      ? await cloudAgentPlaybookSetupGap(project).catch(() => CLOUD_AGENT_SETUP_REASON)
+      ? await cloudAgentPlaybookSetupGap(project, 'palette').catch(() => CLOUD_AGENT_SETUP_REASON)
       : null;
     const paletteItems = listPlaybookStepPaletteItems();
     res.json({
@@ -1546,6 +1548,20 @@ router.get(
   },
 );
 
+/** The notes that steps recorded, read again from the system they describe, such as CI. */
+router.get(
+  '/runs/:runId/status-notes',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const notes = await getPlaybookRunStatusNotes(resolveRequestProject(req)!, req.params.runId);
+    if (!notes) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(notes);
+  },
+);
+
 router.get(
   '/runs/:runId',
   requirePermission('playbooks:view'),
@@ -1605,10 +1621,16 @@ router.get(
   '/runs/:runId/steps/:stepRunId/activity',
   requirePermission('playbooks:view'),
   async (req: Request, res: Response): Promise<void> => {
+    const viewerUserId = getUserId(req);
+    if (!viewerUserId) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
     const activity = await getPlaybookStepActivity({
       project: resolveRequestProject(req)!,
       runId: req.params.runId,
       stepRunId: req.params.stepRunId,
+      viewerUserId,
     });
     if (!activity) {
       res.status(404).json({ error: 'No such Playbook step in this project.' });
@@ -1857,7 +1879,7 @@ router.post(
   requirePermission('playbooks:run'),
   async (req: Request, res: Response): Promise<void> => {
     const userId = getUserId(req);
-    const message = (req.body ?? {}).message;
+    const { message, attachments, model } = (req.body ?? {}) as Record<string, unknown>;
     if (!userId) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
@@ -1866,12 +1888,24 @@ router.post(
       res.status(400).json({ error: 'message is required' });
       return;
     }
+    if (model !== undefined && typeof model !== 'string') {
+      res.status(400).json({ error: 'model must be text' });
+      return;
+    }
+    const files = validateHarnessAttachments(attachments);
+    if (!files.ok) {
+      res.status(files.statusCode).json({ error: files.message });
+      return;
+    }
     try {
       await sendInteractiveTurn({
+        project: resolveRequestProject(req)!,
         runId: req.params.runId,
         stepRunId: req.params.stepRunId,
         userId,
         message,
+        attachments: files.attachments,
+        ...(model !== undefined ? { model } : {}),
       });
       res.status(202).json({ ok: true });
     } catch (error) {
@@ -1890,7 +1924,7 @@ router.post(
   async (req: Request, res: Response): Promise<void> => {
     const userId = getUserId(req);
     const decision = (req.body ?? {}).decision;
-    const feedback = (req.body ?? {}).feedback;
+    const { feedback, attachments, model } = (req.body ?? {}) as Record<string, unknown>;
     if (!userId) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
@@ -1903,13 +1937,25 @@ router.post(
       res.status(400).json({ error: 'feedback must be text' });
       return;
     }
+    if (model !== undefined && typeof model !== 'string') {
+      res.status(400).json({ error: 'model must be text' });
+      return;
+    }
+    const files = validateHarnessAttachments(attachments);
+    if (!files.ok) {
+      res.status(files.statusCode).json({ error: files.message });
+      return;
+    }
     try {
       const result = await decideInteractiveProposal({
+        project: resolveRequestProject(req)!,
         runId: req.params.runId,
         stepRunId: req.params.stepRunId,
         userId,
         decision,
         ...(typeof feedback === 'string' ? { feedback } : {}),
+        ...(files.attachments.length > 0 ? { attachments: files.attachments } : {}),
+        ...(model !== undefined ? { model } : {}),
       });
       if (result.outcome === 'recorded' && result.stepId && decision === 'approved') {
         await advanceRun(req.params.runId, result.stepId);

@@ -1,0 +1,265 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent-color) 45%, var(--border-color));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-primary));
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon {
+  flex: none;
+  color: var(--accent-color);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.toggle:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+/* A share of the workspace height, so the conversation keeps its place above the card. */
+.body {
+  min-height: 0;
+  max-height: clamp(10rem, 42cqh, 36rem);
+  overflow: auto;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0.4em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.body h1 {
+  font-size: 1.15rem;
+}
+
+.body h2 {
+  font-size: 1.05rem;
+}
+
+.body h3 {
+  font-size: 0.95rem;
+}
+
+.body :is(h4, h5, h6) {
+  font-size: 0.875rem;
+}
+
+.body > :first-child,
+.body > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.plain {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.diff {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+}
+
+.diffLine {
+  display: block;
+  padding: 0 8px;
+}
+
+.diffLine[data-kind='added'] {
+  background: color-mix(in srgb, var(--success-color) 14%, transparent);
+}
+
+.diffLine[data-kind='removed'] {
+  background: color-mix(in srgb, var(--error-color) 12%, transparent);
+  text-decoration: line-through;
+}
+
+.diffLine[data-kind='gap'] {
+  color: var(--text-muted);
+}
+
+.error {
+  margin: 0;
+  color: var(--error-color);
+  font-size: 0.82rem;
+}
+
+/* Stays in view when a short pane makes the whole card scroll. */
+.footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-primary));
+}
+
+.approve,
+.reject {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.approve {
+  border: 1px solid var(--accent-color);
+  background: var(--accent-color);
+  color: var(--on-accent);
+  box-shadow: var(--glow-accent);
+}
+
+.approve:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.reject {
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.reject:hover:not(:disabled) {
+  border-color: var(--accent-color);
+}
+
+.approve:disabled,
+.reject:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toggle:focus-visible,
+.approve:focus-visible,
+.reject:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(64rem, 100%);
+  height: 100%;
+  padding: 16px 20px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-primary);
+  box-shadow: var(--shadow-md);
+}
+
+.fullBody {
+  flex: 1;
+  max-height: none;
+  font-size: 0.9375rem;
+}
+
+.fullBody:focus-visible,
+.feedback:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+
+.reading {
+  max-width: 52rem;
+  margin: 0 auto;
+}
+
+.reading > :first-child > :first-child {
+  margin-top: 0;
+}
+
+.fullFooter {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.feedback {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  resize: vertical;
+}
+
+.hint {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .approve,
+  .reject {
+    transition: none;
+  }
+}

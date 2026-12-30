@@ -10,10 +10,15 @@ import type { ChatMessage } from '../../shared/types/chat';
 import type {
   PlaybookStepActivity,
   PlaybookStepActivityEntry,
+  PlaybookStepRun,
 } from '../../shared/types/playbook';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
+import { hidesProposalJson } from '../../shared/utils/playbookProposalText';
 import { getThread } from './chatAgentService';
+import { HEARTBEAT_STATUS_DETAIL } from './cursorExecutionCore';
+import { getDisplayNamesByIds } from './diagramRepository';
 import { getRun } from './playbookRunProjectionService';
+import { interactiveChatSettings } from './playbookSteps/agentTaskChat';
 import { threadConversation } from './playbookSteps/agentTaskConversation';
 
 const MAX_ENTRIES = 300;
@@ -29,7 +34,7 @@ function clip(text: string, max = MAX_DETAIL_CHARS): string {
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
 }
 
-/** Joins two streamed chunks without losing or doubling the space between them. */
+/** Joins two chunks that arrived without their edge spaces, without losing or doubling the space between them. */
 export function joinStreamText(previous: string, next: string): string {
   if (!previous) return next;
   if (/\s$/.test(previous) || /^\s/.test(next) || /^[.,;:!?)\]}'"]/.test(next)) return previous + next;
@@ -39,12 +44,24 @@ export function joinStreamText(previous: string, next: string): string {
 /** The argument a reader cares about for a tool call: a path, a command, or a query. */
 function toolDetail(input: Record<string, unknown> | undefined): string | undefined {
   if (!input) return undefined;
+  // A connected tool carries its own name and arguments one level down.
+  if (typeof input.toolName === 'string' || typeof input.providerIdentifier === 'string') {
+    return toolDetail(input.args && typeof input.args === 'object' ? input.args as Record<string, unknown> : undefined);
+  }
+  if (Object.keys(input).every((key) => key === 'keys' || key === 'type')) return undefined;
   for (const key of ['path', 'target_file', 'file', 'command', 'query', 'pattern', 'url', 'glob_pattern', 'target']) {
     const value = input[key];
     if (typeof value === 'string' && value.trim()) return clip(value);
   }
   const json = JSON.stringify(input);
   return json === '{}' ? undefined : clip(json);
+}
+
+/** `mcp:<name>` for a connected tool, which is how the log and the chat name one. */
+function toolTitle(name: unknown, input: Record<string, unknown> | undefined): string {
+  const nested = input?.toolName;
+  if (typeof nested === 'string' && nested) return `mcp:${nested}`;
+  return typeof name === 'string' && name ? name : 'Tool';
 }
 
 /** Progress the document worker stored while the agent ran. The chat thread is empty for that lane. */
@@ -54,6 +71,8 @@ export function runEventActivityEntries(
   const entries: PlaybookStepActivityEntry[] = [];
   // Raw text of each reply or thinking entry, joined across consecutive chunks before clipping.
   const streamed = new Map<PlaybookStepActivityEntry, string>();
+  // A tool call reports its start and its end. Both belong to one line.
+  const toolCalls = new Map<string, PlaybookStepActivityEntry>();
   for (const row of rows) {
     const event = row.event && typeof row.event === 'object'
       ? row.event as Record<string, unknown>
@@ -65,14 +84,22 @@ export function runEventActivityEntries(
         : event.args && typeof event.args === 'object'
           ? event.args as Record<string, unknown>
           : undefined;
-      const keysOnly = input && Object.keys(input).every((key) => key === 'keys');
-      entries.push({
+      const callId = type === 'tool_status' && typeof event.callId === 'string' ? event.callId : '';
+      const detail = toolDetail(input);
+      const started = callId ? toolCalls.get(callId) : undefined;
+      if (started) {
+        started.detail ??= detail;
+        continue;
+      }
+      const entry: PlaybookStepActivityEntry = {
         id: row.eventId,
         kind: 'tool',
-        title: typeof event.toolName === 'string' && event.toolName ? event.toolName : 'Tool',
-        detail: (keysOnly ? undefined : toolDetail(input)) ?? (row.detail ? clip(row.detail) : undefined),
+        title: toolTitle(event.toolName, input),
+        detail,
         at: row.at,
-      });
+      };
+      if (callId) toolCalls.set(callId, entry);
+      entries.push(entry);
       continue;
     }
     if (type === 'thinking' || type === 'token') {
@@ -81,8 +108,9 @@ export function runEventActivityEntries(
       const kind = type === 'thinking' ? 'thinking' : 'message';
       const previous = entries[entries.length - 1];
       if (previous && previous.kind === kind && streamed.has(previous)) {
-        // Token rows are exact slices of the reply; thinking chunks may arrive without their spaces.
-        streamed.set(previous, kind === 'message' ? streamed.get(previous)! + text : joinStreamText(streamed.get(previous)!, text));
+        // Token rows and numbered thinking rows are exact slices. Older thinking rows lost their spaces.
+        const exact = kind === 'message' || event.seq !== undefined;
+        streamed.set(previous, exact ? streamed.get(previous)! + text : joinStreamText(streamed.get(previous)!, text));
         continue;
       }
       if (!text.trim()) continue;
@@ -104,6 +132,7 @@ export function runEventActivityEntries(
     }
     if (row.detail?.trim()) {
       const title = clip(row.detail);
+      if (title === HEARTBEAT_STATUS_DETAIL) continue;
       const previous = entries[entries.length - 1];
       if (previous?.title === title) continue;
       entries.push({ id: row.eventId, kind: 'status', title, at: row.at });
@@ -113,7 +142,13 @@ export function runEventActivityEntries(
     const detail = clip(text, MAX_STREAM_CHARS);
     if (detail) entry.detail = detail;
   }
-  return entries.filter((entry) => !streamed.has(entry) || entry.detail).slice(-MAX_ENTRIES);
+  // Runs from before this change stored the start of the reply again as a status line.
+  const replies = [...streamed.values()].map((text) => text.trim());
+  const repeatsReply = (entry: PlaybookStepActivityEntry): boolean =>
+    entry.kind === 'status' && entry.title.length > 80 && replies.some((text) => text.startsWith(entry.title));
+  return entries
+    .filter((entry) => (!streamed.has(entry) || entry.detail) && !repeatsReply(entry))
+    .slice(-MAX_ENTRIES);
 }
 
 export function threadActivityEntries(messages: readonly ChatMessage[]): PlaybookStepActivityEntry[] {
@@ -188,10 +223,20 @@ async function turnRunIdsOnThread(threadId: string): Promise<string[]> {
   return rows.map((row) => row.id).reverse();
 }
 
+/** The chat thread of a finished chat step. Completion replaces the draft, but the thread stays. */
+function finishedChatThreadId(step: PlaybookStepRun): string | null {
+  const chatted = step.stepType === 'interactive-agent'
+    || Boolean(step.inputInline?.handoffToGate || step.inputInline?.reviewByInitiator);
+  if (!chatted) return null;
+  const saved = step.outputInline?.threadId;
+  return (typeof saved === 'string' && saved) || step.resumeToken || null;
+}
+
 export async function getPlaybookStepActivity(input: {
   project: string;
   runId: string;
   stepRunId: string;
+  viewerUserId: string;
 }): Promise<PlaybookStepActivity | null> {
   const run = await getRun(input.project, input.runId);
   const step = run?.steps.find((candidate) => candidate.id === input.stepRunId);
@@ -207,13 +252,26 @@ export async function getPlaybookStepActivity(input: {
 
   // An interactive Agent task keeps one thread across turns and clears agentRunId between them,
   // so its chat and its log come from the thread and from every turn that ran on it.
-  const chatThreadId = isInteractiveTaskDraft(step.outputInline) ? step.outputInline.threadId : null;
-  if (chatThreadId) {
-    activity.threadId = chatThreadId;
+  const draft = isInteractiveTaskDraft(step.outputInline) ? step.outputInline : null;
+  const chatThreadId = draft?.threadId ?? finishedChatThreadId(step);
+  if (chatThreadId) activity.threadId = chatThreadId;
+  if (draft) {
+    const [settings, names] = await Promise.all([
+      interactiveChatSettings({
+        project: input.project,
+        stepInput: step.inputInline,
+        assigneeUserId: draft.assigneeUserId,
+        viewerUserId: input.viewerUserId,
+      }),
+      getDisplayNamesByIds([draft.assigneeUserId]),
+    ]);
+    activity.chat = { ...settings, assigneeName: names.get(draft.assigneeUserId) ?? null };
   }
   const chatThread = chatThreadId ? await getThread(chatThreadId) : null;
   if (chatThreadId) {
-    activity.conversation = threadConversation(chatThread?.messages ?? []);
+    activity.conversation = threadConversation(chatThread?.messages ?? [], {
+      hideProposalJson: hidesProposalJson(step.outputInline?.kind ?? step.inputInline?.proposalKind),
+    });
   }
   const turnRunIds = chatThreadId ? await turnRunIdsOnThread(chatThreadId) : [];
   if (!step.agentRunId) {

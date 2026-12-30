@@ -1,9 +1,9 @@
 name: PR Tests & Dev Deploy
 
 on:
+  # Every pull request runs the tests, whatever its base branch. Only a pull request into main (or a
+  # manual run) reaches the Terraform and deploy jobs.
   pull_request:
-    branches:
-      - main
     # labeled/unlabeled so adding `quick-dev-deploy` stops this gate and
     # removing it re-runs the full PR policy suite.
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
@@ -63,7 +63,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
           HEAD_SHA: ${{ github.sha }}
           DIFF_MODE: branch
-          REQUIRE_UP_TO_DATE: 'true'
+          REQUIRE_UP_TO_DATE: ${{ (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && 'true' || 'false' }}
         run: bash scripts/ci/has-terraform-changes.sh
 
       - name: Detect migration file changes
@@ -314,6 +314,7 @@ jobs:
       ]
     if: >-
       always() && !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') &&
       needs.detect-changes.result == 'success' &&
       needs.detect-changes.outputs.terraform == 'true' &&
       needs.detect-changes.outputs.markdown_only != 'true' &&
@@ -364,6 +365,7 @@ jobs:
     # Pre-deploy local e2e gates temporarily removed (see comment above migrate-check).
     if: >-
       always() && !cancelled() &&
+      (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') &&
       needs.detect-changes.result == 'success' &&
       needs.detect-changes.outputs.markdown_only != 'true' &&
       needs.test.result == 'success' &&

@@ -1218,6 +1218,39 @@ describe('dapr-actor-v2 bootstrap + terminal remediation', () => {
       });
     });
 
+    it.each([
+      ['keeps the shell for an enforced policy with azure-cli', 'enforce', ['repository-read', 'azure-cli'], false],
+      ['blocks the shell for an enforced read-only policy', 'enforce', ['repository-read'], true],
+      ['blocks the shell when the policy is only observed', 'observe', ['repository-read', 'azure-cli'], true],
+    ])('playbook-step harness %s', async (_name, enforcement, capabilities, shellBlocked) => {
+      setupBootstrapAttempt({
+        ...durableSpec,
+        workflowClass: 'playbook-step',
+        playbookAgentPolicy: {
+          schemaVersion: 1,
+          resolverVersion: 1,
+          executionProfile: 'repository-read-only',
+          capabilities,
+          skill: { path: '.cursor/skills/test/SKILL.md', sha256: 'a'.repeat(64) },
+          mcpServers: [],
+          localAgent: { cwdMode: 'scratch', allowBuiltinWrites: false, customTools: 'native-read-only' },
+          enforcement,
+          resolvedAt: '2026-10-19T00:00:00.000Z',
+        },
+        harness: {
+          area: 'playbook-step',
+          version: 1,
+          toolAllowlist: ['read', 'grep', 'glob', 'ls', 'semSearch'],
+          customTools: [],
+          writeConfirmation: [],
+        },
+      });
+
+      const bootstrap = await getBootstrap('run-1', 'dispatch-current');
+      if (bootstrap.kind !== 'interactive-actor-v2') throw new Error('unexpected bootstrap kind');
+      expect((bootstrap.disallowedTools ?? []).includes('shell')).toBe(shellBlocked);
+    });
+
     it('VT-13 (TBI-008): frozen harness version mismatch throws AiRunIngestError and returns no bootstrap', async () => {
       setupBootstrapAttempt({
         ...durableSpec,
@@ -1558,6 +1591,37 @@ describe('TBI-012 DoD-0 / VT-12 / PBI-011 b/c: SDK 1.5.3 terminal & cancel_ack i
       }),
     });
   }
+
+  it('announces a final reply by its id when the reply is too long to send whole', async () => {
+    mockFindFirst.mockResolvedValue(
+      baseRow({
+        transportVersion: 'dapr-actor-v2',
+        lane: 'ai-runs-interactive',
+        status: 'running',
+        executionSnapshot: interactiveSnapshot,
+      }),
+    );
+    setupDaprActorV2Mocks('completed');
+    mockNotifyRunEvent.mockClear();
+    mockNotifyRunEvent.mockRejectedValueOnce(new Error('exceeds PostgreSQL NOTIFY payload limit'));
+
+    await ingest('project-1', 'run-1', {
+      dispatchMessageId: 'dispatch-current',
+      attemptId: 'attempt-1',
+      kind: 'terminal',
+      status: 'completed',
+      artifactsFlushed: true,
+      event: {
+        type: 'message',
+        message: { id: 'reply-1', role: 'agent', text: 'Long reply', ts: '2026-07-14T12:00:00.000Z' },
+      },
+    });
+
+    const calls = mockNotifyRunEvent.mock.calls;
+    expect(calls.map(([, options]) => options)).toEqual([{ persist: false }, { persist: true }]);
+    expect(calls[1][0].eventId).toBe(calls[0][0].eventId);
+    expect(calls[1][0]).toMatchObject({ type: 'message', phase: 'completion', status: 'completed' });
+  });
 
   it('VT-12 / PBI-011 b: terminal ingest with failureCategory rate_limited & retryAfterSeconds 30 emits SseErrorEvent with errorCode fatal', async () => {
     mockFindFirst.mockResolvedValue(

@@ -83,6 +83,8 @@ export interface AgentComposerProps {
   models?: AgentComposerModelOption[];
   modelsLoading?: boolean;
   onModelChange?: (modelId: string) => void;
+  /** When set, the model is shown but cannot be changed, and this text says why. */
+  modelLockedReason?: string;
   /** Mid-turn steer action shown beside Stop while running. */
   steer?: AgentComposerSteerProps;
   /** Summarize conversation action. */
@@ -239,6 +241,7 @@ const AgentModelPicker: React.FC<{
   modelTestId?: string;
   testIdPrefix?: string;
   onModelChange?: (modelId: string) => void;
+  lockedReason?: string;
 }> = ({
   model,
   models,
@@ -247,8 +250,10 @@ const AgentModelPicker: React.FC<{
   modelTestId,
   testIdPrefix,
   onModelChange,
+  lockedReason,
 }) => {
   const [open, setOpen] = useState(false);
+  const locked = Boolean(lockedReason);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -259,7 +264,10 @@ const AgentModelPicker: React.FC<{
       }
     };
     const handleEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      // Marks the key as used, so a panel around the chat does not close with the menu.
+      event.preventDefault();
+      setOpen(false);
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEscape);
@@ -290,12 +298,12 @@ const AgentModelPicker: React.FC<{
     <div ref={wrapRef} className={styles.modelPickerWrap}>
       <button
         type="button"
-        className={`${styles.modelTrigger} ${open ? styles.modelTriggerOpen : ''}`}
-        disabled={disabled}
+        className={`${styles.modelTrigger} ${open ? styles.modelTriggerOpen : ''} ${locked ? styles.modelTriggerLocked : ''}`}
+        disabled={disabled || locked}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`Selected model: ${currentOption.displayName}`}
-        title={currentMeta.subtitle}
+        aria-label={`Selected model: ${currentOption.displayName}${lockedReason ? `. ${lockedReason}` : ''}`}
+        title={lockedReason ?? currentMeta.subtitle}
         onClick={() => setOpen((prev) => !prev)}
         {...{ 'data-testid': triggerTestId }}
       >
@@ -303,8 +311,16 @@ const AgentModelPicker: React.FC<{
           <ModelGlyph family={currentMeta.family} />
         </span>
         <span className={styles.modelTriggerLabel}>{currentOption.displayName}</span>
-        <span className={styles.modelCaret} aria-hidden="true">{open ? '▴' : '▾'}</span>
+        {locked ? null : <span className={styles.modelCaret} aria-hidden="true">{open ? '▴' : '▾'}</span>}
       </button>
+      {lockedReason ? (
+        <span
+          className={styles.modelLockedReason}
+          {...{ 'data-testid': testId(testIdPrefix, 'model-locked') ?? 'agent-composer-model-locked' }}
+        >
+          {lockedReason}
+        </span>
+      ) : null}
 
       {/* Accessible native select kept synchronized for keyboard/screen-reader and test compatibility */}
       <select
@@ -315,7 +331,7 @@ const AgentModelPicker: React.FC<{
           onModelChange?.(event.target.value);
           setOpen(false);
         }}
-        disabled={disabled}
+        disabled={disabled || locked}
         aria-label="Model"
         {...(modelTestId ? { 'data-testid': modelTestId } : {})}
       >
@@ -413,6 +429,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
   models,
   modelsLoading = false,
   onModelChange,
+  modelLockedReason,
   steer,
   onSummarize,
   summarizeDisabled = false,
@@ -598,6 +615,7 @@ export const AgentComposer: React.FC<AgentComposerProps> = ({
                   modelTestId={modelTestId}
                   testIdPrefix={testIdPrefix}
                   onModelChange={onModelChange}
+                  lockedReason={modelLockedReason}
                 />
               )}
             </div>

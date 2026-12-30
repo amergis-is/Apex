@@ -335,6 +335,8 @@ export interface PlaybookStepRun {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Display names of the people named in this step's output, by user id. */
+  people?: Record<string, string>;
 }
 
 export type PlaybookStepActivityKind = 'prompt' | 'tool' | 'thinking' | 'message' | 'status' | 'error';
@@ -366,6 +368,22 @@ export interface PlaybookStepActivity {
   entries: PlaybookStepActivityEntry[];
   /** The chat between the assignee and the agent. Set only for an interactive Agent task. */
   conversation?: PlaybookStepChatMessage[];
+  /** What the composer may offer. Set only for an interactive Agent task. */
+  chat?: PlaybookStepChatSettings;
+}
+
+/** Composer settings for an interactive Agent task, resolved by the server for the current viewer. */
+export interface PlaybookStepChatSettings {
+  /** The model the next turn uses when the viewer does not pick one. */
+  model: string;
+  /** True when the Playbook author set the step's model, so the viewer cannot change it. */
+  modelLocked: boolean;
+  /** False when the step's turns run on a path that cannot carry files to the agent. */
+  attachmentsSupported: boolean;
+  /** True when the viewer is the step's assignee. Everyone else reads the chat. */
+  viewerCanSend: boolean;
+  /** Display name of the assignee, or null when it cannot be resolved. */
+  assigneeName: string | null;
 }
 
 /** One message in an interactive Agent task's chat, oldest first. */
@@ -434,10 +452,21 @@ export interface PlaybookSuspensionDetail {
  * criterion E4 drops every engine table and asserts this is still correct.
  */
 export interface PlaybookRunDetail extends PlaybookRunSummary {
+  /** Display name of the person who started the run, or null when it cannot be resolved. */
+  initiatorName?: string | null;
   steps: PlaybookStepRun[];
   /** The step the run is currently on: the parked one, or the first that has not finished. */
   currentStepId: string | null;
   suspension: PlaybookSuspensionDetail | null;
+}
+
+/** A step's status note, read again after the step recorded it. */
+export interface PlaybookRunStatusNote {
+  stepRunId: string;
+  text: string;
+  attention: boolean;
+  /** True while a later read can give a different answer. */
+  pending: boolean;
 }
 
 // ── Step types ────────────────────────────────────────────────────────────────
@@ -553,6 +582,13 @@ export interface CursorAgentStepConfig {
   skillPath?: string;
   /** Results the agent must choose from. The choice becomes the step's `outcome` for branches. */
   outcomes?: string[];
+  /** The results from `outcomes` that the run header marks as needing attention. */
+  attentionOutcomes?: string[];
+  /**
+   * Commit or branch the repository tools read, usually bound from an earlier step. Blank reads the
+   * project branch. Autonomous steps only.
+   */
+  repositoryRef?: string;
   prompt: string;
   model?: string;
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */
@@ -563,28 +599,50 @@ export interface CursorAgentStepConfig {
    */
   allowExternalWrites?: boolean;
   /**
-   * A definition may shorten the 60-minute ceiling of an autonomous task. A task whose Skill is
-   * interactive waits for a person, so it takes 1 hour to 14 days (7 days by default).
+   * A definition may shorten the 60-minute ceiling of an autonomous task. An interactive step
+   * waits for a person, so it takes 1 hour to 14 days (7 days by default).
    */
   deadlineMs?: number;
   /** Existing validation thread to enqueue onto instead of creating one. */
   threadId?: string;
-  /** Required when the Skill is interactive: the person who chats with the agent and approves. */
+  /** Immediate approval-gate node id. The initiator chats; only the gate asks for approval. */
+  handoffToGate?: string;
+  /** Optional typed proposal for an interactive step. */
+  proposalKind?: 'github-issues@1' | 'delivery-documents@1';
+  /** The run initiator chats, requests revisions, and approves the result in this step. */
+  reviewByInitiator?: boolean;
+  /** Required when an interactive step is not assigned to the run initiator. */
   assigneeUserId?: string;
   assigneeEmail?: string;
 }
 
-export interface CloudAgentStepConfig {
+interface CloudAgentStepOptions {
+  /** Overrides the project's default Cloud Agent model for this node. */
+  model?: string;
+  deadlineMs?: number;
+}
+
+export type CloudAgentStepConfig = CloudAgentStepOptions & ({
+  /** Existing graphs infer an Azure DevOps work item when no source is set. */
+  source?: undefined;
   workItemId?: number | string;
   workItemSource?: 'automatic' | 'manual';
   workItemType?: string;
   state?: string;
   tags?: string;
   prompt?: string;
-  /** Overrides the project's default Cloud Agent model for this node. */
-  model?: string;
-  deadlineMs?: number;
-}
+} | {
+  /** Always uses the project's default GitHub repository and cloud agent merge branch. */
+  source: 'github-issue';
+  issueNumber: number | string;
+  /** The issue read when the run started, if available. */
+  issueUrl?: string;
+  /** The approved specification and implementation plan, usually bound from earlier steps. */
+  prompt: string;
+  /** Reviewed Markdown files, bound from the spec and planning steps as JSON packages. */
+  specification?: string;
+  implementationPlan?: string;
+});
 
 export interface ApprovalGateStepConfig {
   /** Overrides the descriptor's 48-hour default for this step only. */

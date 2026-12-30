@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AssignedWorkItem,
   StartDevSessionResponse,
@@ -122,61 +122,98 @@ export function useCloudAgentContext(cloudAgentId: string | null, enabled: boole
   });
 }
 
+/** Waits between connection attempts. The last value repeats. */
+const ACTIVITY_RETRY_DELAYS_MS = [2_000, 3_000, 5_000, 10_000] as const;
+
+/** An agent can take over a minute to start, so earlier failures are not worth a message. */
+const ACTIVITY_FAILURES_BEFORE_NOTICE = 12;
+
+/**
+ * Follows a Cloud Agent run. While the run is live this keeps trying to connect: the server refuses
+ * the stream until the agent exists, and a browser never retries a refused EventSource by itself.
+ * A reconnect replays the run with the same event ids, so rows are not repeated.
+ */
 export function useCloudAgentActivityStream(
   sessionId: string | null,
   runId: string | null,
   enabled: boolean,
-  streamUrl?: string | null,
+  { live = true }: { live?: boolean } = {},
 ) {
   const [events, setEvents] = useState<CloudAgentActivityEvent[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** True until the first event, the end of the stream or an error. */
+  const [isLoading, setIsLoading] = useState(false);
+  // Read when a connection fails. A run that ends must not clear and replay its log.
+  const liveRef = useRef(live);
+  liveRef.current = live;
 
   useEffect(() => {
     setEvents([]);
     setIsConnected(false);
     setError(null);
+    setIsLoading(Boolean(sessionId && runId && enabled));
     if (!sessionId || !runId || !enabled) return;
 
-    const source = new EventSource(
-      streamUrl
-        ?? `/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/stream?runId=${encodeURIComponent(runId)}`,
-      { withCredentials: true },
-    );
+    const url = `/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/stream?runId=${encodeURIComponent(runId)}`;
     const seen = new Set<string>();
+    let source: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
 
-    source.onopen = () => {
-      setIsConnected(true);
-      setError(null);
-    };
-    source.onmessage = (message) => {
-      try {
-        const payload = JSON.parse(message.data) as CloudAgentActivityStreamEvent;
-        if (payload.type === 'activity') {
-          if (seen.has(payload.event.id)) return;
-          seen.add(payload.event.id);
-          setEvents((current) => appendCloudActivityEvent(current, payload.event));
-        } else if (payload.type === 'stream_end') {
-          setIsConnected(false);
-          source.close();
-        } else if (payload.type === 'stream_error') {
-          setError(payload.error);
-          setIsConnected(false);
-          source.close();
-        }
-      } catch {
-        setError('Received an invalid Cloud Agent activity event.');
-      }
-    };
-    source.onerror = () => {
+    const reconnectLater = (reason: string): void => {
+      source?.close();
       setIsConnected(false);
-      setError('Activity stream disconnected. Reconnecting…');
+      setIsLoading(false);
+      if (!liveRef.current) {
+        setError(reason);
+        return;
+      }
+      const delay = ACTIVITY_RETRY_DELAYS_MS[Math.min(failures, ACTIVITY_RETRY_DELAYS_MS.length - 1)];
+      failures += 1;
+      if (failures >= ACTIVITY_FAILURES_BEFORE_NOTICE) {
+        setError('Live activity is not available right now. Apex keeps trying to connect.');
+      }
+      timer = setTimeout(connect, delay);
     };
 
-    return () => source.close();
-  }, [enabled, runId, sessionId, streamUrl]);
+    function connect(): void {
+      const current = new EventSource(url, { withCredentials: true });
+      source = current;
+      current.onopen = () => {
+        setIsConnected(true);
+        setError(null);
+      };
+      current.onmessage = (message) => {
+        try {
+          const payload = JSON.parse(message.data) as CloudAgentActivityStreamEvent;
+          setIsLoading(false);
+          if (payload.type === 'activity') {
+            failures = 0;
+            if (seen.has(payload.event.id)) return;
+            seen.add(payload.event.id);
+            setEvents((rows) => appendCloudActivityEvent(rows, payload.event));
+          } else if (payload.type === 'stream_end') {
+            setIsConnected(false);
+            current.close();
+          } else if (payload.type === 'stream_error') {
+            reconnectLater(payload.error);
+          }
+        } catch {
+          setError('Received an invalid Cloud Agent activity event.');
+        }
+      };
+      current.onerror = () => reconnectLater('The activity log could not be loaded.');
+    }
 
-  return { events, isConnected, error };
+    connect();
+    return () => {
+      if (timer) clearTimeout(timer);
+      source?.close();
+    };
+  }, [enabled, runId, sessionId]);
+
+  return { events, isConnected, isLoading, error };
 }
 
 export function useStartCloudAgentRun() {

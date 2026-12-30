@@ -97,7 +97,7 @@ describe('handleInteractiveTeamsReply', () => {
       userId: USER,
       message: 'Use the 2026 numbers',
     });
-    expect(ctx.sendActivity).toHaveBeenCalledWith('Sent to the agent. Its reply will follow here.');
+    expect(ctx.sendActivity).toHaveBeenCalledWith('Sent to the agent. Open the Playbook run in Apex to read its reply.');
   });
 
   it('sends an unthreaded message to the only open chat', async () => {

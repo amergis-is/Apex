@@ -8,6 +8,15 @@
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { brainstormRepositories, projectSkillSettings } from '../db/schema';
+import { parseGitHubIssueProposal } from './githubIssueProposal';
+import { publishGitHubIssueSet } from './githubIssueSet';
+import { fileListFromApi, reviewDiff, type ReviewFile } from './pullRequestReviewDiff';
+import {
+  normalizeDeliveryMarkdown,
+  parseApprovedDeliveryDocuments,
+  sameDeliveryMarkdown,
+  type PlaybookDeliveryDocument,
+} from './playbookDeliveryDocuments';
 
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
@@ -17,7 +26,7 @@ const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 const SEARCH_KINDS = new Set(['issues', 'code', 'commits', 'repositories']);
 
 export class GitHubConnectorError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly status?: number) {
     super(message);
     this.name = 'GitHubConnectorError';
   }
@@ -26,6 +35,7 @@ export class GitHubConnectorError extends Error {
 export interface GitHubProjectScope {
   project: string;
   defaultOwner: string;
+  defaultRepository?: string;
   allowedOwners: readonly string[];
 }
 
@@ -131,7 +141,10 @@ export async function resolveProjectGitHubScope(project: string): Promise<GitHub
     );
   }
 
-  return { project, defaultOwner, allowedOwners };
+  const configured = skillRows.find((row) => row.isDefault)?.skillRepo?.trim();
+  // A bare default uses GITHUB_ORG; a different repository in the catalog cannot supply its owner.
+  const defaultRepository = configured?.includes('/') ? configured : configured && envOrg ? `${envOrg}/${configured}` : undefined;
+  return { project, defaultOwner, allowedOwners, ...(defaultRepository ? { defaultRepository } : {}) };
 }
 
 function ownerIsAllowed(scope: GitHubProjectScope, owner: string): boolean {
@@ -285,6 +298,7 @@ const WRITE_METHODS: readonly GitHubMethod[] = ['POST', 'PUT', 'PATCH', 'DELETE'
 
 interface GitHubRequestOptions {
   method?: GitHubMethod;
+  redirect?: RequestRedirect;
   body?: string;
   accept?: string;
   rawText?: boolean;
@@ -311,6 +325,7 @@ async function githubRequestUrl(url: URL, options: GitHubRequestOptions = {}): P
   const method = options.method ?? 'GET';
   const response = await fetch(url, {
     method,
+    ...(options.redirect ? { redirect: options.redirect } : {}),
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: options.accept ?? 'application/vnd.github+json',
@@ -329,6 +344,7 @@ async function githubRequestUrl(url: URL, options: GitHubRequestOptions = {}): P
       : '';
     throw new GitHubConnectorError(
       `GitHub answered ${response.status}${rateLimit} for ${url.pathname}: ${text.slice(0, 300).trim()}`,
+      response.status,
     );
   }
   if (options.rawText) return text;
@@ -364,6 +380,7 @@ export interface GitHubOperationContext {
   project: string;
   parameters: Record<string, string>;
   scope?: GitHubProjectScope;
+  stepRunId?: string;
 }
 
 function required(parameters: Record<string, string>, key: string, label: string): string {
@@ -494,6 +511,270 @@ function repoBasePath(owner: string, repo: string): string {
 }
 
 type GitHubOperation = (context: GitHubOperationContext) => Promise<string>;
+
+async function getPullRequestChecks(base: string, headSha: string) {
+  if (!headSha) return null;
+  try {
+    const checks = (await githubApiGet(
+      `${base}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
+    )) as { total_count?: unknown; check_runs?: unknown };
+    const runs = Array.isArray(checks.check_runs) ? (checks.check_runs as Record<string, unknown>[]) : [];
+    const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
+    const total = typeof checks.total_count === 'number' ? checks.total_count : runs.length;
+    return {
+      total,
+      // A reviewer agent reads this result, and zero is not proof that the repository has no CI.
+      ...(total === 0
+        ? { note: 'GitHub had no check results for this commit when Apex read it. CI can still start. Report CI as pending, not as missing.' }
+        : {}),
+      passed: runs.filter((run) => run.conclusion === 'success').length,
+      failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
+      pending: runs.filter((run) => run.status !== 'completed').length,
+      runs: runs.map((run) => ({
+        name: run.name,
+        status: run.status,
+        conclusion: run.conclusion ?? null,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const REVIEW_BODY_MAX_CHARS = 8_000;
+const GITHUB_COMMIT_SHA = /^[a-f0-9]{40}$/i;
+
+/** Finds documents that the PR description does not link at one of the given branch or commit refs. */
+function unlinkedDocuments(
+  body: string, repository: string, refs: readonly string[], documents: readonly PlaybookDeliveryDocument[],
+): PlaybookDeliveryDocument[] {
+  const links = new Set(body.match(/https:\/\/github\.com\/[^\s()[\]<>`"']+/g) ?? []);
+  return documents.filter(({ path }) =>
+    !refs.some((ref) => links.has(`https://github.com/${repository}/blob/${ref}/${path}`)));
+}
+
+/** True when the file at this commit has the approved text. A path that is not a readable file has not. */
+async function hasApprovedContent(base: string, headSha: string, document: PlaybookDeliveryDocument): Promise<boolean> {
+  const file = await githubApiGet(
+    `${base}/contents/${encodePathSegments(document.path, 'Document path')}?ref=${headSha}`,
+  ) as { type?: unknown; encoding?: unknown; content?: unknown } | null;
+  return file?.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string'
+    && sameDeliveryMarkdown(Buffer.from(file.content, 'base64').toString('utf8'), document.markdown);
+}
+
+async function verifyPullRequestDocuments(input: {
+  base: string;
+  repository: string;
+  pullRequestUrl: string;
+  body: string;
+  headSha: string;
+  headRef: unknown;
+  documents: PlaybookDeliveryDocument[];
+}): Promise<string[]> {
+  const { base, repository, pullRequestUrl, body, headSha, headRef, documents } = input;
+  const refs = [headSha, ...(typeof headRef === 'string' && headRef ? [headRef, encodeURIComponent(headRef)] : [])];
+  return Promise.all(documents.map(async (document) => {
+    const { path } = document;
+    if (unlinkedDocuments(body, repository, refs, [document]).length > 0) {
+      throw new GitHubConnectorError(`${pullRequestUrl} does not link the approved document ${path} from its PR description.`);
+    }
+    let approved: boolean;
+    try {
+      approved = await hasApprovedContent(base, headSha, document);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new GitHubConnectorError(`Could not read the approved document ${path} at ${headSha} in ${pullRequestUrl}: ${reason}`);
+    }
+    if (!approved) {
+      throw new GitHubConnectorError(`${pullRequestUrl} does not contain the approved content for ${path} at ${headSha}.`);
+    }
+    return `https://github.com/${repository}/blob/${headSha}/${path}`;
+  }));
+}
+
+function resolvePullRequest(scope: GitHubProjectScope, rawUrl: string) {
+  const match = /^https:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/([1-9]\d*)\/?$/.exec(rawUrl);
+  if (!match || !Number.isSafeInteger(Number(match[3]))) {
+    throw new GitHubConnectorError('Use a GitHub pull request URL: https://github.com/owner/repo/pull/123.');
+  }
+  const { owner, repo } = resolveRepository(scope, `${match[1]}/${match[2]}`);
+  return { owner, repo, number: match[3], base: repoBasePath(owner, repo) };
+}
+
+/** The CI checks of one commit of a pull request as they are now, or null when they cannot be read. */
+export async function readPullRequestChecks(input: { project: string; pullRequestUrl: string; headSha: string }) {
+  if (!GITHUB_COMMIT_SHA.test(input.headSha)) return null;
+  const { base } = resolvePullRequest(await resolveProjectGitHubScope(input.project), input.pullRequestUrl);
+  return getPullRequestChecks(base, input.headSha);
+}
+
+const PR_HEAD_REFRESH_ATTEMPTS = 5;
+const PR_HEAD_REFRESH_MS = 1_000;
+
+/**
+ * Commits the approved documents to a delivery PR's branch when the build agent reworded or omitted
+ * them, and links them from the PR description. The later evidence step still checks the exact text.
+ *
+ * All files go in one commit and the branch update is not forced, so a commit that lands at the same
+ * time makes this throw instead of being overwritten.
+ */
+export async function restoreApprovedPullRequestDocuments(input: {
+  project: string;
+  pullRequestUrl: string;
+  specification?: string;
+  implementationPlan?: string;
+  scope?: GitHubProjectScope;
+}): Promise<{ restored: string[]; linked: string[] }> {
+  const documents = parseApprovedDeliveryDocuments(input.specification, input.implementationPlan);
+  const unchanged = { restored: [], linked: [] };
+  if (documents.length === 0) return unchanged;
+
+  const scope = input.scope ?? await resolveProjectGitHubScope(input.project);
+  const { owner, repo, number, base } = resolvePullRequest(scope, input.pullRequestUrl);
+  const repository = `${owner}/${repo}`;
+  const pr = await githubApiGet(`${base}/pulls/${number}`) as {
+    state?: unknown; body?: unknown; head?: { sha?: unknown; ref?: unknown; repo?: { full_name?: unknown } | null };
+  } | null;
+  const headSha = pr?.head?.sha;
+  const headRef = pr?.head?.ref;
+  // Only an open PR from this repository has a branch that Apex can add a commit to.
+  if (pr?.state !== 'open' || String(pr.head?.repo?.full_name).toLowerCase() !== repository.toLowerCase()) return unchanged;
+  if (typeof headSha !== 'string' || !GITHUB_COMMIT_SHA.test(headSha) || typeof headRef !== 'string' || !headRef) {
+    throw new GitHubConnectorError(`GitHub did not return the branch and commit of ${input.pullRequestUrl}.`);
+  }
+
+  const approved = await Promise.all(documents.map((document) =>
+    hasApprovedContent(base, headSha, document).catch((error: unknown) => {
+      if (error instanceof GitHubConnectorError && error.status === 404) return false;
+      throw error;
+    })));
+  const changed = documents.filter((_, index) => !approved[index]);
+
+  if (changed.length > 0) {
+    const head = await githubApiGet(`${base}/git/commits/${headSha}`) as { tree: { sha: string } };
+    const tree = await githubApiWrite('POST', `${base}/git/trees`, {
+      base_tree: head.tree.sha,
+      tree: changed.map(({ path, markdown }) => ({
+        path, mode: '100644', type: 'blob', content: `${normalizeDeliveryMarkdown(markdown)}\n`,
+      })),
+    }) as { sha: string };
+    const commit = await githubApiWrite('POST', `${base}/git/commits`, {
+      message: 'docs: use the exact documents approved in the Playbook', tree: tree.sha, parents: [headSha],
+    }) as { sha: string };
+    await githubApiWrite('PATCH', `${base}/git/refs/heads/${encodeRef(headRef, 'Head branch')}`, {
+      sha: commit.sha, force: false,
+    });
+    // GitHub can report the old PR head for a moment, and the evidence step reads files at that head.
+    for (let attempt = 1; attempt <= PR_HEAD_REFRESH_ATTEMPTS; attempt += 1) {
+      const current = await githubApiGet(`${base}/pulls/${number}`) as { head?: { sha?: unknown } } | null;
+      if (current?.head?.sha === commit.sha) break;
+      if (attempt < PR_HEAD_REFRESH_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, PR_HEAD_REFRESH_MS));
+    }
+  }
+
+  // A link to the old commit does not show the restored files, so only a branch link counts after a commit.
+  const body = typeof pr.body === 'string' ? pr.body : '';
+  const refs = [headRef, encodeURIComponent(headRef), ...(changed.length > 0 ? [] : [headSha])];
+  const unlinked = unlinkedDocuments(body, repository, refs, documents);
+  if (unlinked.length > 0) {
+    const list = unlinked.map(({ path }) => `- [${path}](https://github.com/${repository}/blob/${headRef}/${path})`);
+    await githubApiWrite('PATCH', `${base}/pulls/${number}`, {
+      body: `${body.trimEnd()}\n\n## Documents approved in Apex\n\n${list.join('\n')}\n`,
+    });
+  }
+  return { restored: changed.map(({ path }) => path), linked: unlinked.map(({ path }) => path) };
+}
+
+const CHANGED_FILE_PAGES = 3;
+
+async function getChangedFiles(base: string, number: string): Promise<ReviewFile[]> {
+  const files: ReviewFile[] = [];
+  try {
+    for (let page = 1; page <= CHANGED_FILE_PAGES; page += 1) {
+      const batch = await githubApiGet(`${base}/pulls/${number}/files?per_page=100&page=${page}`) as Record<string, unknown>[];
+      if (!Array.isArray(batch)) break;
+      files.push(...batch.map((file) => ({
+        path: String(file.filename ?? ''), status: String(file.status ?? 'changed'),
+        additions: Number(file.additions ?? 0), deletions: Number(file.deletions ?? 0), diff: 'missing' as const,
+      })));
+      if (batch.length < 100) break;
+    }
+  } catch (error) {
+    console.warn('[playbook] could not list the changed files:', error instanceof Error ? error.message : String(error));
+  }
+  return files;
+}
+
+async function getPullRequestReviewInput(context: GitHubOperationContext): Promise<string> {
+  const rawUrl = required(context.parameters, 'pullRequestUrl', 'Pull request URL');
+  const documents = parseApprovedDeliveryDocuments(context.parameters.specification, context.parameters.implementationPlan);
+  const { owner, repo, number, base } = resolvePullRequest(await getScope(context), rawUrl);
+  const pullRequestUrl = `https://github.com/${owner}/${repo}/pull/${number}`;
+  let pr: Record<string, unknown>;
+  try {
+    pr = (await githubApiGet(`${base}/pulls/${number}`)) as Record<string, unknown>;
+    if (!pr || typeof pr !== 'object') throw new GitHubConnectorError('Missing pull request metadata.');
+  } catch (error) {
+    if (documents.length) throw error;
+    return json({
+      pullRequestUrl,
+      headSha: '',
+      diffStatus: 'unavailable',
+      reason: `Could not read the pull request: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  }
+
+  const metadata = summarizePullRequest(pr);
+  const baseSha = (pr.base as { sha?: unknown } | undefined)?.sha;
+  const headSha = metadata.headSha;
+  const body = typeof pr.body === 'string' ? pr.body : '';
+  const summary = {
+    ...metadata,
+    pullRequestUrl,
+    body: body.slice(0, REVIEW_BODY_MAX_CHARS),
+    bodyTruncated: body.length > REVIEW_BODY_MAX_CHARS,
+  };
+  if (typeof baseSha !== 'string' || !GITHUB_COMMIT_SHA.test(baseSha)
+    || typeof headSha !== 'string' || !GITHUB_COMMIT_SHA.test(headSha)) {
+    if (documents.length) throw new GitHubConnectorError(`Could not verify approved documents in ${pullRequestUrl}: GitHub did not return valid commit IDs.`);
+    return json({ ...summary, diffStatus: 'unavailable', reason: 'GitHub did not return valid base and head commit IDs.' });
+  }
+
+  const verifiedDocuments = documents.length > 0 ? await verifyPullRequestDocuments({
+    base, repository: `${owner}/${repo}`, pullRequestUrl, body, headSha,
+    headRef: (pr.head as { ref?: unknown } | undefined)?.ref, documents,
+  }) : undefined;
+
+  // Compare immutable commits so the diff and check results describe the same PR revision.
+  const diffUrl = new URL(`${base}/compare/${baseSha}...${headSha}`, GITHUB_API_ORIGIN);
+  const [diffResult, checksSummary] = await Promise.all([
+    githubRequestUrl(diffUrl, { accept: 'application/vnd.github.diff', rawText: true, redirect: 'error' })
+      .then((text) => ({ diff: String(text), reason: '' }))
+      .catch((error: unknown) => ({ diff: '', reason: error instanceof Error ? error.message : String(error) })),
+    getPullRequestChecks(base, headSha),
+  ]);
+  const { diff } = diffResult;
+  const nonDiffResponse = Boolean(diff.trim()) && !diff.startsWith('diff --git ');
+  const unavailable = Boolean(diffResult.reason) || nonDiffResponse;
+  const review = unavailable ? null : reviewDiff(diff);
+  const fileCountMismatch = review !== null && typeof pr.changed_files === 'number' && pr.changed_files !== review.fileCount;
+  const exceedsLimit = review !== null && !review.complete;
+  const diffStatus = unavailable ? 'unavailable' : exceedsLimit || fileCountMismatch ? 'truncated' : 'complete';
+  const reason = diffResult.reason
+    || (nonDiffResponse && 'GitHub did not return a unified diff.')
+    || (exceedsLimit && 'The diff exceeds the review input limit. The files list shows which files are cut or missing from it.')
+    || (fileCountMismatch && 'The diff file count does not match the pull request.')
+    || '';
+  // The file list still tells a reviewer what changed when the diff itself cannot be read.
+  const fileList = review ?? fileListFromApi(await getChangedFiles(base, number));
+  return json({
+    ...summary, baseSha, checksSummary, diffStatus, reason,
+    ...(verifiedDocuments ? { verifiedDocuments } : {}),
+    files: fileList.files,
+    ...(fileList.omittedFiles > 0 ? { omittedFiles: fileList.omittedFiles } : {}),
+    diff: review?.diff ?? '',
+  });
+}
 
 export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
   'list-repositories': async (context) => {
@@ -730,32 +1011,6 @@ export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
       reviews = [];
     }
 
-    let checksSummary: Record<string, unknown> | null = null;
-    if (headSha) {
-      try {
-        const checks = (await githubApiGet(
-          `${base}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=100`,
-        )) as { total_count?: unknown; check_runs?: unknown };
-        const runs = Array.isArray(checks.check_runs)
-          ? (checks.check_runs as Record<string, unknown>[])
-          : [];
-        const failedConclusions = new Set(['failure', 'timed_out', 'cancelled', 'action_required']);
-        checksSummary = {
-          total: typeof checks.total_count === 'number' ? checks.total_count : runs.length,
-          passed: runs.filter((run) => run.conclusion === 'success').length,
-          failed: runs.filter((run) => failedConclusions.has(String(run.conclusion ?? ''))).length,
-          pending: runs.filter((run) => run.status !== 'completed').length,
-          runs: runs.map((run) => ({
-            name: run.name,
-            status: run.status,
-            conclusion: run.conclusion ?? null,
-          })),
-        };
-      } catch {
-        checksSummary = null;
-      }
-    }
-
     const requestedReviewers = Array.isArray(pr.requested_reviewers)
       ? pr.requested_reviewers.map(userLogin).filter((login): login is string => Boolean(login))
       : [];
@@ -767,9 +1022,11 @@ export const GITHUB_OPERATIONS: Readonly<Record<string, GitHubOperation>> = {
       labels: labelNames(pr.labels),
       requestedReviewers,
       reviews,
-      checksSummary,
+      checksSummary: await getPullRequestChecks(base, headSha),
     });
   },
+
+  'get-pull-request-review-input': getPullRequestReviewInput,
 
   'list-issues': async (context) => {
     const scope = await getScope(context);
@@ -966,6 +1223,33 @@ function writeMethod(value: string): Exclude<GitHubMethod, 'GET'> {
   return method as Exclude<GitHubMethod, 'GET'>;
 }
 
+async function postRepositoryIssue(
+  base: string, payload: Record<string, unknown>, redirect?: RequestRedirect,
+): Promise<Record<string, unknown>> {
+  return await githubRequestUrl(new URL(`${base}/issues`, GITHUB_API_ORIGIN), {
+    method: 'POST', body: JSON.stringify(payload), redirect,
+  }) as Record<string, unknown>;
+}
+
+/** Reconcile only an outstanding POST. A missing marker is not permission to send another. */
+async function recoverRepositoryIssue(base: string, marker: string, since: string) {
+  for (let page = 1; ; page++) {
+    const url = new URL(`${base}/issues`, GITHUB_API_ORIGIN);
+    url.search = new URLSearchParams({
+      state: 'all', sort: 'updated', direction: 'desc', since, page: String(page), per_page: '100',
+    }).toString();
+    const rows = await githubRequestUrl(url, { redirect: 'error' });
+    if (!Array.isArray(rows)) throw new GitHubConnectorError('GitHub returned an invalid issue list.');
+    const match = rows.find(row =>
+      row && !row.pull_request && typeof row.body === 'string' && row.body.split(/\r?\n/).includes(marker));
+    if (match) return match.number;
+    // `since` filters updated_at, not created_at. A person may have just restored the marker
+    // on an older issue; do not stop at an old creation date on a full page.
+    if (rows.length < 100) break;
+  }
+  return null; // Only a completed list scan, not a failed GET, can report a missing marker.
+}
+
 /**
  * Operations that change GitHub. The catalog marks each `write`, so the guard requires an
  * approval gate upstream of them.
@@ -1056,12 +1340,12 @@ export const GITHUB_WRITE_OPERATIONS: Readonly<Record<string, GitHubOperation>> 
     );
     const labels = csvList(optional(context.parameters, 'labels'));
     const assignees = csvList(optional(context.parameters, 'assignees'));
-    const created = (await githubApiWrite('POST', `${repoBasePath(owner, repo)}/issues`, {
+    const created = await postRepositoryIssue(repoBasePath(owner, repo), {
       title: required(context.parameters, 'title', 'Title'),
       body: optional(context.parameters, 'body'),
       ...(labels.length > 0 ? { labels } : {}),
       ...(assignees.length > 0 ? { assignees } : {}),
-    })) as Record<string, unknown>;
+    });
 
     return json({
       number: created.number,
@@ -1069,6 +1353,25 @@ export const GITHUB_WRITE_OPERATIONS: Readonly<Record<string, GitHubOperation>> 
       state: created.state ?? 'open',
       url: created.html_url ?? '',
     });
+  },
+
+  'create-issue-set': async (context) => {
+    if (!context.stepRunId) throw new GitHubConnectorError('A Playbook step run is required to publish an issue set.');
+    if (Object.keys(context.parameters).some(key => key !== 'proposal')) {
+      throw new GitHubConnectorError('Only the proposal parameter is accepted. The project selects the repository.');
+    }
+    const items = parseGitHubIssueProposal(context.parameters.proposal ?? '');
+    const scope = await getScope(context);
+    if (!scope.defaultRepository) throw new GitHubConnectorError('Configure a default GitHub repository for this project.');
+    const { owner, repo } = resolveRepository(scope, scope.defaultRepository);
+    const base = repoBasePath(owner, repo);
+    tokenFromEnv(); // No pending receipt if the server cannot send the first request.
+    return json(await publishGitHubIssueSet(context.stepRunId, `${owner}/${repo}`, items, {
+      create: async item => (await postRepositoryIssue(base, item, 'error')).number,
+      recover: (marker, since) => recoverRepositoryIssue(base, marker, since),
+      definitelyRejected: error => error instanceof GitHubConnectorError
+        && [400, 401, 403, 404, 410, 422, 429].includes(error.status ?? 0),
+    }));
   },
 
   'update-issue': async (context) => {
@@ -1169,6 +1472,8 @@ export const GITHUB_WRITE_OPERATIONS: Readonly<Record<string, GitHubOperation>> 
       repository: `${owner}/${repo}`,
       workflow,
       ref,
+      // The dispatch API returns no run. The workflow page lists the new run first.
+      ...(/\.ya?ml$/i.test(workflow) ? { url: `https://github.com/${owner}/${repo}/actions/workflows/${workflow}` } : {}),
     });
   },
 

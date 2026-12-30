@@ -13,9 +13,8 @@ import fs from 'fs';
 import path from 'path';
 
 const selectWhere = jest.fn();
-const findAgentRun = jest.fn();
 const resumeStepRun = jest.fn();
-const failStepRun = jest.fn();
+const settleFailedAgentStep = jest.fn();
 const advanceRun = jest.fn();
 
 jest.mock('../db', () => ({ __esModule: true, default: { end: jest.fn(), on: jest.fn() } }));
@@ -23,13 +22,16 @@ jest.mock('../db', () => ({ __esModule: true, default: { end: jest.fn(), on: jes
 jest.mock('../db/drizzle', () => ({
   db: {
     select: () => ({ from: () => ({ where: () => ({ limit: () => selectWhere() }) }) }),
-    query: { agentRuns: { findFirst: (...a: unknown[]) => findAgentRun(...a) } },
   },
 }));
 
 jest.mock('../services/playbookSteps/stepRuns', () => ({
   resumeStepRun: (...a: unknown[]) => resumeStepRun(...a),
-  failStepRun: (...a: unknown[]) => failStepRun(...a),
+}));
+
+// `agentStepRecovery` decides between another attempt and a failed step, in its own tests.
+jest.mock('../services/playbookSteps/agentStepRecovery', () => ({
+  settleFailedAgentStep: (...a: unknown[]) => settleFailedAgentStep(...a),
 }));
 
 /*
@@ -146,8 +148,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   stepIs('suspended');
   resumeStepRun.mockResolvedValue(true);
-  findAgentRun.mockResolvedValue(undefined);
-  failStepRun.mockResolvedValue(undefined);
+  settleFailedAgentStep.mockResolvedValue('failed');
   advanceRun.mockResolvedValue({ advanced: true, stepsStarted: 1 });
 });
 
@@ -169,6 +170,16 @@ describe('which events count as terminal', () => {
     expect(isTerminalRunEvent(phaseCompletedEvent())).toBe(false);
   });
 
+  it('takes the final reply of the interactive runtime as the end of the run, but no earlier message', () => {
+    const message = (phase: string, status: AgentRunEventStatus) => ({
+      ...event(status), type: 'message', phase,
+    }) as AgentRunEventEnvelope;
+
+    expect(isTerminalRunEvent(message('completion', 'completed'))).toBe(true);
+    expect(isTerminalRunEvent(message('implementation', 'running'))).toBe(false);
+    expect(isTerminalRunEvent(message('implementation', 'completed'))).toBe(false);
+  });
+
   it('ignores a non-terminal event without touching the database', async () => {
     await expect(handleTerminalAgentRunEvent(event('running'))).resolves.toEqual({
       handled: 'not-correlated',
@@ -183,7 +194,7 @@ describe('VT-01 — a terminal success event resumes the correlated step', () =>
     const result = await handleTerminalAgentRunEvent(event('completed'));
 
     expect(result).toEqual({ handled: 'resumed', stepRunId: STEP_RUN_ID });
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
     expect(resumeStepRun).toHaveBeenCalledWith({
       stepRunId: STEP_RUN_ID,
       output: { agentRunId: AGENT_RUN_ID, completedAt: '2026-09-19T12:00:00.000Z', threadId: 'thread-1' },
@@ -269,7 +280,7 @@ describe('VT-01 — a terminal success event resumes the correlated step', () =>
       handled: 'not-correlated',
     });
     expect(resumeStepRun).not.toHaveBeenCalled();
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
   });
 });
 
@@ -279,24 +290,23 @@ describe('VT-02 — a terminal failure event fails the step', () => {
 
     expect(result).toEqual({ handled: 'failed', stepRunId: STEP_RUN_ID });
     expect(resumeStepRun).not.toHaveBeenCalled();
-    expect(failStepRun).toHaveBeenCalledWith({
+    expect(settleFailedAgentStep).toHaveBeenCalledWith({
       stepRunId: STEP_RUN_ID,
-      // Retryable: the agent turn failed, and a turn cannot be continued from where it stopped.
-      retryable: true,
-      reason: expect.stringContaining(status),
+      stepType: 'cursor-agent',
+      agentRunId: AGENT_RUN_ID,
+      status,
+      eventDetail: undefined,
     });
   });
 
-  it("names the agent run's own error, so the step says why it failed", async () => {
-    findAgentRun.mockResolvedValue({
-      lastError: 'Playbook agent run referenced an invalid frozen capability policy',
+  it('reports another attempt when a temporary problem was retried', async () => {
+    settleFailedAgentStep.mockResolvedValue('retrying');
+
+    await expect(handleTerminalAgentRunEvent(event('failed'))).resolves.toEqual({
+      handled: 'retrying',
+      stepRunId: STEP_RUN_ID,
     });
-
-    await handleTerminalAgentRunEvent(event('failed'));
-
-    expect(failStepRun).toHaveBeenCalledWith(expect.objectContaining({
-      reason: `Agent run ${AGENT_RUN_ID} ended as failed: Playbook agent run referenced an invalid frozen capability policy`,
-    }));
+    expect(advanceRun).not.toHaveBeenCalled();
   });
 });
 
@@ -322,7 +332,7 @@ describe('VT-03 — a redelivered terminal event moves nothing', () => {
     const result = await handleTerminalAgentRunEvent(event('failed'));
 
     expect(result).toEqual({ handled: 'already-moved', stepRunId: STEP_RUN_ID });
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
   });
 
   it('relies on the conditional update rather than reading status first', () => {
@@ -373,7 +383,7 @@ describe('Agent task with an interactive Skill — a finished chat turn does not
     selectWhere.mockResolvedValue([
       { id: STEP_RUN_ID, runId: RUN_ID, stepId: STEP_ID, stepType: 'cursor-agent', status: 'suspended', outputInline },
     ]);
-    recordInteractiveTurnFinished.mockResolvedValue(true);
+    recordInteractiveTurnFinished.mockResolvedValue('recorded');
   }
 
   it('records the turn and leaves the run where it is when the turn completed', async () => {
@@ -391,7 +401,7 @@ describe('Agent task with an interactive Skill — a finished chat turn does not
       failedReason: undefined,
     });
     expect(resumeStepRun).not.toHaveBeenCalled();
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
     expect(advanceRun).not.toHaveBeenCalled();
   });
 
@@ -401,9 +411,19 @@ describe('Agent task with an interactive Skill — a finished chat turn does not
     await handleTerminalAgentRunEvent(event('failed'));
 
     expect(recordInteractiveTurnFinished).toHaveBeenCalledWith(
-      expect.objectContaining({ failedReason: expect.stringContaining('failed') }),
+      expect.objectContaining({ failedReason: 'The agent could not finish this step.' }),
     );
-    expect(failStepRun).not.toHaveBeenCalled();
+    expect(settleFailedAgentStep).not.toHaveBeenCalled();
+    expect(resumeStepRun).not.toHaveBeenCalled();
+  });
+
+  it('advances only when the callback won the proposal handoff', async () => {
+    chatStepIs({ ...draft, handoffToGate: 'approve' });
+    recordInteractiveTurnFinished.mockResolvedValueOnce('handed-off').mockResolvedValueOnce('stale');
+    await expect(handleTerminalAgentRunEvent(event('completed'))).resolves.toMatchObject({ handled: 'resumed' });
+    await expect(handleTerminalAgentRunEvent(event('completed'))).resolves.toMatchObject({ handled: 'already-moved' });
+    expect(advanceRun).toHaveBeenCalledTimes(1);
+    expect(advanceRun).toHaveBeenCalledWith(RUN_ID, STEP_ID);
     expect(resumeStepRun).not.toHaveBeenCalled();
   });
 

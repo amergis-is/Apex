@@ -144,10 +144,13 @@ export const DeadlineField: React.FC<{
 const OutcomesField: React.FC<{
   id: string;
   value: unknown;
+  /** The outcomes the run header marks as needing attention. */
+  attention: unknown;
   disabled: boolean;
-  onChange: (value: string[] | undefined) => void;
-}> = ({ id, value, disabled, onChange }) => {
+  onChange: (outcomes: string[], attention: string[]) => void;
+}> = ({ id, value, attention, disabled, onChange }) => {
   const outcomes = Array.isArray(value) ? value.map(String) : [];
+  const flagged = (Array.isArray(attention) ? attention.map(String) : []).filter((item) => outcomes.includes(item));
   const [draft, setDraft] = useState('');
   const candidate = draft.trim().toLowerCase().replace(/\s+/g, ' ');
   const problem = !candidate
@@ -161,7 +164,7 @@ const OutcomesField: React.FC<{
           : null;
   const add = () => {
     if (!candidate || problem) return;
-    onChange([...outcomes, candidate]);
+    onChange([...outcomes, candidate], flagged);
     setDraft('');
   };
   return (
@@ -171,14 +174,28 @@ const OutcomesField: React.FC<{
           {outcomes.map((outcome) => (
             <li key={outcome} className={styles.outcomeChip}>
               {outcome}
+              <label className={styles.outcomeAttention}>
+                <input
+                  type="checkbox"
+                  checked={flagged.includes(outcome)}
+                  disabled={disabled}
+                  aria-label={`${outcome} needs attention`}
+                  onChange={(event) => onChange(
+                    outcomes,
+                    event.target.checked ? [...flagged, outcome] : flagged.filter((item) => item !== outcome),
+                  )}
+                  {...{ 'data-testid': `playbook-outcome-attention-${outcome}` }}
+                />
+                Needs attention
+              </label>
               <button
                 type="button"
                 className={styles.outcomeRemove}
                 aria-label={`Remove ${outcome}`}
                 disabled={disabled}
                 onClick={() => {
-                  const next = outcomes.filter((existing) => existing !== outcome);
-                  onChange(next.length ? next : undefined);
+                  const others = (item: string) => item !== outcome;
+                  onChange(outcomes.filter(others), flagged.filter(others));
                 }}
                 {...{ 'data-testid': `playbook-outcome-remove-${outcome}` }}
               >
@@ -279,11 +296,13 @@ const AssigneePicker: React.FC<PlaybookStepFieldsProps> = ({ project, node, conf
 };
 
 const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
-  const { project, node, config, disabled, setField, bindings, referencesFor } = props;
+  const { project, node, config, disabled, setField, setConfig, bindings, referencesFor } = props;
   const skills = usePlaybookSkills(project);
   const models = useAvailableModels();
   const skillPath = typeof config.skillPath === 'string' ? config.skillPath.replace(/^[/\\]+/, '') : undefined;
   const interactive = node.stepType === 'interactive-agent';
+  const handoff = Boolean(config.handoffToGate);
+  const initiatorChats = handoff || config.reviewByInitiator === true;
   const skillOptions: PlaybookPickerOption[] = (skills.data?.skills ?? []).map((skill) => ({
     value: skill.path,
     label: skillTitle(skill.name),
@@ -299,6 +318,7 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
     description: model.id,
   }));
   const prompt = typeof config.prompt === 'string' ? config.prompt : '';
+  const repositoryRef = typeof config.repositoryRef === 'string' ? config.repositoryRef : '';
   // Read-only is the only access an agent step has, so the editor no longer asks for it. The server
   // still wants the profile named on the step, so the editor stores it.
   const hasProfile = typeof config.mcpProfile === 'string' && config.mcpProfile.length > 0;
@@ -310,7 +330,11 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
       <Field
         label="Skill"
         htmlFor={`${node.id}-skill`}
-        hint={interactive
+        hint={handoff
+          ? 'The run initiator chats with this Skill. The next approval gate reviews the proposal.'
+          : initiatorChats
+          ? 'The run initiator chats with the agent and approves its result.'
+          : interactive
           ? 'Optional. A procedure the agent follows while chatting with the assignee.'
           : 'Optional. A procedure the agent follows on top of your prompt.'}
         {...{ 'data-testid': `playbook-field-${node.id}-skill` }}
@@ -345,17 +369,44 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
       <Field
         label="Outcomes"
         htmlFor={`${node.id}-outcomes`}
-        hint="Optional. The agent ends by picking one, and a branch step can route on it."
+        hint="Optional. The agent ends by picking one, and a branch step can route on it. The run page highlights a result that needs attention."
         {...{ 'data-testid': `playbook-field-${node.id}-outcomes` }}
       >
         {/* data-testid-exempt: its input, Add, and remove buttons carry their own ids. */}
         <OutcomesField
           id={`${node.id}-outcomes`}
           value={config.outcomes}
+          attention={config.attentionOutcomes}
           disabled={disabled}
-          onChange={(value) => setField('outcomes', value)}
+          onChange={(outcomes, attention) => {
+            const { outcomes: _outcomes, attentionOutcomes: _attention, ...rest } = config;
+            setConfig({
+              ...rest,
+              ...(outcomes.length ? { outcomes } : {}),
+              ...(attention.length ? { attentionOutcomes: attention } : {}),
+            });
+          }}
         />
       </Field>
+      {!interactive ? (
+        <Field
+          label="Code version"
+          htmlFor={`${node.id}-repositoryRef`}
+          hint="Optional. The branch or commit the agent reads, for example the head commit of a pull request from an earlier step. Blank reads the project branch."
+          {...{ 'data-testid': `playbook-field-${node.id}-repositoryRef` }}
+        >
+          <PlaybookBindingText
+            id={`${node.id}-repositoryRef`}
+            value={repositoryRef}
+            placeholder="Project branch"
+            disabled={disabled}
+            bindings={bindings}
+            references={referencesFor(repositoryRef)}
+            onChange={(value) => setField('repositoryRef', value || undefined)}
+            {...{ 'data-testid': 'playbook-inspector-field-repositoryRef' }}
+          />
+        </Field>
+      ) : null}
       <Field
         label="External writes"
         htmlFor={`${node.id}-allowExternalWrites`}
@@ -392,12 +443,13 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           {...{ 'data-testid': "playbook-inspector-field-model" }}
         />
       </Field>
-      {interactive ? (
+      {interactive && (!initiatorChats || config.assigneeUserId || config.assigneeEmail) ? (
         <Field
           label="Assignee"
           htmlFor={`${node.id}-assignee`}
-          required
-          hint="The person who chats with the agent and approves its result. They need to sign in to Apex and be able to run Playbooks."
+          required={!initiatorChats}
+          hint={initiatorChats ? 'Clear the assignee: this task chats with the run initiator.'
+            : 'The person who chats with the agent and approves its result. They need to sign in to Apex and be able to run Playbooks.'}
           {...{ 'data-testid': `playbook-field-${node.id}-assignee` }}
         >
           <AssigneePicker {...props} />
@@ -973,6 +1025,8 @@ const WorkItemSourceField: React.FC<PlaybookStepFieldsProps & {
 const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const { node, config, disabled, setField, setConfig, bindings, referencesFor } = props;
   const models = useAvailableModels();
+  const github = config.source === 'github-issue';
+  const issueNumber = String(config.issueNumber ?? '');
   const prompt = typeof config.prompt === 'string' ? config.prompt : '';
   const overridden = Boolean(config.workItemType || config.state || config.tags);
   const modelOptions: PlaybookPickerOption[] = (models.data ?? []).map((model) => ({
@@ -982,7 +1036,38 @@ const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   }));
   return (
     <>
-      <Field
+      <Field label="Source" htmlFor={`${node.id}-source`} {...{ 'data-testid': `playbook-field-${node.id}-source` }}>
+        <select
+          id={`${node.id}-source`}
+          className={styles.fieldInput}
+          value={github ? 'github-issue' : 'ado'}
+          disabled={disabled}
+          onChange={(event) => {
+            const next = { ...config };
+            for (const key of ['source', 'issueNumber', 'issueUrl', 'workItemId', 'workItemSource', 'workItemType', 'state', 'tags']) delete next[key];
+            setConfig(event.target.value === 'github-issue'
+              ? { ...next, source: 'github-issue', issueNumber: '${input.issueNumber}' }
+              : next);
+          }}
+          {...{ 'data-testid': 'playbook-cloud-agent-source' }}
+        >
+          <option value="ado">Azure DevOps work item</option>
+          <option value="github-issue">GitHub issue</option>
+        </select>
+      </Field>
+      {github ? (
+        <Field label="Issue number" htmlFor={`${node.id}-issue-number`} hint="An issue in the project's default GitHub repository." {...{ 'data-testid': `playbook-field-${node.id}-issue-number` }}>
+          <PlaybookBindingText
+            id={`${node.id}-issue-number`}
+            value={issueNumber}
+            bindings={bindings}
+            references={referencesFor(issueNumber)}
+            disabled={disabled}
+            onChange={(value) => setField('issueNumber', value && /^\d+$/.test(value) ? Number(value) : value)}
+            {...{ 'data-testid': 'playbook-cloud-agent-issue-number' }}
+          />
+        </Field>
+      ) : <Field
         label="Work item"
         htmlFor={`${node.id}-work-item`}
         hint="The Cloud Agent reads the work item's type, state, and tags from Azure DevOps."
@@ -1004,8 +1089,21 @@ const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           }}
           {...{ 'data-testid': `playbook-work-item-source-${node.id}` }}
         />
-      </Field>
-      <Field label="Extra instructions" htmlFor={`${node.id}-prompt`} hint="Optional. Sent to the cloud agent with the work item. Use Insert data to pass an earlier step's report, such as an investigation." {...{ 'data-testid': `playbook-field-${node.id}-prompt` }}>
+      </Field>}
+      {github && (
+        <Field label="Issue URL" htmlFor={`${node.id}-issue-url`} hint="Optional. Bind the URL from a Get an issue step to keep delivery tied to the issue that was reviewed." {...{ 'data-testid': `playbook-field-${node.id}-issue-url` }}>
+          <PlaybookBindingText
+            id={`${node.id}-issue-url`}
+            value={String(config.issueUrl ?? '')}
+            bindings={bindings}
+            references={referencesFor(String(config.issueUrl ?? ''))}
+            disabled={disabled}
+            onChange={(value) => setField('issueUrl', value)}
+            {...{ 'data-testid': 'playbook-cloud-agent-issue-url' }}
+          />
+        </Field>
+      )}
+      <Field label={github ? 'Implementation instructions' : 'Extra instructions'} htmlFor={`${node.id}-prompt`} hint={github ? 'Pass the approved plan and acceptance criteria to the cloud agent.' : "Optional. Sent to the cloud agent with the work item. Use Insert data to pass an earlier step's report, such as an investigation."} {...{ 'data-testid': `playbook-field-${node.id}-prompt` }}>
         <PlaybookBindingText
           id={`${node.id}-prompt`}
           value={prompt}
@@ -1033,7 +1131,7 @@ const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           {...{ 'data-testid': "playbook-cloud-agent-field-model" }}
         />
       </Field>
-      <details className={styles.moreSettings} open={overridden}>
+      {!github && <details className={styles.moreSettings} open={overridden}>
         <summary {...{ 'data-testid': "playbook-cloud-agent-overrides" }}>Override work item details</summary>
         <p className={styles.fieldHint}>Leave these blank. Fill one in only to start the Cloud Agent as if the item had that value.</p>
         {(['workItemType', 'state', 'tags'] as const).map((key) => (
@@ -1053,7 +1151,7 @@ const CloudAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
         <datalist id={`${node.id}-types`}>
           {WORK_ITEM_TYPES.map((type) => <option key={type} value={type} />)}
         </datalist>
-      </details>
+      </details>}
       <Field label="Deadline" htmlFor={`${node.id}-deadline`} hint="Blank waits up to 6 hours." {...{ 'data-testid': `playbook-field-${node.id}-deadline` }}>
         <DeadlineField
           id={`${node.id}-deadline`}
@@ -1504,11 +1602,11 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: NotifyFields,
   },
   'cursor-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'repositoryRef'],
     Component: CursorAgentFields,
   },
   'interactive-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'assigneeUserId', 'assigneeEmail'],
+    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'assigneeUserId', 'assigneeEmail'],
     Component: CursorAgentFields,
   },
   'approval-gate': {
@@ -1524,7 +1622,7 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: ApexActionFields,
   },
   'cloud-agent': {
-    handledKeys: ['workItemId', 'workItemSource', 'workItemType', 'state', 'tags', 'prompt', 'model', 'deadlineMs'],
+    handledKeys: ['source', 'issueNumber', 'issueUrl', 'workItemId', 'workItemSource', 'workItemType', 'state', 'tags', 'prompt', 'model', 'deadlineMs'],
     Component: CloudAgentFields,
   },
   connector: {

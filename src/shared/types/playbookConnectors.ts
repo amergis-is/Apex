@@ -27,6 +27,11 @@ export interface PlaybookConnectorOperation {
   access: PlaybookConnectorAccess;
   /** No handler yet. Flip `access` to its real effect when the handler is added. */
   recordsOnly?: boolean;
+  /**
+   * Name of the link to the record in the response, for example `Release {tagName}`. `{field}` reads
+   * a response field. Leave it out when the web address already tells what the record is.
+   */
+  linkLabel?: string;
   fields: readonly PlaybookConnectorField[];
 }
 
@@ -181,6 +186,7 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         label: 'Post a comment',
         description: 'Add a comment to a work item.',
         access: 'write',
+        linkLabel: 'Comment on work item #{workItemId}',
         fields: [
           { key: 'workItemId', label: 'Work item', required: true, hint: 'The work item number.' },
           { key: 'text', label: 'Comment', required: true, multiline: true },
@@ -296,6 +302,17 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         ],
       },
       {
+        id: 'get-pull-request-review-input',
+        label: 'Get pull request review input',
+        description: 'The description, diff, and available checks for a GitHub pull request revision. Verifies approved documents when provided.',
+        access: 'read',
+        fields: [
+          { key: 'pullRequestUrl', label: 'Pull request URL', required: true, hint: 'https://github.com/owner/repo/pull/123' },
+          { key: 'specification', label: 'Approved specification', hint: 'Bind the approved specification document package.' },
+          { key: 'implementationPlan', label: 'Approved implementation plan', hint: 'Bind the approved implementation plan document package.' },
+        ],
+      },
+      {
         id: 'list-issues',
         label: 'List or search issues',
         description: 'Issues in a repository or across the organization, filtered by state, labels, or search query.',
@@ -397,6 +414,16 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         ],
       },
       {
+        id: 'create-issue-set',
+        label: 'Publish an issue proposal',
+        description: 'Create a primary issue and any related issues in the project’s default GitHub repository.',
+        access: 'write',
+        fields: [{
+          key: 'proposal', label: 'Issue proposal', required: true, multiline: true,
+          hint: 'JSON: {"title":"…","body":"…","children":[{"title":"…","body":"…"}]}. Omit children for a single issue; at most five.',
+        }],
+      },
+      {
         id: 'update-issue',
         label: 'Update an issue',
         description: 'Change an issue\u2019s title, description, state, labels, or assignees.',
@@ -427,6 +454,7 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         label: 'Run an Actions workflow',
         description: 'Trigger a workflow_dispatch run on a branch or tag.',
         access: 'write',
+        linkLabel: 'Workflow {workflow}',
         fields: [
           { key: 'repository', label: 'Repository', required: true, hint: 'Repository name or owner/repository.' },
           { key: 'workflow', label: 'Workflow', required: true, hint: 'Workflow file name (such as deploy.yml) or id.' },
@@ -439,6 +467,7 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         label: 'Create a release',
         description: 'Create a draft or published GitHub release for a tag.',
         access: 'write',
+        linkLabel: 'Release {tagName}',
         fields: [
           { key: 'repository', label: 'Repository', required: true, hint: 'Repository name or owner/repository.' },
           { key: 'tagName', label: 'Tag', required: true, hint: 'For example v1.4.0.' },

@@ -704,6 +704,24 @@ const DEFAULT_AREA_PROFILES: ReadonlyArray<AreaProfile> = [
     recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
     rating: MESSAGE_FEEDBACK_RATING,
   },
+  {
+    // Interactive Playbook step chat. Each turn carries its own frozen Skill, model, and
+    // playbookAgentPolicy, so this entry supplies no Skill and the policy decides the tools.
+    area: 'playbook-step',
+    version: 1,
+    workflowClass: 'playbook-step',
+    permission: 'playbooks:run',
+    settingsLane: 'agent_home',
+    requiresSkill: false,
+    contextKinds: ['playbook-step'],
+    toolAllowlist: SCOPED_REPO_READ_TOOLS,
+    disallowedTools: SHELL_ONLY_DISALLOWED_TOOLS,
+    customTools: [],
+    writeConfirmation: [],
+    safety: SAFETY_READ_ONLY,
+    recreationCapChars: DEFAULT_RECREATION_CAP_CHARS,
+    rating: MESSAGE_FEEDBACK_RATING,
+  },
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,0 +1,342 @@
+/* As tall as its steps, up to the height of the workspace. Then the list scrolls inside it. */
+.pane {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  width: 232px;
+  min-height: 0;
+  max-height: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.pane[data-single='true'] {
+  width: 192px;
+}
+
+.pane[data-collapsed='true'] {
+  width: 48px;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.75rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.pane[data-collapsed='true'] .header {
+  justify-content: center;
+  padding: 4px;
+}
+
+.toggle {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  gap: 2px;
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.item {
+  flex: none;
+}
+
+.step,
+.upcoming {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.step {
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.step:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.step[aria-current='step'] {
+  border-color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+}
+
+.step[data-waiting='true'] {
+  border-color: color-mix(in srgb, var(--warning-color) 60%, transparent);
+  background: color-mix(in srgb, var(--warning-color) 12%, transparent);
+}
+
+.step[data-waiting='true'][aria-current='step'] {
+  border-color: var(--warning-color);
+}
+
+.step:focus-visible,
+.toggle:focus-visible,
+.pass:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+
+.pane[data-collapsed='true'] .step,
+.pane[data-collapsed='true'] .upcoming {
+  justify-content: center;
+  padding: 6px 0;
+}
+
+.index {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-color);
+  border-radius: 50%;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.step[data-status='running'] .index { border-color: var(--accent-color); }
+.step[data-status='completed'] .index { border-color: var(--success-color); }
+.step[data-status='suspended'] .index { border-color: var(--warning-color); }
+.step[data-status='failed'] .index,
+.step[data-status='failed_retryable'] .index,
+.step[data-status='expired'] .index { border-color: var(--error-color); }
+
+.step[data-waiting='true'] .index {
+  background: color-mix(in srgb, var(--warning-color) 28%, transparent);
+  color: var(--text-primary);
+  font-weight: 700;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning-color) 28%, transparent);
+}
+
+.indexStatus {
+  position: absolute;
+  right: -6px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bg-primary);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.waiting {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+
+.upcoming {
+  color: var(--text-muted);
+}
+
+.upcoming .index {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+.upcoming .title {
+  font-weight: 500;
+}
+
+.note {
+  flex: none;
+  padding: 8px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.loop {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
+.pane[data-collapsed='true'] .loop {
+  padding: 2px 0;
+}
+
+.loopSteps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.passBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pass {
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.pass[data-waiting='true'] {
+  border-color: var(--warning-color);
+}
+
+.pass[aria-pressed='true'] {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: var(--on-accent);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Narrow screens: one row above the workspace that scrolls sideways. */
+@media (max-width: 800px) {
+  .pane,
+  .pane[data-single='true'],
+  .pane[data-collapsed='true'] {
+    flex-direction: row;
+    width: 100%;
+  }
+
+  .header,
+  .pane[data-collapsed='true'] .header {
+    padding: 4px;
+    border-right: 1px solid var(--border-color);
+    border-bottom: none;
+  }
+
+  .header > span {
+    display: none;
+  }
+
+  .list {
+    flex: 1 1 0;
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .step,
+  .upcoming {
+    width: auto;
+    max-width: 200px;
+    padding: 4px 8px;
+  }
+
+  .pane[data-collapsed='true'] .step,
+  .pane[data-collapsed='true'] .upcoming {
+    padding: 6px 8px;
+  }
+
+  .title {
+    -webkit-line-clamp: 1;
+  }
+
+  .meta {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+
+  .loop,
+  .loopSteps {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .passBar {
+    flex-wrap: nowrap;
+  }
+
+  .note {
+    max-width: 180px;
+    padding: 4px 8px;
+  }
+}

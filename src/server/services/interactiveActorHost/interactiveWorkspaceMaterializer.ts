@@ -6,12 +6,15 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import * as mammoth from 'mammoth';
 import type { ImmutableInteractiveAttachmentRef } from '../../../shared/types/durableInteractiveTurn';
 import type { RepoReader } from '../../../shared/types/repoReader';
+import {
+  chatAttachmentKind,
+  chatAttachmentTextPath,
+  isChatDocumentKind,
+} from '../../../shared/utils/chatAttachmentFiles';
+import { extractAttachmentText, unreadableAttachmentText } from '../attachmentText';
 
-const DOCX_CONTENT_TYPE =
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const FILE_MODE = 0o600;
 
 export type MaterializeInteractiveWorkspaceInput = Readonly<{
@@ -66,11 +69,6 @@ function resolveUnderDestination(
     );
   }
   return target;
-}
-
-async function extractDocxText(buffer: Buffer): Promise<string> {
-  const result = await mammoth.extractRawText({ buffer });
-  return result.value;
 }
 
 /**
@@ -177,27 +175,29 @@ async function materializeAttachment(
   );
   await writeFileExclusive(destination, target, bytes, signal);
 
-  const isDocx =
-    attachment.name.toLowerCase().endsWith('.docx') ||
-    attachment.contentType === DOCX_CONTENT_TYPE;
-  if (!isDocx) return;
+  const kind = chatAttachmentKind(attachment.name, attachment.contentType);
+  if (!isChatDocumentKind(kind)) return;
 
+  // The prompt names the text copy, so one is written even when the file cannot be read.
+  let text: string;
   try {
-    assertNotAborted(signal);
-    const extracted = await extractDocxText(bytes);
-    const txtRelative = attachment.materializedPath.replace(/\.docx$/i, '.txt');
-    await writeFileExclusive(
-      destination,
-      resolveUnderDestination(destination, txtRelative),
-      extracted,
-      signal,
-    );
+    text = await extractAttachmentText(kind, bytes);
   } catch (error) {
     console.warn(
-      `[interactive] Failed to extract text from ${attachment.name}; keeping raw file`,
+      `[interactive] Failed to extract text from ${attachment.name}`,
       error instanceof Error ? error.message : error,
     );
+    text = unreadableAttachmentText(attachment.name);
   }
+  await writeFileExclusive(
+    destination,
+    resolveUnderDestination(
+      destination,
+      chatAttachmentTextPath(attachment.materializedPath, kind),
+    ),
+    text,
+    signal,
+  );
 }
 
 /**

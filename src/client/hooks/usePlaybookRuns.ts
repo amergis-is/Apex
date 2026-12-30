@@ -9,12 +9,15 @@
  * Polling stops once every step is terminal. A view left open on a finished run should not keep
  * asking, and "is anything still moving" is a question the data already answers.
  */
+import { useCallback, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PLAYBOOK_STEP_RUN_OPEN_STATUSES } from '../../shared/types/playbook';
+import type { ChatAttachment } from '../../shared/types/chat';
 import type {
   PlaybookRunDetail,
   PlaybookRunListResult,
   PlaybookRunStatus,
+  PlaybookRunStatusNote,
   PlaybookStepRunStatus,
   CancelPlaybookRunResponse,
   RetryPlaybookStepResponse,
@@ -116,30 +119,68 @@ export function usePlaybookGate(
   });
 }
 
+export interface InteractiveAgentTurnInput {
+  message: string;
+  attachments?: ChatAttachment[];
+  /** Sent only when the viewer may choose the model. */
+  model?: string;
+}
+
 export function useInteractiveAgentTurn(project: string, runId: string, stepRunId: string) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, string>({
-    mutationFn: (message) => apiFetch(
+  return useMutation<unknown, PlaybookRunApiError, InteractiveAgentTurnInput>({
+    mutationFn: ({ message, attachments, model }) => apiFetch(
       `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-turn?project=${encodeURIComponent(project)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({
+          message,
+          ...(attachments?.length ? { attachments } : {}),
+          ...(model ? { model } : {}),
+        }),
       },
     ),
-    onSuccess: () => invalidateRunQueries(queryClient, project, runId),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateRunQueries(queryClient, project, runId),
+        queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] }),
+      ]);
+    },
   });
+}
+
+/** Reads the run and one step's activity again now, instead of at the next poll. */
+export function useRefreshPlaybookStep(project: string, runId: string, stepRunId: string): () => void {
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    void invalidateRunQueries(queryClient, project, runId);
+    void queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] });
+  }, [queryClient, project, runId, stepRunId]);
+}
+
+export interface InteractiveAgentDecisionInput {
+  decision: 'approved' | 'rejected';
+  feedback?: string;
+  /** Sent with the feedback of a rejection. */
+  attachments?: ChatAttachment[];
+  model?: string;
 }
 
 export function useInteractiveAgentDecision(project: string, runId: string, stepRunId: string) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, { decision: 'approved' | 'rejected'; feedback?: string }>({
-    mutationFn: ({ decision, feedback }) => apiFetch(
+  return useMutation<unknown, PlaybookRunApiError, InteractiveAgentDecisionInput>({
+    mutationFn: ({ decision, feedback, attachments, model }) => apiFetch(
       `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-decision?project=${encodeURIComponent(project)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, ...(feedback !== undefined ? { feedback } : {}) }),
+        body: JSON.stringify({
+          decision,
+          ...(feedback !== undefined ? { feedback } : {}),
+          ...(attachments?.length ? { attachments } : {}),
+          ...(model ? { model } : {}),
+        }),
       },
     ),
     onSuccess: () => invalidateRunQueries(queryClient, project, runId),
@@ -182,6 +223,47 @@ export function usePlaybookRun(project: string | undefined, runId: string | null
     staleTime: 0,
     refetchInterval: (result) => (hasLiveStep(result.state.data) ? POLL_INTERVAL_MS : false),
   });
+}
+
+const STATUS_NOTE_POLL_MS = 30_000;
+/** One hour. A repository without CI never reports, so an open page must stop asking. */
+const STATUS_NOTE_MAX_READS = 120;
+
+/** The run with the status notes of its steps as they are now, such as CI that finished later. */
+export function usePlaybookRunWithCurrentNotes(
+  project: string,
+  run: PlaybookRunDetail | undefined,
+): PlaybookRunDetail | undefined {
+  const hasNotes = Boolean(run?.steps.some((step) =>
+    step.status === 'completed' && (step.outputInline?.statusNote || step.outputInline?.checkSummary)));
+  const runId = run?.runId ?? '';
+  const { data: notes } = useQuery<PlaybookRunStatusNote[]>({
+    queryKey: ['playbook-run-status-notes', project, runId],
+    queryFn: () =>
+      apiFetch<PlaybookRunStatusNote[]>(
+        `/api/playbooks/runs/${encodeURIComponent(runId)}/status-notes?project=${encodeURIComponent(project)}`
+      ),
+    enabled: hasNotes,
+    staleTime: 0,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      (state.dataUpdateCount < STATUS_NOTE_MAX_READS && state.data?.some((note) => note.pending)
+        ? STATUS_NOTE_POLL_MS
+        : false),
+  });
+  return useMemo(() => {
+    if (!run || !notes?.length) return run;
+    const byStep = new Map(notes.map((note) => [note.stepRunId, note]));
+    return {
+      ...run,
+      steps: run.steps.map((step) => {
+        const note = byStep.get(step.id);
+        return note
+          ? { ...step, outputInline: { ...step.outputInline, statusNote: note.text, statusAttention: note.attention } }
+          : step;
+      }),
+    };
+  }, [run, notes]);
 }
 
 export function usePlaybookStepOutput(

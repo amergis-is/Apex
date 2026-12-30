@@ -16,6 +16,7 @@
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/drizzle';
 import { playbookRuns } from '../db/schema';
+import { getDisplayNamesByIds } from './diagramRepository';
 import { suspendReasonForStep } from './playbookSteps/registry';
 import { listPendingGateRows } from './playbookGateService';
 import type {
@@ -66,6 +67,29 @@ function toStepRun(row: Record<string, unknown>): PlaybookStepRun {
     ...step,
     outputInline: step.outputInline ?? null,
   };
+}
+
+/** The user ids a step's output names: who decided, who approved, and who was told. */
+function peopleIdsOf(step: PlaybookStepRun): string[] {
+  const output = step.outputInline;
+  if (!output) return [];
+  const deliveries = Array.isArray(output.deliveries) ? output.deliveries : [];
+  return [
+    output.decidedBy,
+    output.approvedBy,
+    output.recipientUserId,
+    ...deliveries.map((delivery: { recipientUserId?: unknown } | null) => delivery?.recipientUserId),
+  ].filter((id): id is string => typeof id === 'string' && Boolean(id));
+}
+
+function withPeople(step: PlaybookStepRun, names: ReadonlyMap<string, string | null>): PlaybookStepRun {
+  const people = Object.fromEntries(
+    peopleIdsOf(step).flatMap((id) => {
+      const name = names.get(id)?.trim();
+      return name ? [[id, name]] : [];
+    }),
+  );
+  return Object.keys(people).length > 0 ? { ...step, people } : step;
 }
 
 /**
@@ -179,10 +203,15 @@ export async function getRun(project: string, runId: string): Promise<PlaybookRu
       return title ? { ...step, title } : step;
     })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const summary = toSummary(run);
+  const names = await getDisplayNamesByIds([
+    ...new Set([summary.initiatorUserId, ...steps.flatMap(peopleIdsOf)]),
+  ]);
 
   return {
-    ...toSummary(run),
-    steps,
+    ...summary,
+    initiatorName: names.get(summary.initiatorUserId) ?? null,
+    steps: steps.map((step) => withPeople(step, names)),
     currentStepId: currentStep(steps)?.stepId ?? null,
     suspension: suspensionOf(steps),
   };

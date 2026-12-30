@@ -20,7 +20,9 @@ import {
   type PlaybookStepExecutionContext,
   type PlaybookStepOutcome,
 } from './stepRuns';
+import { RECORD_LINK_INSTRUCTION } from './stepLinks';
 import { inferWorkItemId, positiveInteger } from './workItemContext';
+import { executeGitHubIssueCloudAgent } from './githubIssueCloudAgent';
 
 export { ancestorsNearestFirst } from './workItemContext';
 
@@ -36,6 +38,9 @@ export async function executeCloudAgentStep(
   const config = parseStepInput<CloudAgentStepConfig>(STEP_TYPE, context.config);
   const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
   try {
+    if (config.source === 'github-issue') {
+      return await executeGitHubIssueCloudAgent(context, config, deadlineFromNow(deadlineMs));
+    }
     const explicitId = positiveInteger(config.workItemId);
     if (!explicitId && config.workItemSource === 'manual') {
       throw new CloudAgentEligibilityError(
@@ -67,7 +72,8 @@ export async function executeCloudAgentStep(
       project: context.project,
       workItemId,
       ...(config.model?.trim() ? { model: config.model.trim() } : {}),
-      ...(config.prompt?.trim() ? { playbookPrompt: config.prompt } : {}),
+      // First, because a prompt over the length limit is cut at its end.
+      playbookPrompt: [RECORD_LINK_INSTRUCTION, config.prompt?.trim()].filter(Boolean).join('\n\n'),
       isSuperAdmin: Boolean(user?.email && isSuperAdminEmail(user.email)),
       // Apex authors the commits and the pull request. The initiator is added as a reviewer.
       apexAuthored: true,

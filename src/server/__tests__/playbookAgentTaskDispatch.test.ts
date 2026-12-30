@@ -210,7 +210,21 @@ describe('any other Skill runs the agent on its own, as before', () => {
     );
     const prepared = await routeBackgroundWorkflow.mock.calls[0][0].prepareWorker();
     expect(prepareBackgroundWorkflowTurn).toHaveBeenCalledWith('thread-1', 'Summarise the failure.');
-    expect(prepared.prompt).toBe('Summarise the failure.');
+    expect(prepared.prompt).toMatch(/^Summarise the failure\.\n\n## Repository commit/);
+    expect(prepared.prompt).toContain('a'.repeat(40));
+  });
+
+  it('reads the commit the step names instead of the project branch', async () => {
+    isFeatureEnabled.mockResolvedValue(true);
+    prepareBackgroundWorkflowTurn.mockResolvedValue({
+      prompt: 'Review it.', skillPath: AUTONOMOUS_PATH, skillContent: 'body', model: 'claude-4', groundedSha: 'a'.repeat(40),
+    });
+    routeBackgroundWorkflow.mockResolvedValue({ route: 'worker', runId: 'v2-run-1' });
+
+    await executeCursorAgentStep(context({ skillPath: AUTONOMOUS_PATH, prompt: 'Review it.', repositoryRef: 'b'.repeat(40) }));
+
+    const prepared = await routeBackgroundWorkflow.mock.lastCall![0].prepareWorker();
+    expect(prepared.groundedSha).toBe('b'.repeat(40));
   });
 
   it('runs on its own when no Skill is named (the default is non-interactive)', async () => {

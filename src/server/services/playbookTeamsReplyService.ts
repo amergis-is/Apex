@@ -161,7 +161,7 @@ export async function handleInteractiveTeamsReply(
       userId: input.userOid,
       message,
     });
-    await context.sendActivity('Sent to the agent. Its reply will follow here.');
+    await context.sendActivity('Sent to the agent. Open the Playbook run in Apex to read its reply.');
   } catch (error) {
     if (error instanceof AgentTaskChatError) {
       await context.sendActivity(error.message);

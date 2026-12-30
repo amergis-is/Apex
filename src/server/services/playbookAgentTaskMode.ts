@@ -3,7 +3,7 @@
  * Playbook steps.
  *
  * Skill-type and skill-contract frontmatter are retired: the graph node's `stepType` alone decides
- * whether a step runs autonomously or opens an interactive chat with an assignee.
+ * whether a step runs autonomously or opens an interactive chat.
  */
 import type { PlaybookGraph } from '../../shared/types/playbook';
 import type { AgentTaskMode } from '../../shared/utils/playbookAgentTask';
@@ -32,10 +32,24 @@ export function assertAgentTaskConfigForMode(
   mode: AgentTaskMode,
 ): void {
   const deadline = config?.deadlineMs;
+  const handoff = config?.handoffToGate !== undefined;
+  const initiatorReviews = config?.reviewByInitiator === true;
+  if (handoff && mode !== 'interactive') {
+    throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" needs an Interactive agent step to hand off a proposal.`);
+  }
+  if (initiatorReviews && mode !== 'interactive') {
+    throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" needs interactive mode for review by the run initiator.`);
+  }
   if (mode === 'interactive') {
+    if (typeof config?.repositoryRef === 'string' && config.repositoryRef.trim()) {
+      throw new PlaybookGraphNodeRuleError(nodeId, `Interactive agent "${nodeId}" reads the project branch. Use an Agent task to read another commit or branch.`);
+    }
     const hasAssignee = [config?.assigneeUserId, config?.assigneeEmail]
       .some((value) => typeof value === 'string' && value.trim().length > 0);
-    if (!hasAssignee) {
+    if ((handoff || initiatorReviews) && (config?.assigneeUserId !== undefined || config?.assigneeEmail !== undefined)) {
+      throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" chats with the run initiator. Remove the static assignee.`);
+    }
+    if (!handoff && !initiatorReviews && !hasAssignee) {
       throw new PlaybookGraphNodeRuleError(
         nodeId,
         `Interactive agent "${nodeId}" needs an assignee to chat with the agent and approve its result.`,
@@ -61,16 +75,28 @@ export function assertAgentTaskConfigForMode(
   }
 }
 
+export function assertAgentTaskHandoffTarget(graph: PlaybookGraph | undefined, nodeId: string, gateId: unknown): void {
+  const edges = graph?.edges.filter(edge => edge.from === nodeId);
+  if (edges?.length !== 1 || edges[0].condition !== undefined || edges[0].to !== gateId
+    || !graph?.nodes.some(target => target.id === gateId && target.stepType === 'approval-gate')) {
+    throw new PlaybookGraphNodeRuleError(nodeId, `Agent task "${nodeId}" must have one unconditional connection directly to its specified approval gate.`);
+  }
+}
+
 /** Publish check: every `cursor-agent` and `interactive-agent` node's config fits its step type. */
 export function assertAgentTasksFitTheirSkills(
   graph: PlaybookGraph,
   _modes?: ReadonlyArray<{ nodeId: string; mode: AgentTaskMode }>,
 ): void {
   for (const node of graph.nodes) {
+    const gateId = node.config?.handoffToGate;
     if (node.stepType === 'interactive-agent') {
       assertAgentTaskConfigForMode(node.id, node.config, 'interactive');
+      if (gateId !== undefined) assertAgentTaskHandoffTarget(graph, node.id, gateId);
     } else if (node.stepType === 'cursor-agent') {
       assertAgentTaskConfigForMode(node.id, node.config, 'autonomous');
+    } else {
+      if (gateId !== undefined) throw new PlaybookGraphNodeRuleError(node.id, 'Only an interactive Agent task can use handoffToGate.');
     }
   }
 }

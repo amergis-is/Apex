@@ -1,3 +1,15 @@
+import type { IssueReceipts } from '../services/githubIssueReceipts';
+
+const mockReceipts = new Map<string, IssueReceipts>();
+jest.mock('../services/githubIssueReceipts', () => ({
+  changeIssueReceipts: async (id: string, fingerprint: string, change: (items: IssueReceipts['items']) => unknown) => {
+    const ledger = mockReceipts.get(id) ?? { fingerprint, items: {} };
+    if (ledger.fingerprint !== fingerprint) throw new Error('The approved proposal or default repository changed.');
+    mockReceipts.set(id, ledger);
+    return change(ledger.items);
+  },
+}));
+
 const mockSkillRows = jest.fn<Promise<Array<{ skillRepo: string; isDefault: boolean }>>, []>();
 const mockCatalogRows = jest.fn<Promise<Array<{ cloneUrl: string }>>, []>();
 
@@ -17,9 +29,10 @@ import {
   GITHUB_WRITE_OPERATIONS,
   resolveProjectGitHubScope,
   resolveRepository,
+  restoreApprovedPullRequestDocuments,
   type GitHubProjectScope,
 } from '../services/githubConnectorOperations';
-import { playbookConnectorHandlerKeys } from '../services/playbookConnectorHandlers';
+import { playbookConnectorHandler, playbookConnectorHandlerKeys } from '../services/playbookConnectorHandlers';
 import { PLAYBOOK_CONNECTORS } from '../../shared/types/playbookConnectors';
 
 const SCOPE: GitHubProjectScope = {
@@ -87,12 +100,21 @@ describe('resolveProjectGitHubScope and resolveRepository', () => {
 
     const scope = await resolveProjectGitHubScope('Apex');
     expect(scope.defaultOwner).toBe('acme-platform');
+    expect(scope.defaultRepository).toBe('acme-platform/apex');
     expect(scope.allowedOwners).toEqual(['acme-platform', 'acme-labs', 'acme']);
   });
 
   it('throws when neither GITHUB_ORG nor a project GitHub repository is configured', async () => {
     delete process.env.GITHUB_ORG;
     await expect(resolveProjectGitHubScope('Apex')).rejects.toThrow(/GitHub organization is not configured/);
+  });
+
+  it('resolves a bare default only against GITHUB_ORG, never an unrelated project repository', async () => {
+    mockSkillRows.mockResolvedValue([{ skillRepo: 'api', isDefault: true }]);
+    mockCatalogRows.mockResolvedValue([{ cloneUrl: 'https://github.com/acme-labs/other' }]);
+    expect((await resolveProjectGitHubScope('Apex')).defaultRepository).toBe('acme/api');
+    delete process.env.GITHUB_ORG;
+    expect((await resolveProjectGitHubScope('Apex')).defaultRepository).toBeUndefined();
   });
 
   it('resolves bare and qualified repositories within allowed owners and rejects foreign owners', () => {
@@ -375,6 +397,237 @@ describe('GitHub read and write operations', () => {
     }));
   });
 
+  describe('get PR review input', () => {
+    const url = 'https://github.com/acme/api/pull/9';
+    const baseSha = 'a'.repeat(40);
+    const headSha = 'b'.repeat(40);
+    const metadata = { number: 9, head: { sha: headSha }, base: { sha: baseSha }, body: 'Author says Playwright passed.' };
+    const read = (pullRequestUrl = url, documents?: Record<string, string>) => GITHUB_OPERATIONS['get-pull-request-review-input']({
+      project: 'Apex', scope: SCOPE, parameters: { pullRequestUrl, ...documents },
+    });
+
+    it('gets the diff and checks for the same immutable revision', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({
+          total_count: 2,
+          check_runs: [
+            { name: 'lint', status: 'completed', conclusion: 'success' },
+            { name: 'Playwright', status: 'in_progress' },
+          ],
+        }));
+
+      expect(JSON.parse(await read())).toMatchObject({
+        pullRequestUrl: url, baseSha, headSha, diff: expect.stringContaining('+test();'),
+        body: metadata.body, diffStatus: 'complete',
+        checksSummary: { total: 2, passed: 1, pending: 1 },
+      });
+      expect(fetchMock.mock.calls.map(([target, init]) => [String(target), init?.method])).toEqual([
+        ['https://api.github.com/repos/acme/api/pulls/9', 'GET'],
+        [`https://api.github.com/repos/acme/api/compare/${baseSha}...${headSha}`, 'GET'],
+        [`https://api.github.com/repos/acme/api/commits/${headSha}/check-runs?per_page=100`, 'GET'],
+      ]);
+      expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get('accept')).toBe('application/vnd.github.diff');
+    });
+
+    const spec = { path: 'spec/SPEC-export.md', markdown: '# Approved scope\n\nAn exact second paragraph.' };
+    const plan = { path: 'tasks/export-plan.md', markdown: '# Technical plan' };
+    const documents = {
+      specification: JSON.stringify({ files: [spec] }),
+      implementationPlan: JSON.stringify({ files: [plan] }),
+    };
+    const matchedLink = (path: string, ref = headSha) => `https://github.com/acme/api/blob/${ref}/${path}`;
+    const bodyWithLinks = `[Spec](${matchedLink(spec.path)})\n[Plan](${matchedLink(plan.path, 'cursor/export')})`;
+    const asGitHubFile = (markdown: string) => respond({
+      type: 'file', encoding: 'base64', content: Buffer.from(markdown).toString('base64'),
+    });
+
+    it('verifies the approved files and links at the same immutable head as the diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond({ ...metadata, head: { ...metadata.head, ref: 'cursor/export' }, body: bodyWithLinks }))
+        .mockResolvedValueOnce(asGitHubFile(spec.markdown.replace(/\n/g, '\r\n') + '\r\n'))
+        .mockResolvedValueOnce(asGitHubFile(plan.markdown))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+
+      expect(JSON.parse(await read(url, documents))).toMatchObject({
+        headSha, verifiedDocuments: [matchedLink(spec.path), matchedLink(plan.path)], diffStatus: 'complete',
+      });
+      expect(fetchMock.mock.calls.slice(1, 3).map(([target]) => String(target))).toEqual([
+        `https://api.github.com/repos/acme/api/contents/${spec.path}?ref=${headSha}`,
+        `https://api.github.com/repos/acme/api/contents/${plan.path}?ref=${headSha}`,
+      ]);
+    });
+
+    it.each([
+      { body: metadata.body, file: asGitHubFile(spec.markdown), reason: 'does not link' },
+      { body: bodyWithLinks, file: respond({ message: 'Not Found' }, { status: 404 }), reason: 'Could not read the approved document' },
+      { body: bodyWithLinks, file: asGitHubFile('# Unapproved text'), reason: 'does not contain the approved content' },
+    ])('refuses to report delivery when the PR $reason', async ({ body, file, reason }) => {
+      fetchMock.mockResolvedValueOnce(respond({ ...metadata, head: { ...metadata.head, ref: 'cursor/export' }, body }));
+      if (body === bodyWithLinks) fetchMock.mockResolvedValueOnce(file).mockResolvedValueOnce(asGitHubFile(plan.markdown));
+      await expect(read(url, documents)).rejects.toThrow(reason);
+      expect(fetchMock.mock.calls.every(([target]) => !String(target).includes('/compare/'))).toBe(true);
+    });
+
+    describe('restoring approved documents after a build', () => {
+      const newSha = 'c'.repeat(40);
+      const branchLinks = [spec, plan].map(({ path }) => `[Doc](${matchedLink(path, 'cursor/export')})`).join('\n');
+      const pullRequest = (overrides: Record<string, unknown> = {}) => respond({
+        number: 9, state: 'open', body: branchLinks, base: { sha: baseSha },
+        head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'acme/api' } }, ...overrides,
+      });
+      const restore = () => restoreApprovedPullRequestDocuments({
+        project: 'Apex', scope: SCOPE, pullRequestUrl: url, ...documents,
+      });
+      const mockCommit = () => fetchMock
+        .mockResolvedValueOnce(respond({ tree: { sha: 'old-tree' } }))
+        .mockResolvedValueOnce(respond({ sha: 'new-tree' }))
+        .mockResolvedValueOnce(respond({ sha: newSha }))
+        .mockResolvedValueOnce(respond({ ref: 'refs/heads/cursor/export' }))
+        .mockResolvedValueOnce(pullRequest({ head: { sha: newSha } }));
+      const writes = () => fetchMock.mock.calls
+        .filter(([, init]) => init?.method !== 'GET')
+        .map(([target, init]) => [init?.method, new URL(String(target)).pathname, JSON.parse(String(init?.body))]);
+
+      it('commits the exact text of a reworded and a missing document in one commit', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(asGitHubFile('# Approved scope\n\nA reworded paragraph.'))
+          .mockResolvedValueOnce(respond({ message: 'Not Found' }, { status: 404 }));
+        mockCommit();
+
+        expect(await restore()).toEqual({ restored: [spec.path, plan.path], linked: [] });
+        expect(writes()).toEqual([
+          ['POST', '/repos/acme/api/git/trees', {
+            base_tree: 'old-tree',
+            tree: [spec, plan].map(({ path, markdown }) => ({ path, mode: '100644', type: 'blob', content: `${markdown}\n` })),
+          }],
+          ['POST', '/repos/acme/api/git/commits', expect.objectContaining({ tree: 'new-tree', parents: [headSha] })],
+          ['PATCH', '/repos/acme/api/git/refs/heads/cursor/export', { sha: newSha, force: false }],
+        ]);
+      });
+
+      it('replaces links to the old commit after it restores a file', async () => {
+        const body = [spec, plan].map(({ path }) => `[Doc](${matchedLink(path)})`).join('\n');
+        fetchMock
+          .mockResolvedValueOnce(pullRequest({ body }))
+          .mockResolvedValueOnce(asGitHubFile('# Reworded'))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        mockCommit().mockResolvedValueOnce(respond({}));
+
+        expect(await restore()).toEqual({ restored: [spec.path], linked: [spec.path, plan.path] });
+        const [method, path, payload] = writes().slice(-1)[0];
+        expect([method, path]).toEqual(['PATCH', '/repos/acme/api/pulls/9']);
+        expect(payload.body).toContain(body);
+        for (const document of [spec, plan]) expect(payload.body).toContain(`(${matchedLink(document.path, 'cursor/export')})`);
+      });
+
+      it('writes nothing when the documents already match and are linked', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(asGitHubFile(`${spec.markdown}\n`))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        expect(await restore()).toEqual({ restored: [], linked: [] });
+        expect(writes()).toEqual([]);
+      });
+
+      it('writes nothing when only the spacing differs, but restores a changed indent', async () => {
+        const approved = { path: spec.path, markdown: '# Scope\n\n| Item | 3 |\n\n- One\n  - Two' };
+        const run = (committed: string) => {
+          fetchMock
+            .mockResolvedValueOnce(pullRequest())
+            .mockResolvedValueOnce(asGitHubFile(committed))
+            .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+          return restoreApprovedPullRequestDocuments({
+            project: 'Apex', scope: SCOPE, pullRequestUrl: url, ...documents,
+            specification: JSON.stringify({ files: [approved] }),
+          });
+        };
+        expect(await run('# Scope  \r\n\r\n| Item |  3 |\r\n\r\n- One\r\n  - Two\r\n\r\n')).toEqual({ restored: [], linked: [] });
+        expect(writes()).toEqual([]);
+
+        const restoring = run('# Scope\n\n| Item | 3 |\n\n- One\n- Two');
+        mockCommit();
+        expect((await restoring).restored).toEqual([spec.path]);
+      });
+
+      it.each([
+        { name: 'a closed PR', overrides: { state: 'closed' } },
+        { name: 'a PR from a fork', overrides: { head: { sha: headSha, ref: 'cursor/export', repo: { full_name: 'someone/api' } } } },
+      ])('does not change $name', async ({ overrides }) => {
+        fetchMock.mockResolvedValueOnce(pullRequest(overrides));
+        expect(await restore()).toEqual({ restored: [], linked: [] });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not treat an unreadable file as a missing file', async () => {
+        fetchMock
+          .mockResolvedValueOnce(pullRequest())
+          .mockResolvedValueOnce(respond({ message: 'Server error' }, { status: 500 }))
+          .mockResolvedValueOnce(asGitHubFile(plan.markdown));
+        await expect(restore()).rejects.toThrow('GitHub answered 500');
+        expect(writes()).toEqual([]);
+      });
+    });
+
+    it.each([
+      'https://other.example/acme/api/pull/9',
+      'https://github.com/other-org/api/pull/9',
+      'https://github.com/acme/api/issues/9',
+    ])('refuses an invalid or out-of-project URL before reading it: %s', async (invalidUrl) => {
+      await expect(read(invalidUrl)).rejects.toThrow();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('marks a capped diff and unavailable checks', async () => {
+      const largeDiff = 'diff --git a/file.ts b/file.ts\n' + '+line\n'.repeat(12_000);
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond(largeDiff, { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ message: 'Not authorized' }, { status: 403 }));
+      const input = JSON.parse(await read());
+      expect(input).toMatchObject({ diffStatus: 'truncated', checksSummary: null, headSha });
+      expect(input.files).toEqual([{ path: 'file.ts', status: 'modified', additions: 0, deletions: 0, diff: 'cut' }]);
+      expect(largeDiff.startsWith(input.diff.split('\n[The diff of this file')[0])).toBe(true);
+      expect(input.diff.length).toBeLessThan(largeDiff.length);
+    });
+
+    it('does not present a missing file as a complete diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond({ ...metadata, changed_files: 2 }))
+        .mockResolvedValueOnce(respond('diff --git a/file.ts b/file.ts\n+test();', { contentType: 'text/plain' }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+      expect(JSON.parse(await read())).toMatchObject({
+        diffStatus: 'truncated', reason: 'The diff file count does not match the pull request.',
+      });
+    });
+
+    it('preserves the PR link and reports when GitHub cannot supply a diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond({ message: 'Not found' }, { status: 404 }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }));
+      expect(JSON.parse(await read())).toMatchObject({
+        pullRequestUrl: url, headSha, diffStatus: 'unavailable', diff: '',
+        reason: expect.stringContaining('GitHub answered 404'),
+        checksSummary: { total: 0 },
+      });
+    });
+
+    it('lists the changed files when GitHub cannot supply a diff', async () => {
+      fetchMock
+        .mockResolvedValueOnce(respond(metadata))
+        .mockResolvedValueOnce(respond({ message: 'Too large' }, { status: 406 }))
+        .mockResolvedValueOnce(respond({ total_count: 0, check_runs: [] }))
+        .mockResolvedValueOnce(respond([{ filename: 'src/a.ts', status: 'added', additions: 9, deletions: 0 }]));
+      expect(JSON.parse(await read())).toMatchObject({
+        diffStatus: 'unavailable', files: [{ path: 'src/a.ts', status: 'added', additions: 9, deletions: 0, diff: 'missing' }],
+      });
+    });
+  });
+
   it('lists repository issues without pull requests and supports org-wide issue search', async () => {
     fetchMock.mockResolvedValueOnce(respond([
       { number: 3, title: 'Real bug', state: 'open', user: { login: 'ada' }, labels: [{ name: 'bug' }], assignees: [], html_url: 'u1' },
@@ -608,6 +861,123 @@ describe('GitHub read and write operations', () => {
       });
     });
 
+    describe('create-issue-set', () => {
+      const publish = playbookConnectorHandler('github', 'create-issue-set')!;
+      const primary = { title: 'Release checklist', body: 'Track the release.' };
+      const children = [{ title: 'Report', body: 'Publish the report.' }, { title: 'Audit', body: 'Audit the release.' }];
+      const url = (number: number) => `https://github.com/acme-labs/Apex/issues/${number}`;
+      const call = (proposal: unknown = primary, stepRunId = 'step-set') => publish({
+        project: 'Apex', initiatorUserId: 'user', stepRunId, parameters: { proposal: JSON.stringify(proposal) },
+      });
+      beforeEach(() => {
+        mockReceipts.clear();
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/Apex', isDefault: true }]);
+      });
+      afterEach(() => {
+        fetchMock.mockReset();
+      });
+
+      it('publishes a single primary once per step execution, not once per title', async () => {
+        fetchMock.mockResolvedValueOnce(respond({ number: 31 })).mockResolvedValueOnce(respond({ number: 32 }));
+        const first = await call();
+        expect(JSON.parse(first)).toEqual({ issueNumber: 31, issueUrl: url(31), issueLinks: `Primary #31: ${primary.title} — ${url(31)}`, links: [{ label: 'Issue #31', url: url(31) }] });
+        expect(await call()).toBe(first);
+        expect(JSON.parse(await call(primary, 'other-step')).issueNumber).toBe(32);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([0, 1])('recovers an unconfirmed POST for item %s without duplicating any issue', async (ambiguous) => {
+        const published: Array<{ title: string; body: string; number: number }> = [];
+        let visible = false;
+        fetchMock.mockImplementation(async (request: URL, init: RequestInit) => {
+          expect(request.origin + request.pathname).toBe('https://api.github.com/repos/acme-labs/Apex/issues');
+          expect(init.redirect).toBe('error');
+          if (init.method === 'POST') {
+            const number = 40 + published.length;
+            published.push({ ...JSON.parse(String(init.body)), number });
+            if (published.length === ambiguous + 1) {
+              if (ambiguous === 0) throw new Error('response timed out');
+              return respond({ message: 'Service Unavailable' }, { status: 503 });
+            }
+            return respond({ number });
+          }
+          expect(request.searchParams.get('state')).toBe('all');
+          expect(request.searchParams.get('sort')).toBe('updated');
+          expect(request.searchParams.get('since')).toBe(mockReceipts.get('step-set')!.items[ambiguous].since);
+          // A copied marker on a PR or a title match without the hidden marker is not a receipt.
+          const item = published[ambiguous];
+          if (!visible) return respond([{ ...item, body: '' }, { ...item, number: 900, pull_request: {} }]);
+          if (request.searchParams.get('page') === '1') return respond(Array(100).fill({ body: 'unrelated', created_at: '2000-01-01T00:00:00Z' }));
+          return respond([{ ...item, state: 'closed' }]);
+        });
+        const proposal = { ...primary, children };
+        await expect(call(proposal)).rejects.toThrow(ambiguous === 0 ? /timed out/ : /503/);
+        await expect(call(proposal)).rejects.toThrow(/not confirmed/);
+        visible = true;
+        const result = await call(proposal);
+        expect(await call(proposal)).toBe(result);
+        expect(published.map(row => row.title)).toEqual([primary.title, ...children.map(row => row.title)]);
+        expect(published[0].body).toContain(primary.body);
+        for (const child of published.slice(1)) expect(child.body).toContain(`Tracking issue: ${url(40)}`);
+        const output = JSON.parse(result);
+        expect(output.issueNumber).toBe(40);
+        expect(output.issueUrl).toBe(url(40));
+        expect(output.issueLinks.split('\n')).toEqual(published.map(({ number }) => expect.stringContaining(url(number))));
+      });
+
+      it('does not send another POST while the first caller still awaits GitHub', async () => {
+        let started!: () => void;
+        const pending = new Promise<void>(resolve => { started = resolve; });
+        let finish!: (response: Response) => void;
+        fetchMock.mockImplementationOnce(() => {
+          started();
+          return new Promise<Response>(resolve => { finish = resolve; });
+        }).mockResolvedValueOnce(respond([]));
+        const first = call();
+        await pending;
+        await expect(call()).rejects.toThrow(/not confirmed/);
+        finish(respond({ number: 31 }));
+        expect(JSON.parse(await first).issueNumber).toBe(31);
+        expect(fetchMock.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
+      });
+
+      it.each([403, 422, 429])('retries only the rejected child after HTTP %s and pins the proposal and repository', async status => {
+        fetchMock.mockResolvedValueOnce(respond({ number: 9 }))
+          .mockResolvedValueOnce(respond({ message: 'Issue not created' }, { status }))
+          .mockResolvedValueOnce(respond({ number: 10 }));
+        const proposal = { ...primary, children: children.slice(0, 1) };
+        await expect(call(proposal)).rejects.toThrow(`GitHub answered ${status}`);
+        await expect(call({ ...proposal, body: 'different' })).rejects.toThrow(/proposal or default repository changed/);
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/other', isDefault: true }]);
+        await expect(call(proposal)).rejects.toThrow(/repository changed/);
+        mockSkillRows.mockResolvedValue([{ skillRepo: 'acme-labs/Apex', isDefault: true }]);
+        expect(JSON.parse(await call(proposal)).issueLinks).toContain(url(10));
+        expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).title))
+          .toEqual([primary.title, children[0].title, children[0].title]);
+      });
+
+      it.each([
+        null, [], {}, { ...primary, body: '   ' }, { ...primary, title: 'x'.repeat(257) },
+        { ...primary, body: 'x'.repeat(16_001) }, { ...primary, repository: 'other/repo' },
+        { ...primary, children: Array(6).fill(children[0]) }, { ...primary, children: [children[0], {}] },
+        { ...primary, children: [{ ...children[0], children: [] }] },
+        { ...primary, children: Array(5).fill({ title: 'ok', body: '🎯'.repeat(4000) }) },
+      ])('rejects invalid proposals before posting anything (case %#)', async (proposal) => {
+        await expect(call(proposal)).rejects.toThrow(/proposal/i);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('requires JSON, a trusted step ID and the configured default repository', async () => {
+        const args = { project: 'Apex', initiatorUserId: 'user', stepRunId: 'step', parameters: { proposal: '{' } };
+        await expect(publish(args)).rejects.toThrow(/JSON/);
+        await expect(publish({ ...args, parameters: { proposal: '{}', repository: 'acme/other' } })).rejects.toThrow(/only the proposal/i);
+        await expect(publish({ ...args, stepRunId: undefined })).rejects.toThrow(/step run/);
+        mockSkillRows.mockResolvedValue([]);
+        await expect(call()).rejects.toThrow(/default GitHub repository/);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+    });
+
     it('dispatches a workflow (204), creates a release, and executes rest-write', async () => {
       fetchMock.mockResolvedValueOnce(respond(null, { status: 204 }));
 
@@ -626,6 +996,7 @@ describe('GitHub read and write operations', () => {
         repository: 'acme/api',
         workflow: 'deploy.yml',
         ref: 'main',
+        url: 'https://github.com/acme/api/actions/workflows/deploy.yml',
       });
       expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
         ref: 'main',

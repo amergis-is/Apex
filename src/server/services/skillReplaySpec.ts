@@ -14,6 +14,7 @@ import {
   type AiRunV2DocumentSpecification,
 } from '../../shared/types/aiRunV2DocumentSpec';
 import type { ReplayOutput, SkillExperimentSubjectType } from '../../shared/types/skillExperiment';
+import { REPOSITORY_WAIT } from './repoRead/repositoryWait';
 
 const REPLAY_THREAD_PREFIX = 'skill-replay:';
 
@@ -50,11 +51,18 @@ export class SkillReplayError extends Error {
   }
 }
 
+/** A replay waits by today's rule. Runs from before the wait existed carry none. */
+function withRepositoryWait(original: unknown): unknown {
+  if (!original || typeof original !== 'object' || !('groundedSha' in original)) return original;
+  return { ...original, repositoryWait: REPOSITORY_WAIT };
+}
+
 /** The original run's specification with the Skill swapped. Throws when the original cannot be replayed. */
 export function buildReplayGenerationSpec(
-  original: unknown,
+  originalSpecification: unknown,
   input: Readonly<{ subjectType: SkillExperimentSubjectType; skillContent: string; threadId: string }>,
 ): AiRunV2DocumentSpecification {
+  const original = withRepositoryWait(originalSpecification);
   if (!isAiRunV2DocumentSpecification(original)) {
     throw new SkillReplayError('The original run has no complete V2 specification to replay.');
   }

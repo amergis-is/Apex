@@ -154,6 +154,31 @@ describe('interactive attachment store', () => {
     });
   });
 
+  it.each([
+    [
+      'features.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ],
+    ['contract.pdf', 'application/pdf', 'application/pdf'],
+    // Windows reports a CSV file as an Excel file when Excel is installed.
+    ['features.csv', 'application/vnd.ms-excel', 'text/csv'],
+  ])('stores %s reported as %s with type %s', async (name, type, contentType) => {
+    const uploadData = jest.fn().mockResolvedValue({});
+    const store = createInteractiveAttachmentStore({
+      container: containerWith({ uploadData }),
+    });
+
+    const stored = await store.upload({
+      threadId: THREAD_ID,
+      turnId: TURN_ID,
+      attachment: { id: ATTACHMENT_ID, name, type, size: 3, content: 'abc' },
+    });
+
+    expect(stored).toMatchObject({ name, contentType });
+    expect(uploadData).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects unsupported attachment content with the stable 415 code', async () => {
     const store = createInteractiveAttachmentStore({
       container: containerWith({ uploadData: jest.fn() }),

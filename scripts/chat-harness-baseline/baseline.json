@@ -462,6 +462,9 @@
         }
       }
     },
+    "playbook-step": {
+      "status": "not recorded yet"
+    },
     "my-work-item": {
       "targets": {
         "send_to_feedback": {

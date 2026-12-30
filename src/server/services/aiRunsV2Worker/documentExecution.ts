@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import {
   JUDGE_RESULT_FILE,
 } from '../../../shared/types/aiRunV2EvaluationSpec';
 import type { BackgroundWorkflowClass } from '../../../shared/types/backgroundWorkflow';
+import type { AgentRunPhase } from '../../../shared/types/chat';
 import type { RepoReader } from '../../../shared/types/repoReader';
 import {
   computeTurnCostFromSdkUsage,
@@ -33,7 +34,9 @@ import {
   RepoServiceReader,
   resolveRepoReadServiceUrl,
 } from '../repoRead/repoServiceReader';
+import { RepoReaderError } from '../repoReader';
 import { checkJudgeOutput } from '../workflowEvaluationJudgeOutput';
+import { createActivityTextBatcher } from './activityTextBatcher';
 import type { ArtifactFile } from './artifactUploader';
 import { isTransientCursorConnectionError } from './transientCursorError';
 import type { ExecuteWorkload, ExecutionOutcome } from './worker';
@@ -43,6 +46,8 @@ const ARTIFACT_OUTPUT_PREFIX = 'output/';
 /** One retry for a dropped Cursor connection; any other failure ends the run. */
 const MAX_CURSOR_ATTEMPTS = 2;
 const CURSOR_RETRY_DETAIL = 'Retrying after the Cursor connection dropped';
+/** People see this on the run page while the worker waits for the pinned commit. */
+const REPOSITORY_WAIT_DETAIL = 'Preparing the repository…';
 
 type CreateExecution = (
   snapshot: Readonly<ExecutionSnapshot>,
@@ -60,6 +65,7 @@ export type DocumentExecutionDependencies = Readonly<{
   signInAzure?: () => Promise<void>;
   tempRoot?: string;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
 }>;
 
 function isExpectedOutputPath(
@@ -470,18 +476,49 @@ async function openDocumentRepository(
 
   const serviceUrl = resolveRepoReadServiceUrl();
   if (serviceUrl) {
-    const reader = new RepoServiceReader({
+    return new RepoServiceReader({
       identity,
       baseUrl: serviceUrl,
       signal,
     });
-    await raceOperation(reader.listDir(''), signal);
-    return reader;
   }
 
   throw new Error(
     'The document worker has no worker-visible repository reader for the pinned SHA',
   );
+}
+
+/**
+ * Returns once the pinned commit can be read. The read service answers `LOCAL_READ_UNAVAILABLE`
+ * while it fetches a commit it has not seen, such as right after a push, or while it starts. Any
+ * other error, or the end of the specification's wait, fails the run. Returns true when it waited.
+ */
+async function waitForRepository(input: {
+  repository: RepoReader;
+  specification: AiRunV2DocumentSpecification;
+  signal: AbortSignal;
+  onWaiting: () => Promise<void>;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const wait = input.specification.repositoryWait;
+  if (!wait) throw new Error('Document specification has a repository and no repository wait');
+  const deadline = input.now() + wait.limitMs;
+  let waited = false;
+  for (;;) {
+    try {
+      await raceOperation(input.repository.listDir(''), input.signal);
+      return waited;
+    } catch (error) {
+      const notReady = error instanceof RepoReaderError && error.code === 'LOCAL_READ_UNAVAILABLE';
+      if (!notReady || input.signal.aborted || input.now() + wait.retryMs > deadline) throw error;
+      if (!waited) {
+        waited = true;
+        await raceOperation(input.onWaiting(), input.signal);
+      }
+      await raceOperation(input.sleep(wait.retryMs), input.signal);
+    }
+  }
 }
 
 function executionSnapshot(
@@ -535,6 +572,8 @@ function executionSnapshot(
 }
 
 function isSuccessfulWait(result: CursorExecutionResult): boolean {
+  // The turn ended with its answer, but the run did not settle in time, so the core cancelled it.
+  if (result.completedOnTurnEnd && result.waitResult.status === 'cancelled') return true;
   return (
     result.waitResult.status === 'finished'
     || result.waitResult.status === 'completed'
@@ -617,6 +656,8 @@ export function createDocumentExecute(
   const signInAzure = dependencies.signInAzure ?? ensureInsightsAzureLogin;
   const tempRoot = dependencies.tempRoot ?? os.tmpdir();
   const now = dependencies.now ?? Date.now;
+  const sleep = dependencies.sleep
+    ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
   return async ({
     specification: unknownSpecification,
@@ -671,6 +712,37 @@ export function createDocumentExecute(
       const repository = readsPinnedRepository
         ? await raceOperation(openRepository(specification, signal), signal)
         : undefined;
+      if (repository) {
+        // Only activity events reach the run page; plain progress checkpoints do not.
+        const showPhase = async (phase: AgentRunPhase, detail?: string): Promise<void> => {
+          const timestamp = new Date(now()).toISOString();
+          const phaseEvent = {
+            phase,
+            status: 'running' as const,
+            ...(detail ? { detail } : {}),
+          };
+          await checkpoints.publishActivity?.({
+            ...phaseEvent,
+            eventId: randomUUID(),
+            threadId: specification.threadId,
+            runId: command.runId,
+            sourceInstance: 'ai-runs-v2-document-worker',
+            sequence: 0,
+            timestamp,
+            type: 'phase',
+            event: { ...phaseEvent, type: 'phase', runId: command.runId, eventTimestamp: timestamp },
+          });
+        };
+        const waited = await waitForRepository({
+          repository,
+          specification,
+          signal,
+          onWaiting: () => showPhase('setup', REPOSITORY_WAIT_DETAIL),
+          now,
+          sleep,
+        });
+        if (waited) await raceOperation(showPhase('analysis'), signal);
+      }
       if (playbookAgentNeedsAzureCli(snapshot)) {
         await raceOperation(signInAzure(), signal);
       }
@@ -681,19 +753,24 @@ export function createDocumentExecute(
         signal,
       );
       let sequence = 0;
-      const runCursor = (active: WorkerCursorExecution) =>
-        executeWithAbort(
-          active,
-          () =>
-            executeCursorExecutionCore({
+      const runCursor = async (active: WorkerCursorExecution): Promise<CursorExecutionResult> => {
+        const activity = checkpoints.publishActivity
+          ? createActivityTextBatcher({ send: (event) => checkpoints.publishActivity!(event) })
+          : null;
+        try {
+          const finished = await executeWithAbort(
+            active,
+            () => executeCursorExecutionCore({
               snapshot,
               run: active.run,
+              // Without this a finished step waits for Cursor to close the run.
+              turnEnd: specification.workflowClass === 'playbook-step' ? active.turnEnd : undefined,
               context: {
                 runId: command.runId,
                 sourceInstance: 'ai-runs-v2-document-worker',
               },
               sink: {
-                publish: (_event, envelope) => checkpoints.publishActivity?.(envelope)
+                publish: (_event, envelope) => activity?.publish(envelope)
                   ?? checkpoints.publishProgress(
                     envelope.phase,
                     envelope.status,
@@ -707,8 +784,16 @@ export function createDocumentExecute(
               },
               nextSequence: () => ++sequence,
             }),
-          signal,
-        );
+            signal,
+          );
+          if (activity) await raceOperation(activity.flush(), signal);
+          return finished;
+        } catch (error) {
+          const flushed = activity?.flush().catch(() => undefined);
+          if (!signal.aborted) await flushed;
+          throw error;
+        }
+      };
 
       let result: CursorExecutionResult;
       for (let attempt = 1; ; attempt += 1) {
@@ -793,7 +878,10 @@ export function createDocumentExecute(
       return {
         files,
         durationMs: Math.max(0, now() - startedAt),
-        ...(result.text.trim() ? { detail: result.text.trim().slice(0, 500) } : {}),
+        // A Playbook step already streamed this reply into its log, so a detail would repeat it.
+        ...(reply && specification.workflowClass !== 'playbook-step'
+          ? { detail: reply.slice(0, 500) }
+          : {}),
         ...(usageWithCost ? { usage: usageWithCost } : {}),
       };
     } catch (error) {

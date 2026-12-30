@@ -8,6 +8,10 @@
 import type { ChatAttachment } from '../../../shared/types/chat';
 import type { HarnessAreaId } from '../../../shared/types/chatHarness';
 import type { FrozenInteractiveToolGrant } from '../../../shared/types/durableInteractiveTurn';
+import {
+  chatAttachmentKind,
+  unsupportedAttachmentMessage,
+} from '../../../shared/utils/chatAttachmentFiles';
 import { getStoredAdoTokenForUser } from '../adoStoredUserToken';
 import type { DurableInteractiveToolGrantInput } from '../durableInteractiveTurnService';
 import {
@@ -128,7 +132,7 @@ export async function resolveHarnessToolGrant(
 
 export type ValidateHarnessAttachmentsResult =
   | { ok: true; attachments: ChatAttachment[] }
-  | { ok: false; code: string; message: string; statusCode: 400 | 413 };
+  | { ok: false; code: string; message: string; statusCode: 400 | 413 | 415 };
 
 /**
  * Validate `send` command attachments against the same limits enforced by
@@ -186,6 +190,15 @@ export function validateHarnessAttachments(
         statusCode: 400,
       };
     }
+    const type = typeof candidate.type === 'string' ? candidate.type : 'text/plain';
+    if (chatAttachmentKind(candidate.name, type) === null) {
+      return {
+        ok: false,
+        code: 'invalid-attachments',
+        message: unsupportedAttachmentMessage(candidate.name),
+        statusCode: 415,
+      };
+    }
     const size = Number(candidate.size);
     if (!Number.isFinite(size) || size < 0) {
       return {
@@ -215,7 +228,7 @@ export function validateHarnessAttachments(
     validated.push({
       id: candidate.id,
       name: candidate.name,
-      type: typeof candidate.type === 'string' ? candidate.type : 'text/plain',
+      type,
       size,
       content: candidate.content,
       ...(candidate.encoding === 'base64' ? { encoding: 'base64' as const } : {}),

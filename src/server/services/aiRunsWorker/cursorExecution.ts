@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto';
 import type { ExecutionSnapshot } from '../../../shared/types/agentRunLifecycle';
 import { isPlaybookAgentRunPolicy } from '../../../shared/types/playbookExecutionCapability';
 import type { RepoReader } from '../../../shared/types/repoReader';
-import type { CursorExecutionRun } from '../cursorExecutionCore';
+import {
+  createCursorTurnEndMonitor,
+  type CursorExecutionRun,
+  type CursorTurnEndResult,
+} from '../cursorExecutionCore';
 import { createNativeReadTools } from '../nativeReadToolAdapter';
 import {
   buildCursorModelSelection,
@@ -20,6 +24,8 @@ export type WorkerCursorExecutionRun = CursorExecutionRun & {
 
 export type WorkerCursorExecution = {
   run: WorkerCursorExecutionRun;
+  /** Resolves when Cursor reports the end of the turn, which can be before the run closes. */
+  turnEnd?: Promise<CursorTurnEndResult>;
   readUsage?(): Promise<unknown>;
   dispose(): Promise<void>;
 };
@@ -139,13 +145,15 @@ export async function createLocalCursorExecution(
       enforcing && snapshot.skillContent && !snapshot.prompt.includes(snapshot.skillContent)
         ? `${snapshot.skillContent}\n\n---\n\n${snapshot.prompt}`
         : snapshot.prompt;
+    const turnEndMonitor = createCursorTurnEndMonitor();
     const run = await raceSendStartup(
-      acquired.send(prompt),
+      acquired.send(prompt, { onDelta: (update) => turnEndMonitor.observe(update) }),
       signal,
       () => acquired.dispose(),
     );
     return {
       run: run as unknown as WorkerCursorExecutionRun,
+      turnEnd: turnEndMonitor.completion,
       readUsage: () => acquired.readUsage(),
       dispose: () => acquired.dispose(),
     };

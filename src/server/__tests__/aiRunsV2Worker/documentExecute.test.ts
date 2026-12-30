@@ -8,6 +8,7 @@ import {
 } from '../../../shared/types/aiRunV2';
 import type { AiRunV2DocumentSpecification } from '../../../shared/types/aiRunV2DocumentSpec';
 import type { RepoReader } from '../../../shared/types/repoReader';
+import { RepoReaderError } from '../../services/repoReader';
 import {
   collectDocumentArtifacts,
   createDocumentExecute,
@@ -52,6 +53,7 @@ function specification(
     groundedSha: 'abc123',
     repository: 'apex',
     provider: 'ado',
+    repositoryWait: { limitMs: 120_000, retryMs: 5_000 },
     scratchInputs: [
       {
         path: '.ai-pilot/kickoff-transcript.md',
@@ -525,6 +527,72 @@ describe('V2 document execution', () => {
       }),
     ).rejects.toThrow('Cursor failed');
     expect(createExecution).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when the pinned commit is not ready', () => {
+    const syncing = new RepoReaderError(
+      'LOCAL_READ_UNAVAILABLE',
+      'Repository is syncing the pinned commit. Retry this question in a minute.',
+      true,
+    );
+
+    function run(listDir: jest.Mock) {
+      let clock = 0;
+      const sleep = jest.fn(async (ms: number) => {
+        clock += ms;
+      });
+      const createExecution = jest.fn().mockRejectedValue(new Error('agent start reached'));
+      const publishActivity = jest.fn().mockResolvedValue(undefined);
+      const execute = createDocumentExecute({
+        openRepository: jest.fn().mockResolvedValue({ ...repoReader, listDir }),
+        createExecution,
+        now: () => clock,
+        sleep,
+      });
+      const result = execute({
+        specification: specification(),
+        command: command(),
+        checkpoints: { ...checkpoints(), publishActivity },
+        signal: new AbortController().signal,
+      });
+      return { result, sleep, createExecution, publishActivity };
+    }
+
+    it('waits, says so on the run page, and then starts the agent', async () => {
+      const listDir = jest.fn()
+        .mockRejectedValueOnce(syncing)
+        .mockRejectedValueOnce(syncing)
+        .mockResolvedValue([]);
+      const { result, sleep, publishActivity } = run(listDir);
+
+      await expect(result).rejects.toThrow('agent start reached');
+
+      expect(listDir).toHaveBeenCalledTimes(3);
+      expect(sleep.mock.calls).toEqual([[5_000], [5_000]]);
+      expect(publishActivity.mock.calls.map(([event]) => [event.type, event.phase, event.detail])).toEqual([
+        ['phase', 'setup', 'Preparing the repository…'],
+        ['phase', 'analysis', undefined],
+      ]);
+    });
+
+    it('stops at the limit the specification carries', async () => {
+      const { result, sleep, createExecution } = run(jest.fn().mockRejectedValue(syncing));
+
+      await expect(result).rejects.toBe(syncing);
+
+      expect(sleep).toHaveBeenCalledTimes(24);
+      expect(createExecution).not.toHaveBeenCalled();
+    });
+
+    it('does not wait when the repository refuses access', async () => {
+      const denied = new RepoReaderError('ACCESS_DENIED', 'Access denied', false);
+      const { result, sleep, publishActivity } = run(jest.fn().mockRejectedValue(denied));
+
+      await expect(result).rejects.toBe(denied);
+
+      expect(sleep).not.toHaveBeenCalled();
+      expect(publishActivity).not.toHaveBeenCalled();
+    });
   });
 
   it('aborts a repository reader that hangs during startup', async () => {
@@ -1065,7 +1133,7 @@ describe('V2 document execution', () => {
       skillPath: 'foundation-skills/foundation/maxview-incident-investigation/SKILL.md',
       scratchInputs: [{ path: '.ai-pilot/kickoff-context.md', content: '# Document' }],
     });
-    const repoReader = { kind: 'repo' };
+    const repoReader = { kind: 'repo', listDir: jest.fn().mockResolvedValue([]) };
     const openRepository = jest.fn().mockResolvedValue(repoReader);
     const signInAzure = jest.fn().mockResolvedValue(undefined);
     const createExecution = jest.fn(async (_snapshot, checkout) => {

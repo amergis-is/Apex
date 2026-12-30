@@ -11,6 +11,7 @@ import {
   type SDKImage,
   type SDKMessage,
 } from '@cursor/sdk';
+import type { CursorCloudCredential } from '../../shared/types/agentRunLifecycle';
 import type { SkillProvider } from '../../shared/types/projectSettings';
 import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
 // My Work cloud agents start with Agent.create. The container script
@@ -21,6 +22,7 @@ import type { CloudAgentActivityEvent } from '../../shared/types/devWorkbench';
 //   isContainerAgentId,
 //   streamCursorContainerCliRun,
 // } from './cursorContainerCliService';
+import { summarizeCursorToolInput } from './cursorExecutionCore';
 import { resolveGitRemote } from './repoCacheService';
 
 export interface BuildLaunchOptions {
@@ -30,7 +32,11 @@ export interface BuildLaunchOptions {
   openPullRequest: boolean;
 }
 
-interface LaunchCloudAgentBase {
+export interface CloudAgentCredentialOptions {
+  cursorCredential?: CursorCloudCredential;
+}
+
+interface LaunchCloudAgentBase extends CloudAgentCredentialOptions {
   project: string;
   prompt: string;
   /** Required. A blank model is refused before any SDK call. */
@@ -146,20 +152,29 @@ export async function buildCloudRepoUrl(
   return toCloudRepoUrl(remote.url);
 }
 
-/** Cloud Agent.create clones Azure DevOps as the user. A service-account key is rejected. */
-function cursorUserLevelApiKey(): string {
-  const apiKey = process.env.CURSOR_USER_LEVEL_API_KEY?.trim();
+/** Azure DevOps and existing runs keep the user key. Never fall back for GitHub playbook runs. */
+function cursorCloudApiKey(credential: CursorCloudCredential | undefined): string {
+  const setting = credential === 'github-playbook-service'
+    ? 'CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY'
+    : 'CURSOR_USER_LEVEL_API_KEY';
+  const apiKey = process.env[setting]?.trim();
   if (!apiKey) {
-    throw new Error('CURSOR_USER_LEVEL_API_KEY is not set on the server.');
+    throw new Error(`${setting} is not set on the server.`);
   }
   return apiKey;
 }
 
-function loadCloudRun(cloudAgentId: string, cursorRunId: string): Promise<Run> {
-  return Agent.getRun(cursorRunId, {
+interface CloudRunReference extends CloudAgentCredentialOptions {
+  project: string;
+  cloudAgentId: string;
+  cursorRunId: string;
+}
+
+function loadCloudRun(input: CloudRunReference): Promise<Run> {
+  return Agent.getRun(input.cursorRunId, {
     runtime: 'cloud',
-    agentId: cloudAgentId,
-    apiKey: cursorUserLevelApiKey(),
+    agentId: input.cloudAgentId,
+    apiKey: cursorCloudApiKey(input.cursorCredential),
   });
 }
 
@@ -276,7 +291,7 @@ export async function launchCloudAgent(
   const target = resolveLaunchTarget(input);
   const repoUrl = await buildCloudRepoUrl(input.skillProvider, input.project, input.skillRepo);
   const agent = await Agent.create({
-    apiKey: cursorUserLevelApiKey(),
+    apiKey: cursorCloudApiKey(input.cursorCredential),
     model: { id: target.model },
     name: input.workItemTitle,
     cloud: {
@@ -319,9 +334,9 @@ export async function sendFollowUpToCloudAgent(input: {
   cloudAgentId: string;
   prompt: string;
   model: string;
-}): Promise<LaunchCloudAgentResult> {
+} & CloudAgentCredentialOptions): Promise<LaunchCloudAgentResult> {
   const agent = await Agent.resume(input.cloudAgentId, {
-    apiKey: cursorUserLevelApiKey(),
+    apiKey: cursorCloudApiKey(input.cursorCredential),
     model: { id: input.model },
   });
   try {
@@ -357,10 +372,10 @@ export interface CloudAgentConversationRun {
 export async function readCloudAgentConversation(input: {
   cloudAgentId: string;
   limit?: number;
-}): Promise<CloudAgentConversationRun[]> {
+} & CloudAgentCredentialOptions): Promise<CloudAgentConversationRun[]> {
   const page = await Agent.listRuns(input.cloudAgentId, {
     runtime: 'cloud',
-    apiKey: cursorUserLevelApiKey(),
+    apiKey: cursorCloudApiKey(input.cursorCredential),
     limit: input.limit ?? 10,
   });
   const runs: CloudAgentConversationRun[] = [];
@@ -377,15 +392,11 @@ export async function readCloudAgentConversation(input: {
   return runs;
 }
 
-export async function getCloudAgentRun(input: {
-  project: string;
-  cloudAgentId: string;
-  cursorRunId: string;
-}): Promise<CloudAgentRunObservation> {
+export async function getCloudAgentRun(input: CloudRunReference): Promise<CloudAgentRunObservation> {
   // if (isContainerAgentId(input.cloudAgentId)) {
   //   return getCursorContainerCliRun(containerExecutionName(input.cloudAgentId, input.cursorRunId));
   // }
-  const run = await loadCloudRun(input.cloudAgentId, input.cursorRunId);
+  const run = await loadCloudRun(input);
   return observeCloudRun(run);
 }
 
@@ -395,11 +406,18 @@ function clip(value: string, max: number): string {
   return `${trimmed.slice(0, max - 1)}…`;
 }
 
-/** Reply and thinking chunks keep a leading or trailing space so the log can join them. */
-function streamChunk(value: string, max: number): string {
-  const collapsed = value.replace(/\s+/g, ' ');
-  if (collapsed.length <= max) return collapsed;
-  return `${collapsed.slice(0, max - 1)}…`;
+const MAX_STREAM_CHUNK_CHARS = 8_000;
+
+/** A chunk can end inside a word, so its spacing stays as sent and the log joins chunks directly. */
+function streamChunk(value: string): string {
+  return value.length <= MAX_STREAM_CHUNK_CHARS ? value : `${value.slice(0, MAX_STREAM_CHUNK_CHARS - 1)}…`;
+}
+
+/** The file, command or search of a tool call, without the rest of its arguments. */
+function toolTarget(args: unknown): string | undefined {
+  const summary = summarizeCursorToolInput(args) as { target?: unknown; args?: { target?: unknown } } | undefined;
+  const target = summary?.target ?? summary?.args?.target;
+  return typeof target === 'string' && target ? target : undefined;
 }
 
 /** One Cursor SDK stream message becomes one drawer row. */
@@ -413,30 +431,36 @@ export function sdkMessageToActivity(
         .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
         .map((block) => block.text)
         .join('');
-      if (!text.trim()) return null;
+      if (!text) return null;
       return {
         id: `assistant:${message.run_id}:${index}`,
         kind: 'assistant',
         title: 'Assistant',
-        detail: streamChunk(text, 500),
+        detail: streamChunk(text),
       };
     }
     case 'thinking':
-      if (!message.text.trim()) return null;
+      if (!message.text) return null;
       return {
         id: `thinking:${message.run_id}:${index}`,
         kind: 'thinking',
         title: 'Thinking',
-        detail: streamChunk(message.text, 500),
+        detail: streamChunk(message.text),
       };
-    case 'tool_call':
+    case 'tool_call': {
+      const target = toolTarget(message.args);
+      const connected = (message.args as { toolName?: unknown } | undefined)?.toolName;
       return {
         id: `tool:${message.call_id}:${message.status}`,
         kind: 'tool',
-        title: message.name,
+        title: message.name === 'mcp' && typeof connected === 'string' && connected
+          ? `mcp:${connected}`
+          : message.name,
         detail: message.status === 'error' ? 'Failed' : message.status === 'completed' ? 'Completed' : 'Running',
         status: message.status === 'error' ? 'failed' : message.status,
+        ...(target ? { target } : {}),
       };
+    }
     case 'status':
       return {
         id: `status:${message.run_id}:${message.status}:${index}`,
@@ -456,18 +480,14 @@ export function sdkMessageToActivity(
   }
 }
 
-export async function* streamCloudAgentRun(input: {
-  project: string;
-  cloudAgentId: string;
-  cursorRunId: string;
-}): AsyncGenerator<CloudAgentActivityEvent> {
+export async function* streamCloudAgentRun(input: CloudRunReference): AsyncGenerator<CloudAgentActivityEvent> {
   // if (isContainerAgentId(input.cloudAgentId)) {
   //   yield* streamCursorContainerCliRun(
   //     containerExecutionName(input.cloudAgentId, input.cursorRunId),
   //   );
   //   return;
   // }
-  const run = await loadCloudRun(input.cloudAgentId, input.cursorRunId);
+  const run = await loadCloudRun(input);
   if (!run.supports('stream')) {
     throw new Error(run.unsupportedReason('stream') ?? 'This Cursor run cannot be streamed.');
   }
@@ -501,18 +521,14 @@ export async function* streamCloudAgentRun(input: {
 const STREAM_REOPEN_ATTEMPTS = 3;
 const STREAM_REOPEN_DELAY_MS = 1000;
 
-export async function cancelCursorCloudAgentRun(input: {
-  project: string;
-  cloudAgentId: string;
-  cursorRunId: string;
-}): Promise<void> {
+export async function cancelCursorCloudAgentRun(input: CloudRunReference): Promise<void> {
   // if (isContainerAgentId(input.cloudAgentId)) {
   //   await cancelCursorContainerCliRun(
   //     containerExecutionName(input.cloudAgentId, input.cursorRunId),
   //   );
   //   return;
   // }
-  const run = await loadCloudRun(input.cloudAgentId, input.cursorRunId);
+  const run = await loadCloudRun(input);
   if (!run.supports('cancel')) {
     throw new Error(run.unsupportedReason('cancel') ?? 'This Cursor run cannot be cancelled.');
   }
@@ -528,13 +544,10 @@ export async function cancelCursorCloudAgentRun(input: {
  */
 export type CursorSteerOutcome = 'delivered' | 'queued' | 'not_delivered' | 'unavailable';
 
-export async function steerCursorCloudAgentRun(input: {
-  project: string;
-  cloudAgentId: string;
-  cursorRunId: string;
+export async function steerCursorCloudAgentRun(input: CloudRunReference & {
   prompt: string;
 }): Promise<CursorSteerOutcome> {
-  const run = await loadCloudRun(input.cloudAgentId, input.cursorRunId);
+  const run = await loadCloudRun(input);
   // The SDK types `steer` as optional and `supports()` does not list it, so check the method itself.
   if (typeof run.steer !== 'function') return 'unavailable';
   try {

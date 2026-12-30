@@ -347,6 +347,7 @@ jobs:
         env:
           APP_NAME: app-scrum-dev
           RG_NAME: rg-scrum-dev
+          CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY: ${{ secrets.CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY }}
         run: |
           # Resolve the interactive live-bus (Redis) connection at deploy time so
           # the WS gateway subscribes to the same pub/sub the actor host publishes
@@ -369,10 +370,20 @@ jobs:
             echo "Interactive live bus: no redis-apex-ai* cache in $RG_NAME — live bus stays disabled (durable replay only)."
           fi
 
+          # Write the Playbook key only when the dev secret exists, so a deploy
+          # without it keeps the value already set on the app.
+          PLAYBOOK_KEY_SETTINGS=()
+          if [ -n "$CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY" ]; then
+            PLAYBOOK_KEY_SETTINGS=("CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY=$CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY")
+          else
+            echo "CURSOR_GITHUB_PLAYBOOK_SERVICE_API_KEY secret is not set; keeping the app's current value."
+          fi
+
           az webapp config appsettings set \
             --name $APP_NAME \
             --resource-group $RG_NAME \
             --settings \
+              "${PLAYBOOK_KEY_SETTINGS[@]}" \
               SCM_DO_BUILD_DURING_DEPLOYMENT=false \
               ENABLE_ORYX_BUILD=false \
               WEBSITE_RUN_FROM_PACKAGE=1 \

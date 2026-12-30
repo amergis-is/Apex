@@ -8,6 +8,7 @@ import type {
   PlaybookStepOutputEnvelope,
 } from '../../shared/types/playbook';
 import { resolveDataRoot } from '../utils/dataDir';
+import { validStepLinks } from './playbookSteps/stepLinks';
 
 export const PLAYBOOK_STEP_OUTPUT_CONTAINER = 'playbook-step-outputs';
 export const DEFAULT_INLINE_OUTPUT_MAX_BYTES = 32_768;
@@ -158,6 +159,14 @@ function safeKeySegment(value: string): string {
 
 const SUMMARY_FIELDS = new Set([
   'agentRunId',
+  'approvedBy',
+  'checkSummary',
+  'headSha',
+  'issueNumber',
+  'issueUrl',
+  'pullRequestUrl',
+  'statusAttention',
+  'statusNote',
   'completedAt',
   'continuation',
   'error',
@@ -169,6 +178,7 @@ const SUMMARY_FIELDS = new Set([
   'status',
   'threadId',
   'verdict',
+  'workItemId',
 ]);
 
 export function summarizePlaybookStepOutput(
@@ -189,6 +199,9 @@ export function summarizePlaybookStepOutput(
       summary[key] = value;
     }
   }
+  // The run page reads links from the summary, so a large output must not drop them.
+  const links = validStepLinks(output.links);
+  if (links.length > 0) summary.links = links;
   return summary;
 }
 

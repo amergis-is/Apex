@@ -23,6 +23,7 @@ import { useLinkFeatureRequestInterview } from '../hooks/useFeatureRequests';
 import { usePersistStagedLinks } from '../hooks/useLinkedContext';
 import { DEFAULT_MODEL_ID } from '../config/models';
 import { resolveAvailableModelId } from '../../shared/utils/modelAvailability';
+import { CHAT_ATTACHMENT_ACCEPT } from '../../shared/utils/chatAttachmentFiles';
 import { friendlyChatProgressLabel } from '../../shared/utils/chatProgressCopy';
 import {
   useInterview,
@@ -893,7 +894,7 @@ const NewInterviewCompose: React.FC = () => {
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+            accept={CHAT_ATTACHMENT_ACCEPT}
             className={styles.fileInput}
             onChange={handleAttachmentChange}
             disabled={isSending}
@@ -2409,7 +2410,7 @@ export const ExistingInterviewView: React.FC<{ id: string }> = ({ id }) => {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".txt,.pdf,.docx,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+              accept={CHAT_ATTACHMENT_ACCEPT}
               className={styles.fileInput}
               onChange={handleAttachmentChange}
               disabled={isInteractionBusy || isSending}

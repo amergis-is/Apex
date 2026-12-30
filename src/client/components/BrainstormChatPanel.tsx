@@ -29,6 +29,7 @@ import type { AgentChatSession } from '../hooks/useAgentChatSession';
 import { brainstormKeys, useBrainstormMessages } from '../hooks/useBrainstormSessions';
 import { useBrainstormCitations, useBrainstormSources } from '../hooks/useBrainstormSources';
 import { useChatAttachments } from '../hooks/useChatAttachments';
+import { CHAT_ATTACHMENT_ACCEPT } from '../../shared/utils/chatAttachmentFiles';
 import { useAvailableModels } from '../hooks/useProjectSkillConfig';
 import { useSpeechInput } from '../hooks/useSpeechInput';
 import {
@@ -874,7 +875,7 @@ export const BrainstormChatPanel: React.FC<BrainstormChatPanelProps> = ({ projec
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.sql,.yml,.yaml,.xml,.html,.css,.docx,.png,.jpg,.jpeg,.gif,.webp"
+              accept={CHAT_ATTACHMENT_ACCEPT}
               onChange={(event) => { void handleAttachmentChange(event); }}
               style={{ display: 'none' }}
               {...{ 'data-testid': 'brainstorm-composer-file-input' }}

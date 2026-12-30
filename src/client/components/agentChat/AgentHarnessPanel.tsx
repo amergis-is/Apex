@@ -16,6 +16,7 @@ import {
 } from './AgentComposer';
 import { AgentConnectionBanner } from './AgentConnectionBanner';
 import { AgentLiveWorkBox } from './AgentLiveWorkBox';
+import { ApexBotAvatar } from '../ApexBotAvatar';
 import { AgentMessage } from './AgentMessage';
 import { AgentMessageFailure } from './AgentMessageFailure';
 import { AgentSummaryNotice } from './AgentSummaryNotice';
@@ -87,6 +88,8 @@ export interface AgentHarnessPanelComposerConfig {
   models?: AgentComposerModelOption[];
   modelsLoading?: boolean;
   onModelChange?: (modelId: string) => void;
+  /** Shows the model but blocks changing it. The text says why. */
+  modelLockedReason?: string;
   trailingActions?: React.ReactNode;
   sendButton?: React.ReactNode;
   before?: React.ReactNode;
@@ -142,10 +145,21 @@ export interface AgentHarnessPanelProps {
   fallbackProgressLabel?: string;
   /** Optional extra className on root. */
   className?: string;
+  /**
+   * `centered` keeps the transcript, proposal and composer in one readable column with no band
+   * behind the composer. Use it when the chat is the main content of a wide pane.
+   */
+  layout?: 'default' | 'centered';
+  /** Lists the files sent with each user message under its text. */
+  showMessageAttachments?: boolean;
   /** Optional choice click handler forwarded to AgentMessage. */
   onChoiceSelect?: (value: string) => void;
   /** Optional message copy / custom class for AgentMessage. */
   messageClassName?: string;
+  /** Shows this name above each agent reply, so the reader sees who wrote it. */
+  agentName?: string;
+  /** Work the agent does under the text it already wrote. It shows as a progress row there. */
+  streamingStatus?: string | null;
   /** Optional loading override. */
   isLoading?: boolean;
   /** Optional load error override. */
@@ -186,8 +200,12 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   emptyState,
   fallbackProgressLabel,
   className,
+  layout = 'default',
+  showMessageAttachments = false,
   onChoiceSelect,
   messageClassName,
+  agentName,
+  streamingStatus = null,
   isLoading = false,
   loadError,
   onRetryLoad,
@@ -200,6 +218,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   const receiptBeforeSteerRef = useRef<HarnessReceiptView | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
+  const centered = layout === 'centered';
   const isControlledDraft = draft !== undefined;
   const currentDraft = isControlledDraft ? draft : internalDraft;
 
@@ -412,6 +431,10 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
     toolGroup: toolGroupTestId,
   };
 
+  const renderAgentHeader = agentName
+    ? () => <span className={styles.agentName}>{agentName}</span>
+    : undefined;
+
   // Live work vs streaming token preview
   const hasRunningTool =
     toolProgress.some((tool) => tool.status === 'running') ||
@@ -421,7 +444,22 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         (entry.kind === 'tool-group' && entry.tools?.some((tool) => tool.status === 'running')),
     );
 
-  const showLiveWorkBox = (isWorking || Boolean(session.isRetrying)) && (!streamingText || hasRunningTool);
+  // A reply clears the turn's work, but the run can end a few seconds later. With the reply on screen
+  // and no new work, a "working" row would be wrong. New work or progress shows the row again.
+  const replyIsComplete =
+    transcriptItems[transcriptItems.length - 1]?.role === 'agent' &&
+    !isSending &&
+    !isAwaitingAgentResponse &&
+    !session.isRetrying &&
+    !session.progressLabel &&
+    !session.progressPhase &&
+    !session.thinkingText &&
+    activity.length === 0 &&
+    toolProgress.length === 0;
+  const showLiveWorkBox =
+    (isWorking || Boolean(session.isRetrying)) &&
+    !replyIsComplete &&
+    (!streamingText || hasRunningTool);
   const showStreamingPreview = Boolean(streamingText);
 
   const liveWorkBox: React.ReactNode = showLiveWorkBox ? (
@@ -445,6 +483,8 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         thinking: thinkingTestId,
         steps: stepsTestId,
         toolGroup: toolGroupTestId,
+        thoughtProcess: thoughtProcessTestId,
+        thoughtProcessToggle: thoughtProcessToggleTestId,
       }}
     />
   ) : null;
@@ -468,7 +508,18 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         isRunning={isRunning}
         locked
         className={messageClassName}
+        renderHeader={renderAgentHeader}
       />
+      {streamingStatus && !showLiveWorkBox ? (
+        <p
+          className={chatStyles.activityHeader}
+          role="status"
+          {...{ 'data-testid': `${testIdPrefix}-streaming-status` }}
+        >
+          <ApexBotAvatar />
+          {streamingStatus}
+        </p>
+      ) : null}
     </div>
   ) : null;
 
@@ -587,6 +638,17 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
             >
               <div className={chatStyles.userBubble}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
+                {showMessageAttachments && item.attachments?.length ? (
+                  <ul
+                    className={styles.messageAttachments}
+                    aria-label="Attached files"
+                    {...{ 'data-testid': `${testIdPrefix}-message-attachments-${item.id}` }}
+                  >
+                    {item.attachments.map((attachment) => (
+                      <li key={attachment.id}>{attachment.name}</li>
+                    ))}
+                  </ul>
+                ) : null}
                 {item.failed ? (
                   <span
                     className={chatStyles.messageFailureBadge}
@@ -637,6 +699,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
                 isRunning={isRunning}
                 locked={!canWrite}
                 className={messageClassName}
+                renderHeader={renderAgentHeader}
               />
               {slots?.messageActions ? (
                 <div
@@ -667,7 +730,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
 
   return (
     <div
-      className={`${styles.panel} ${className ?? ''}`.trim()}
+      className={`${styles.panel} ${centered ? styles.panelCentered : ''} ${className ?? ''}`.trim()}
       data-harness-area={area}
       {...{ 'data-testid': rootTestId }}
     >
@@ -773,6 +836,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
               ) : null}
 
               <AgentComposer
+                className={centered ? styles.composerCentered : undefined}
                 value={currentDraft}
                 onChange={handleDraftChange}
                 onSend={handleSend}
@@ -800,6 +864,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
                 models={composer?.models}
                 modelsLoading={composer?.modelsLoading}
                 onModelChange={composer?.onModelChange}
+                modelLockedReason={composer?.modelLockedReason}
                 steer={
                   isSteerSupported
                     ? {

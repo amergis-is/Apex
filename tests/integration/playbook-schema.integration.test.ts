@@ -19,6 +19,7 @@ import {
 } from './support/scratch-db';
 
 const MIGRATE_TIMEOUT = 600_000;
+const REQUESTER_CHAT_MIGRATION = '20261222120000_restore_requester_playbook_chat_steps.sql';
 
 const APEX_TABLES = [
   'playbook_definitions',
@@ -85,6 +86,51 @@ afterAll(async () => {
 });
 
 describe('VT-01 — migrations create the documented shape', () => {
+  it('updates legacy requester chat nodes and step rows without changing their saved data', async () => {
+    const versionId = await seedPublishedVersion('Legacy requester chat');
+    const intake = {
+      id: 'intake',
+      stepType: 'cursor-agent',
+      config: { skillPath: 'agent-skills/apex/requirement-issue-intake/SKILL.md', handoffToGate: 'approve' },
+    };
+    const nodes = [
+      intake,
+      { id: 'spec', stepType: 'cursor-agent', config: { agentMode: 'interactive', reviewByInitiator: true } },
+      { id: 'qa', stepType: 'cursor-agent', config: { agentMode: 'autonomous' } },
+    ];
+    const graph = { nodes, edges: [{ from: 'intake', to: 'spec' }] };
+    await query('UPDATE playbook_definition_versions SET graph = $1 WHERE id = $2', [JSON.stringify(graph), versionId]);
+    const runId = await seedRun(versionId);
+    const draft = { threadId: 'old-thread', assigneeUserId: USER_OID, proposalText: 'Existing draft' };
+    await query(
+      `INSERT INTO playbook_step_runs (run_id, step_id, step_type, output_inline)
+       VALUES ($1, 'intake', 'cursor-agent', $2), ($1, 'qa', 'cursor-agent', NULL)`,
+      [runId, JSON.stringify(draft)],
+    );
+
+    const up = fs.readFileSync(path.resolve(__dirname, '../../migrations', REQUESTER_CHAT_MIGRATION), 'utf8')
+      .split('-- Down Migration')[0];
+    await client.query(up);
+    await client.query(up);
+
+    const [version] = await query('SELECT graph FROM playbook_definition_versions WHERE id = $1', [versionId]);
+    expect(version.graph).toEqual({
+      ...graph,
+      nodes: [
+        { ...intake, stepType: 'interactive-agent', config: { ...intake.config, proposalKind: 'github-issues@1' } },
+        { ...nodes[1], stepType: 'interactive-agent' },
+        nodes[2],
+      ],
+    });
+    expect(await query(
+      'SELECT step_id, step_type, output_inline FROM playbook_step_runs WHERE run_id = $1 ORDER BY step_id',
+      [runId],
+    )).toEqual([
+      { step_id: 'intake', step_type: 'interactive-agent', output_inline: draft },
+      { step_id: 'qa', step_type: 'cursor-agent', output_inline: null },
+    ]);
+  });
+
   it('creates all four Apex-owned tables in the public schema', async () => {
     const rows = await query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
@@ -165,11 +211,13 @@ describe('VT-01 — migrations create the documented shape', () => {
 
     expect(Object.keys(byName).sort()).toEqual([
       'agent_run_id',
+      'automatic_retry_count',
       'completed_at',
       'created_at',
       'expires_at',
       'gate_approval_mode',
       'gate_pool_key',
+      'github_issue_receipts',
       'id',
       'input_inline',
       'output_blob_ref',
@@ -188,6 +236,10 @@ describe('VT-01 — migrations create the documented shape', () => {
     expect(byName.output_blob_ref.data_type).toBe('jsonb');
     // Approval-gate and notify steps correlate to no agent run.
     expect(byName.agent_run_id.is_nullable).toBe('YES');
+    // The GitHub issue ledger is separate from input and output because Retry clears the output.
+    // It is null until an issue-filing step records its first receipt.
+    expect(byName.github_issue_receipts.data_type).toBe('jsonb');
+    expect(byName.github_issue_receipts.is_nullable).toBe('YES');
   });
 
   it('creates the documented indexes', async () => {
@@ -339,7 +391,7 @@ describe('VT-05 — a version a run pinned cannot be hard-deleted', () => {
 
     await expect(
       query('DELETE FROM playbook_definition_versions WHERE id = $1', [versionId])
-    ).rejects.toThrow(/violates foreign key constraint/);
+    ).rejects.toMatchObject({ constraint: 'playbook_runs_definition_version_id_fkey' });
   });
 
   it('allows deleting a version no run ever started on', async () => {
@@ -690,6 +742,7 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      REQUESTER_CHAT_MIGRATION,
       '20261214100000_restore-interactive-agent-step.sql',
       '20261210100000_playbook-showcase-metadata.sql',
       '20261209110000_project-playbook-limits.sql',

@@ -68,6 +68,7 @@ import {
   sendFollowUpToCloudAgent,
   steerCursorCloudAgentRun,
   streamCloudAgentRun,
+  type CloudAgentCredentialOptions,
   type CloudAgentConversationRun,
   type CursorSteerOutcome,
   type CloudAgentRunObservation,
@@ -240,6 +241,29 @@ function backgroundSnapshot(
   return snapshot;
 }
 
+function cursorCloudCredentials(
+  snapshot: AgentRunExecutionSnapshot | null | undefined,
+): CloudAgentCredentialOptions {
+  const cursorCredential = backgroundSnapshot(snapshot)?.cloudAgent?.cursorCredential;
+  return cursorCredential ? { cursorCredential } : {};
+}
+
+/**
+ * The final reply of a cloud agent run, read from the provider because Apex does not store it.
+ * Null when the run never started or the provider has no reply.
+ */
+export async function readCloudAgentReply(agentRunId: string): Promise<string | null> {
+  const run = await db.query.agentRuns.findFirst({ where: eq(agentRuns.id, agentRunId) });
+  if (!run?.projectId || !run.cloudAgentIdentity || !run.dispatchMessageId) return null;
+  const observed = await getCloudAgentRun({
+    project: run.projectId,
+    cloudAgentId: run.cloudAgentIdentity,
+    cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
+  });
+  return observed.resultText;
+}
+
 /** Older guided runs omit opensPullRequest and do not wait for a pull request. */
 function guidedSkipsPullRequest(snapshot: AgentRunExecutionSnapshot | null | undefined): boolean {
   const cloud = backgroundSnapshot(snapshot)?.cloudAgent;
@@ -401,7 +425,7 @@ async function pullRequestForRun(
  * request. My Work runs set delivery. Playbook runs leave it unset.
  */
 function pullRequestAuthorFallbackNotice(
-  delivery: 'implementation' | 'guided' | undefined,
+  delivery: NonNullable<ExecutionSnapshot['cloudAgent']>['delivery'],
 ): { title: string; body: string; link: string } {
   const feature = delivery === 'implementation' || delivery === 'guided' ? 'My Work' : 'Playbook';
   return {
@@ -543,6 +567,33 @@ function mapObservedStatus(status: string): AgentRunStatus | null {
   if (normalized === 'error' || normalized === 'failed') return 'failed';
   if (normalized === 'cancelled' || normalized === 'canceled') return 'cancelled';
   return null;
+}
+
+type CloudTerminalStatus = Extract<AgentRunStatus, 'completed' | 'failed' | 'cancelled'>;
+
+function deliveryStatus(snapshot: ExecutionSnapshot | null, observed: CloudAgentRunObservation, prUrl: string | null) {
+  // A GitHub App PR can exist while the agent is still running tests or reviewing its diff.
+  if (prUrl && snapshot?.cloudAgent?.delivery !== 'github-issue') return 'completed';
+  return mapObservedStatus(observed.status);
+}
+
+/** Issue delivery only succeeds when Cursor reports a PR in the repository we sent it. */
+function terminalCloudDelivery(
+  snapshot: ExecutionSnapshot | null,
+  status: CloudTerminalStatus,
+  prUrl: string | null,
+  observed: CloudAgentRunObservation,
+): { status: CloudTerminalStatus; prUrl: string | null; detail?: string; branchName?: string } {
+  const result = { status, prUrl, detail: status === 'failed' ? observed.resultText ?? undefined : undefined };
+  if (snapshot?.cloudAgent?.delivery !== 'github-issue') return result;
+  const branchName = observed.branchName ?? undefined;
+  if (status === 'completed') {
+    const repository = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/pull\/[1-9]\d*\/?$/i.exec(prUrl ?? '')?.[1];
+    if (!repository || repository.toLowerCase() !== snapshot.repository?.toLowerCase()) {
+      return { status: 'failed', prUrl: null, branchName, detail: `Cursor did not report a pull request in ${snapshot.repository}.` };
+    }
+  }
+  return { ...result, branchName };
 }
 
 export interface CloudAgentServiceDeps {
@@ -2055,7 +2106,7 @@ async function claimCloudAgentRunIds(): Promise<string[]> {
  * Continues the job's existing cloud agent when the run names one. If that
  * fails (for example the agent was archived), starts a new agent instead.
  */
-async function continueOrLaunchCloudAgent(input: {
+async function continueOrLaunchCloudAgent(input: CloudAgentCredentialOptions & {
   deps: CloudAgentServiceDeps;
   runId: string;
   reuseCloudAgentId: string | undefined;
@@ -2070,6 +2121,7 @@ async function continueOrLaunchCloudAgent(input: {
       cloudAgentId: input.reuseCloudAgentId,
       prompt: input.prompt,
       model: input.model,
+      ...(input.cursorCredential ? { cursorCredential: input.cursorCredential } : {}),
     });
   } catch (err) {
     console.warn('[cloud-agent] could not continue the cloud agent; starting a new one', JSON.stringify({
@@ -2090,7 +2142,7 @@ async function launchClaimedCloudAgentRun(
   });
   const snapshot = backgroundSnapshot(run?.executionSnapshot);
   const cloud = snapshot?.cloudAgent;
-  const unattended = cloud?.delivery === 'guided';
+  const unattended = cloud?.delivery === 'guided' || cloud?.delivery === 'github-issue';
   const sessionId = run?.devSessionId ?? snapshot?.threadId ?? null;
   if (!run || run.status !== 'queued' || run.cloudAgentIdentity) {
     pendingCloudAgentUserTokens.delete(runId);
@@ -2128,15 +2180,18 @@ async function launchClaimedCloudAgentRun(
     }));
   }
 
+  const credentials = cursorCloudCredentials(snapshot);
   let launched: LaunchCloudAgentResult;
   try {
     launched = await continueOrLaunchCloudAgent({
       deps,
       runId,
+      ...credentials,
       reuseCloudAgentId: cloud.reuseCloudAgentId,
       prompt: cloud.followUpPrompt ?? snapshot.prompt,
       model: snapshot.model,
       launch: () => deps.launchCloudAgent({
+        ...credentials,
         project: snapshot.projectId!,
         prompt: snapshot.prompt!,
         model: snapshot.model!,
@@ -2199,7 +2254,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           jobExecution: launched.cursorRunId,
         }));
-        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId);
+        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId, credentials);
       } else if (
         captured.reason === 'identity_already_set'
         && captured.run?.cloudAgentIdentity !== launched.cloudAgentId
@@ -2208,7 +2263,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           reason: captured.reason,
         }));
-        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId);
+        await stopUntrackedCloudAgent(deps, snapshot.projectId, launched, runId, credentials);
       } else if (captured.reason !== 'identity_already_set') {
         const detail = captured.reason ?? 'Could not record the Cloud Agent';
         console.error('[cloud-agent] could not record the Cursor agent', JSON.stringify({
@@ -2223,6 +2278,7 @@ async function launchClaimedCloudAgentRun(
           runId,
           detail,
           captured.run,
+          credentials,
         );
       }
       scheduleCloudAgentDispatch();
@@ -2258,6 +2314,7 @@ async function launchClaimedCloudAgentRun(
         runId,
         detail,
         latest ?? null,
+        credentials,
       );
     }
     scheduleCloudAgentDispatch();
@@ -2277,13 +2334,14 @@ async function failLaunchAfterCursorCreate(
   runId: string,
   detail: string,
   recorded: { dispatchMessageId?: string | null; cloudAgentIdentity?: string | null } | null,
+  credentials: CloudAgentCredentialOptions,
 ): Promise<void> {
   const ours = recorded?.cloudAgentIdentity === launched.cloudAgentId
     || recorded?.dispatchMessageId === launched.cursorRunId;
   const fence = ours
     ? (recorded?.dispatchMessageId ?? launched.cursorRunId)
     : null;
-  await stopUntrackedCloudAgent(deps, projectId, launched, runId);
+  await stopUntrackedCloudAgent(deps, projectId, launched, runId, credentials);
   const terminal = await markTerminal(runId, {
     status: 'failed',
     detail,
@@ -2311,12 +2369,14 @@ async function stopUntrackedCloudAgent(
   project: string,
   launched: LaunchCloudAgentResult,
   runId: string,
+  credentials: CloudAgentCredentialOptions,
 ): Promise<void> {
   try {
     await deps.cancelCursorCloudAgentRun({
       project,
       cloudAgentId: launched.cloudAgentId,
       cursorRunId: launched.cursorRunId,
+      ...credentials,
     });
   } catch (err) {
     console.error('[cloud-agent] could not stop the job for a run that was not recorded', JSON.stringify({
@@ -2371,6 +2431,7 @@ export async function reconcileRunningCloudAgentRuns(
           project: row.projectId,
           cloudAgentId: row.cloudAgentIdentity,
           cursorRunId: row.dispatchMessageId,
+          ...cursorCloudCredentials(row.executionSnapshot),
         });
         const snapshot = backgroundSnapshot(row.executionSnapshot);
         let prUrl = await pullRequestForRun(observed, {
@@ -2386,7 +2447,7 @@ export async function reconcileRunningCloudAgentRuns(
             executionSnapshot: row.executionSnapshot,
           }, observed, deps);
         }
-        const mapped = prUrl ? 'completed' : mapObservedStatus(observed.status);
+        const mapped = deliveryStatus(snapshot, observed, prUrl);
         if (!mapped || !isAgentRunTerminalStatus(mapped)) continue;
         const skipPullRequest = guidedSkipsPullRequest(row.executionSnapshot);
         if (
@@ -2405,10 +2466,8 @@ export async function reconcileRunningCloudAgentRuns(
           runId: row.id,
           sessionId,
           project: row.projectId,
-          status: mapped,
-          prUrl,
+          ...terminalCloudDelivery(snapshot, mapped, prUrl, observed),
           dispatchMessageId: row.dispatchMessageId,
-          detail: mapped === 'failed' ? (observed.resultText ?? undefined) : undefined,
           usage: usageFromObservation(observed),
           analysisOnly: skipPullRequest,
         }, deps);
@@ -2640,6 +2699,7 @@ async function trackLaunchedCloudAgentSpend(
     id: string;
     cloudAgentIdentity?: string | null;
     dispatchMessageId?: string | null;
+    executionSnapshot?: AgentRunExecutionSnapshot | null;
   },
   project: string,
   status: RecordCloudAgentUsageInput['status'],
@@ -2653,6 +2713,7 @@ async function trackLaunchedCloudAgentSpend(
         project,
         cloudAgentId: run.cloudAgentIdentity,
         cursorRunId: run.dispatchMessageId,
+        ...cursorCloudCredentials(run.executionSnapshot),
       });
     } catch (err) {
       console.warn('[cloud-agent] could not read usage before recording cost', JSON.stringify({
@@ -2675,6 +2736,8 @@ export async function applyCloudAgentCompletion(input: {
   project: string;
   status: Extract<AgentRunStatus, 'completed' | 'failed' | 'cancelled'>;
   prUrl: string | null;
+  /** Source branch reported by Cursor for a GitHub issue run. */
+  branchName?: string;
   terminalReason?: AgentRunTerminalReason;
   detail?: string;
   dispatchMessageId?: string;
@@ -2691,10 +2754,14 @@ export async function applyCloudAgentCompletion(input: {
   // The Playbook step copies cloudPrUrl when this run is marked terminal.
   // The column has to be set first, or the step stores a null pull request.
   const knownPrUrl = input.prUrl?.trim() || null;
-  if (knownPrUrl) {
+  if (knownPrUrl || input.branchName) {
     await db
       .update(agentRuns)
-      .set({ cloudPrUrl: knownPrUrl, updatedAt: new Date().toISOString() })
+      .set({
+        ...(knownPrUrl ? { cloudPrUrl: knownPrUrl } : {}),
+        ...(input.branchName ? { cloudBranchName: input.branchName } : {}),
+        updatedAt: new Date().toISOString(),
+      })
       .where(eq(agentRuns.id, input.runId));
   }
   const terminal = await markTerminal(input.runId, {
@@ -2775,7 +2842,7 @@ export async function applyCloudAgentCompletion(input: {
   const handoff = session.currentRunId === input.runId
     ? buildRunHandoff({
       status: input.status,
-      branchName: session.branchName,
+      branchName: input.branchName ?? session.branchName,
       prUrl,
       prStatus,
       replyText: input.usage?.resultText ?? null,
@@ -2787,12 +2854,13 @@ export async function applyCloudAgentCompletion(input: {
     .set({
       currentRunPrUrl: prUrl,
       currentRunPrStatus: prStatus,
+      ...(input.branchName ? { branchName: input.branchName } : {}),
       ...(session.currentRunId === input.runId ? { lastRunHandoff: handoff } : {}),
       updatedAt: nowIso,
     })
     .where(eq(devSessions.id, sessionId));
 
-  if (input.analysisOnly) {
+  if (input.analysisOnly || terminalSnapshot?.cloudAgent?.delivery === 'github-issue') {
     emitTerminal(
       { sessionId, runId: input.runId },
       input.project,
@@ -2903,6 +2971,7 @@ export async function getCloudAgentRunStatus(
         project: session.project,
         cloudAgentId: run.cloudAgentIdentity,
         cursorRunId: run.dispatchMessageId,
+        ...cursorCloudCredentials(run.executionSnapshot),
       });
       const statusSnapshot = backgroundSnapshot(run.executionSnapshot);
       let prUrl = await pullRequestForRun(observed, {
@@ -2918,7 +2987,7 @@ export async function getCloudAgentRunStatus(
           executionSnapshot: run.executionSnapshot,
         }, observed, deps);
       }
-      const mapped = prUrl ? 'completed' : mapObservedStatus(observed.status);
+      const mapped = deliveryStatus(statusSnapshot, observed, prUrl);
       const canonicalBranch = metaBranchName(run.executionSnapshot);
       const pushedBranch = observed.noChanges ? null : observed.branchName ?? run.cloudBranchName;
       if (canonicalBranch && pushedBranch && pushedBranch !== canonicalBranch) {
@@ -2939,31 +3008,30 @@ export async function getCloudAgentRunStatus(
         ),
       }) && !(await cloudAgentPullRequestWaitExpired(run));
       if (mapped && isAgentRunTerminalStatus(mapped) && !waitingForPullRequest) {
+        const delivery = terminalCloudDelivery(statusSnapshot, mapped, prUrl, observed);
         await applyCloudAgentCompletion({
           runId: run.id,
           sessionId,
           project: session.project,
-          status: mapped,
-          prUrl,
+          ...delivery,
           dispatchMessageId: run.dispatchMessageId,
-          detail: mapped === 'failed' ? (observed.resultText ?? undefined) : undefined,
           usage: usageFromObservation(observed),
           analysisOnly: skipPullRequest,
         }, deps);
         return toRunSummary(
           {
             id: run.id,
-            status: mapped,
+            status: delivery.status,
             terminalReason: run.terminalReason as AgentRunTerminalReason | null,
             checkResults: run.checkResults ?? null,
-            lastError: mapped === 'failed' ? observed.resultText : run.lastError,
+            lastError: delivery.status === 'failed' ? delivery.detail : run.lastError,
             cloudAgentIdentity: run.cloudAgentIdentity,
-            cloudBranchName: run.cloudBranchName,
+            cloudBranchName: delivery.branchName ?? run.cloudBranchName,
             executionSnapshot: run.executionSnapshot,
             createdAt: run.createdAt,
           },
-          prUrl,
-          cachedPullRequestStatus(prUrl, null),
+          delivery.prUrl,
+          cachedPullRequestStatus(delivery.prUrl, null),
           !skipPullRequest,
         );
       }
@@ -3126,8 +3194,11 @@ export async function getCloudAgentConversationForUser(
   cloudAgentId: string,
   deps: CloudAgentServiceDeps = defaultDeps,
 ): Promise<CloudAgentConversationRun[]> {
-  await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
-  return readCloudAgentConversation({ cloudAgentId });
+  const [run] = await loadOwnedCloudAgentRuns(userId, cloudAgentId, deps);
+  return readCloudAgentConversation({
+    cloudAgentId,
+    ...cursorCloudCredentials(run.executionSnapshot),
+  });
 }
 
 /** Apex's runs for one cloud agent the user started, newest first. Throws 404 otherwise. */
@@ -3186,7 +3257,10 @@ export async function getCloudAgentContextForUser(
 
   let conversation: CloudAgentConversationRun[] | null = null;
   try {
-    conversation = await readCloudAgentConversation({ cloudAgentId });
+    conversation = await readCloudAgentConversation({
+      cloudAgentId,
+      ...cursorCloudCredentials(rows[0].executionSnapshot),
+    });
   } catch (err) {
     console.warn('[cloud-agent] context could not read the Cursor chat', JSON.stringify({
       cloudAgentId,
@@ -3272,6 +3346,7 @@ export async function getCloudAgentActivityStream(
     project: session.project,
     cloudAgentId: run.cloudAgentIdentity,
     cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
   });
   return openPullRequestWhenAgentCompletes(source, async () => {
     await getCloudAgentRunStatus(sessionId, userId, deps, adoUserToken);
@@ -3362,6 +3437,7 @@ export async function steerCloudAgentRun(
     project: session.project,
     cloudAgentId: run.cloudAgentIdentity,
     cursorRunId: run.dispatchMessageId,
+    ...cursorCloudCredentials(run.executionSnapshot),
     prompt,
   });
   if (outcome === 'unavailable') {
@@ -3403,6 +3479,7 @@ export async function cancelCloudAgentRun(
   if (!requested.ok) {
     throw cancelConflictError(requested.run);
   }
+  const credentials = cursorCloudCredentials(run.executionSnapshot);
 
   // Queued runs are finalized synchronously inside requestCancel. A run that is
   // already terminal here lost a race to another writer. A queued row can
@@ -3418,6 +3495,7 @@ export async function cancelCloudAgentRun(
           project: session.project,
           cloudAgentId: requested.run.cloudAgentIdentity,
           cursorRunId: requested.run.dispatchMessageId,
+          ...credentials,
         });
       } catch (err) {
         console.warn('[cloud-agent] vendor cancel request failed', JSON.stringify({
@@ -3446,6 +3524,7 @@ export async function cancelCloudAgentRun(
         project: session.project,
         cloudAgentId: requested.run.cloudAgentIdentity,
         cursorRunId: requested.run.dispatchMessageId,
+        ...credentials,
       });
     } catch (err) {
       vendorCancelRequested = false;

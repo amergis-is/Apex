@@ -109,7 +109,16 @@ export interface BaselineTimingCell {
   sampleCount?: number;
 }
 
+/**
+ * Area status for a chat area that has no recorded timings because it has not
+ * shipped yet. The area is flagged instead of failing on MISSING BASELINE. Its
+ * contract, message-integrity, and fixed timing thresholds still apply.
+ * Replace the entry with recorded `targets` once the area has enough samples.
+ */
+export const BASELINE_NOT_RECORDED_YET = 'not recorded yet';
+
 export interface BaselineAreaEntry {
+  status?: string;
   targets?: Record<string, BaselineTimingCell | undefined>;
 }
 
@@ -276,6 +285,12 @@ function resolveBaselineArea(
   return { entry: undefined, resolvedKey: alias ?? area };
 }
 
+function isAwaitingBaseline(entry: BaselineAreaEntry | undefined): boolean {
+  return Boolean(
+    entry && !entry.targets && entry.status === BASELINE_NOT_RECORDED_YET,
+  );
+}
+
 function resolveBaselineTimingCell(
   areaEntry: BaselineAreaEntry | undefined,
   target: CiTimingTarget,
@@ -341,8 +356,13 @@ export function evaluateChatHarnessReleaseCheck(
         area,
       );
       const ciArea = input.ci?.areas?.[area];
+      const awaitingBaseline = isAwaitingBaseline(baseArea);
 
-      if (!baseArea?.targets) {
+      if (awaitingBaseline) {
+        flags.push(
+          `Area ${area}: baseline not recorded yet; timings are checked against fixed thresholds only`,
+        );
+      } else if (!baseArea?.targets) {
         failures.push({
           gate: 'baseline',
           area,
@@ -391,7 +411,7 @@ export function evaluateChatHarnessReleaseCheck(
 
       const aliasNote =
         resolvedKey !== area ? ` (baseline=${resolvedKey})` : '';
-      if (!baseArea?.targets) {
+      if (!baseArea?.targets && !awaitingBaseline) {
         lines.push(
           `=== Area: ${area}${aliasNote} — MISSING BASELINE (blocks release) ===`,
         );
@@ -409,7 +429,7 @@ export function evaluateChatHarnessReleaseCheck(
               ? 'FAIL'
               : 'MISSING';
         lines.push(
-          `=== Area: ${area}${aliasNote} | contract=${contractStatus} | messageIntegrity=${integrityStatus} ===`,
+          `=== Area: ${area}${aliasNote} | contract=${contractStatus} | messageIntegrity=${integrityStatus}${awaitingBaseline ? ' | baseline=NOT RECORDED YET' : ''} ===`,
         );
       }
 
@@ -448,7 +468,7 @@ export function evaluateChatHarnessReleaseCheck(
             : 'invalid';
         }
 
-        if (!hasValidBaseline) {
+        if (!hasValidBaseline && !awaitingBaseline) {
           status = 'MISSING BASELINE';
           if (baseArea?.targets) {
             failures.push({
@@ -460,7 +480,9 @@ export function evaluateChatHarnessReleaseCheck(
             });
           }
         } else {
-          baselineText = formatMs(baseCell.p95Ms);
+          baselineText = hasValidBaseline
+            ? formatMs(baseCell.p95Ms)
+            : 'not recorded';
           if (currentMs === undefined) {
             status = 'N/A';
           } else if (!isNonNegativeFinite(currentMs)) {
@@ -473,7 +495,9 @@ export function evaluateChatHarnessReleaseCheck(
               message: `Area ${area} target ${target}: invalid timing measurement`,
             });
           } else {
-            deltaText = formatDeltaMs(currentMs, baseCell.p95Ms);
+            if (hasValidBaseline) {
+              deltaText = formatDeltaMs(currentMs, baseCell.p95Ms);
+            }
             if (currentMs > thresholdMs) {
               status = 'FAIL';
               failures.push({

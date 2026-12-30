@@ -490,6 +490,49 @@ describe('chatHarnessMaintenanceScheduler (S9 / TBI-013)', () => {
     expect(logs.join('\n')).not.toContain(steerText);
   });
 
+  it.each([
+    ['queues', { runId: RUN_FOLLOWUP }, 'queued', 'Turn had finished, sent as a new message', RUN_FOLLOWUP],
+    ['rejects', { rejectReason: 'Wait for this reply to finish' as const }, 'rejected', 'Wait for this reply to finish', RUN_OLD],
+  ])('%s a stale steer through admitSend for an area that admits its own turns', async (_name, outcome, status, reason, runId) => {
+    const store = makeInMemoryStore([
+      {
+        id: 'row-stale-steer',
+        threadId: THREAD_ID,
+        commandId: CMD_STALE_STEER,
+        runId: RUN_OLD,
+        kind: 'steer',
+        status: 'accepted',
+        reason: null,
+        payload: { text: 'Use the short form', userId: USER_ID, payloadHash: 'h-steer' },
+        createdAt: secondsAgo(95),
+        updatedAt: secondsAgo(90),
+      },
+    ]);
+    const admitTurn = jest.fn();
+    const admitSend = jest.fn(async () => outcome);
+
+    const result = await runChatHarnessMaintenanceTick({
+      purgePayloadBatch: store.purgePayloadBatch,
+      findStaleAcceptedCommands: store.findStaleAcceptedCommands,
+      repository: store.repo,
+      loadThread: async () => makeThread({ harnessArea: 'playbook-step' }),
+      resolveAreaProfile: async () => makeResolvedProfile(),
+      admitTurn,
+      getAreaHooks: (area) => (area === 'playbook-step' ? { admitSend } : undefined),
+      trackEvent: jest.fn(),
+      logInfo: jest.fn(),
+      logError: jest.fn(),
+      now: () => NOW,
+    });
+
+    expect(result.receiptsReconciled).toBe(1);
+    expect(admitTurn).not.toHaveBeenCalled();
+    expect(admitSend).toHaveBeenCalledWith(
+      expect.objectContaining({ commandId: CMD_STALE_STEER, userId: USER_ID, text: 'Use the short form' }),
+    );
+    expect(await store.repo.findByCommandId(THREAD_ID, CMD_STALE_STEER)).toMatchObject({ status, reason, runId });
+  });
+
   it('enforces single-flight overlap protection and 15-minute schedule interval', async () => {
     expect(CHAT_HARNESS_MAINTENANCE_INTERVAL_MS).toBe(15 * 60 * 1000);
 

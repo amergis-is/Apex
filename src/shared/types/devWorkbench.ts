@@ -183,6 +183,8 @@ export interface CloudAgentActivityEvent {
   title: string;
   detail?: string;
   status?: 'running' | 'completed' | 'failed' | 'cancelled';
+  /** The file, command or search of a tool call. */
+  target?: string;
 }
 
 export type CloudAgentActivityStreamEvent =

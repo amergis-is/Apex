@@ -420,6 +420,23 @@ export function createChatHarnessCommandHandler(
     );
   };
 
+  /** Store the command's outcome and return its receipt, also when the row is already gone. */
+  const settleReceipt = async (
+    threadId: string,
+    commandId: string,
+    kind: HarnessReceipt['kind'],
+    outcome: Pick<HarnessReceipt, 'status' | 'reason' | 'runId'>,
+    expectedStatus?: 'accepted',
+  ): Promise<HarnessReceipt> => {
+    const updated = await repository.updateReceipt(threadId, commandId, {
+      ...outcome,
+      ...(expectedStatus ? { expectedStatus } : {}),
+    });
+    return updated
+      ? rowToHarnessReceipt(updated)
+      : { commandId, kind, ...outcome, updatedAt: now().toISOString() };
+  };
+
   const admitFollowUpFromSteer = async (input: {
     threadId: string;
     commandId: string;
@@ -431,6 +448,27 @@ export function createChatHarnessCommandHandler(
     toolGrantInput?: DurableInteractiveToolGrantInput;
     expectedStatus?: 'accepted';
   }): Promise<HarnessReceipt> => {
+    const admitSend = resolveAreaHooks(input.area)?.admitSend;
+    if (admitSend) {
+      const outcome = await admitSend({
+        area: input.area,
+        threadId: input.threadId,
+        userId: input.userId,
+        commandId: input.commandId,
+        text: input.text,
+        attachments: [],
+      });
+      return settleReceipt(
+        input.threadId,
+        input.commandId,
+        'steer',
+        outcome.rejectReason !== undefined
+          ? { status: 'rejected', reason: outcome.rejectReason }
+          : { status: 'queued', reason: input.reason, runId: outcome.runId },
+        input.expectedStatus,
+      );
+    }
+
     const resolved = await resolveProfile(
       input.area,
       input.thread.kickoff.project,
@@ -631,8 +669,12 @@ export function createChatHarnessCommandHandler(
       }
 
       // Step 4: Resolve ADO tool grant for send / retry (writes no row when sign-in required)
+      // An area that admits its own turns also decides their tools, so it gets no grant here.
       let toolGrantInput: DurableInteractiveToolGrantInput | undefined;
-      if (body.kind === 'send' || body.kind === 'retry') {
+      if (
+        (body.kind === 'send' || body.kind === 'retry') &&
+        !resolveAreaHooks(area)?.admitSend
+      ) {
         const requiresAdoToken =
           body.kind === 'send'
             ? sendRequiresAdoToken(area, thread, body)
@@ -703,6 +745,27 @@ export function createChatHarnessCommandHandler(
       const executionPromise = (async (): Promise<HarnessReceipt> => {
         switch (body.kind) {
           case 'send': {
+            const admitSend = resolveAreaHooks(area)?.admitSend;
+            if (admitSend) {
+              const outcome = await admitSend({
+                area,
+                threadId: input.threadId,
+                userId: input.userId,
+                commandId: body.commandId,
+                text: body.text,
+                model: body.model,
+                attachments: validatedAttachments,
+              });
+              return settleReceipt(
+                input.threadId,
+                body.commandId,
+                'send',
+                outcome.rejectReason !== undefined
+                  ? { status: 'rejected', reason: outcome.rejectReason }
+                  : { status: 'accepted', runId: outcome.runId },
+              );
+            }
+
             const resolved = await resolveProfile(
               area,
               thread.kickoff.project,
@@ -933,6 +996,19 @@ export function createChatHarnessCommandHandler(
           }
 
           case 'summarize': {
+            const refusal = resolveAreaHooks(area)?.beforeSummarize?.({
+              area,
+              threadId: input.threadId,
+              userId: input.userId,
+              commandId: body.commandId,
+            });
+            if (refusal) {
+              return settleReceipt(input.threadId, body.commandId, 'summarize', {
+                status: 'rejected',
+                reason: refusal.rejectReason,
+              });
+            }
+
             const runState = await getRunState(input.threadId);
             if (runState.activeRunId || runState.hasQueuedTurn) {
               const updated = await repository.updateReceipt(

@@ -12,18 +12,18 @@ function event(
 }
 
 describe('cloud agent activity log', () => {
-  it('joins streamed reply chunks into one row and keeps the space before punctuation', () => {
+  it('joins streamed reply chunks into one row and adds no space inside a word', () => {
     const first = appendCloudActivityEvent([], event({
       id: 'a1',
       kind: 'assistant',
       title: 'Assistant',
-      detail: 'if',
+      detail: 'Implement',
     }));
     const second = appendCloudActivityEvent(first, event({
       id: 'a2',
       kind: 'assistant',
       title: 'Assistant',
-      detail: 'needed',
+      detail: 'ing it',
     }));
     const third = appendCloudActivityEvent(second, event({
       id: 'a3',
@@ -33,7 +33,7 @@ describe('cloud agent activity log', () => {
     }));
 
     expect(third).toHaveLength(1);
-    expect(third[0].detail).toBe('if needed.');
+    expect(third[0].detail).toBe('Implementing it.');
   });
 
   it('keeps a leading space that arrived with the chunk', () => {
@@ -53,10 +53,22 @@ describe('cloud agent activity log', () => {
     expect(merged[1].title).toBe('Shell');
   });
 
+  it('shows one row for a tool call, with its target and its last status', () => {
+    const started = appendCloudActivityEvent([], event({
+      id: 'tool:c1:running', kind: 'tool', title: 'shell', status: 'running', target: 'npm test',
+    }));
+    const ended = appendCloudActivityEvent(started, event({
+      id: 'tool:c1:completed', kind: 'tool', title: 'shell', status: 'completed',
+    }));
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ id: 'tool:c1:running', status: 'completed', target: 'npm test' });
+    expect(cloudAgentActivityLabel(started)).toBe('Running a command: npm test');
+  });
+
   it('says which tool is running', () => {
     expect(cloudAgentActivityLabel([
       event({ id: 't1', kind: 'tool', title: 'Shell', status: 'running' }),
-    ])).toBe('Using Shell');
+    ])).toBe('Running a command');
   });
 
   it('says the reply is done and the pull request is still outstanding', () => {
@@ -70,7 +82,7 @@ describe('cloud agent activity log', () => {
     expect(cloudAgentActivityLabel([
       event({ id: 's1', kind: 'status', title: 'FINISHED', status: 'completed' }),
       event({ id: 't1', kind: 'tool', title: 'edit', status: 'running' }),
-    ])).toBe('Using edit');
+    ])).toBe('Editing files');
   });
 
   it('stays on Queued until the first event, then Working while the step is live', () => {

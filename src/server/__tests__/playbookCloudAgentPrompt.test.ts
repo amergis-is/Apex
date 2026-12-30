@@ -26,6 +26,8 @@ jest.mock('../services/playbookSteps/stepRuns', () => ({
 }));
 
 import { executeCloudAgentStep } from '../services/playbookSteps/cloudAgentAdapter';
+import { RECORD_LINK_INSTRUCTION } from '../services/playbookSteps/stepLinks';
+import { getStepTypeDescriptor } from '../services/playbookSteps/registry';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
 import {
   PLAYBOOK_CLOUD_AGENT_PROMPT_MAX_CHARS,
@@ -54,14 +56,16 @@ describe('cloud-agent step prompt', () => {
 
     expect(startCloudAgentRun).toHaveBeenCalledWith(expect.objectContaining({
       workItemId: 4821,
-      playbookPrompt: '# Investigation\nThe cache key drops the tenant.',
+      playbookPrompt: expect.stringMatching(/# Investigation\nThe cache key drops the tenant\.$/),
     }));
   });
 
-  it('sends no prompt when the step has none', async () => {
+  it('asks for the records the agent creates, before a prompt that can be cut', async () => {
     await executeCloudAgentStep(context({}));
+    await executeCloudAgentStep(context({ prompt: 'Fix it.' }));
 
-    expect(startCloudAgentRun.mock.calls[0][0]).not.toHaveProperty('playbookPrompt');
+    expect(startCloudAgentRun.mock.calls[0][0].playbookPrompt).toBe(RECORD_LINK_INSTRUCTION);
+    expect(startCloudAgentRun.mock.calls[1][0].playbookPrompt).toBe(`${RECORD_LINK_INSTRUCTION}\n\nFix it.`);
   });
 });
 
@@ -79,5 +83,24 @@ describe('playbookCloudAgentPrompt', () => {
 
   it('treats blank text as no prompt', () => {
     expect(playbookCloudAgentPrompt('   ')).toBeNull();
+  });
+});
+
+describe('GitHub issue cloud-agent config', () => {
+  const schema = getStepTypeDescriptor('cloud-agent').inputSchema;
+  const config = { source: 'github-issue', prompt: 'Spec: ${steps.spec.output}\nPlan: ${steps.plan.output}' };
+  it.each([23, '${input.issueNumber}', '${steps.intake.issueNumber}', '${steps.join.arms.intake.issueNumber}'])('accepts issue %s', (issueNumber) => {
+    expect(schema.safeParse({ ...config, issueNumber }).success).toBe(true);
+  });
+  it.each([undefined, null, 0, -1, 0.5, '23', '${input.issueNumber}-suffix'])('rejects invalid issue %s', (issueNumber) => {
+    expect(schema.safeParse({ ...config, issueNumber }).success).toBe(false);
+  });
+  it('requires an implementation prompt and does not mix in ADO work-item fields', () => {
+    expect(schema.safeParse({ ...config, issueNumber: 23, prompt: ' ' }).success).toBe(false);
+    expect(schema.safeParse({ ...config, issueNumber: 23, workItemId: 7 }).success).toBe(false);
+  });
+  it('never sends node-supplied repository or branch overrides to the adapter', () => {
+    expect(schema.parse({ ...config, issueNumber: 23, repository: 'another/repo', targetBranch: 'override' }))
+      .toEqual({ ...config, issueNumber: 23 });
   });
 });

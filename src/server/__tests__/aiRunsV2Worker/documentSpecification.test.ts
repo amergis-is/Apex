@@ -23,6 +23,7 @@ function specification(
     groundedSha: 'abc123',
     repository: 'apex',
     provider: 'ado',
+    repositoryWait: { limitMs: 120_000, retryMs: 5_000 },
     scratchInputs: [
       {
         path: '.ai-pilot/kickoff-transcript.md',
@@ -58,6 +59,9 @@ describe('V2 document execution specification', () => {
     ['groundedSha', undefined],
     ['repository', undefined],
     ['provider', undefined],
+    ['repositoryWait', undefined],
+    ['repositoryWait', { limitMs: 120_000 }],
+    ['repositoryWait', { limitMs: 0, retryMs: 5_000 }],
     ['scratchInputs', undefined],
   ])('rejects a repository workflow without %s', (field, value) => {
     expect(

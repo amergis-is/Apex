@@ -79,7 +79,7 @@ export function resolveChatAreaId(
 // ── FEAT-002 / TBI-006 shared harness contracts ───────────────────────────────
 
 /**
- * The 12 chat areas governed by the shared harness.
+ * The chat areas governed by the shared harness.
  * UI Lab screen generation is a visual background run, not a chat, and has no id.
  */
 export const HARNESS_AREA_IDS = [
@@ -96,6 +96,7 @@ export const HARNESS_AREA_IDS = [
   'build-intake',
   'standup-participant',
   'my-work-item',
+  'playbook-step',
 ] as const;
 
 export type HarnessAreaId = (typeof HARNESS_AREA_IDS)[number];
@@ -132,6 +133,7 @@ export const HARNESS_COMPOSER_CAPABILITIES: Readonly<
   'build-intake': { modelPicker: true, modeOptions: null, linkedContext: null },
   'standup-participant': { modelPicker: true, modeOptions: null, linkedContext: null },
   'my-work-item': { modelPicker: true, modeOptions: null, linkedContext: null },
+  'playbook-step': { modelPicker: true, modeOptions: null, linkedContext: null },
 };
 
 export const HARNESS_COMMAND_KINDS = [
@@ -182,6 +184,7 @@ export const HARNESS_CONTEXT_KINDS = [
   'build-intake',
   'work-item',
   'my-work-item',
+  'playbook-step',
 ] as const;
 
 export type HarnessContextKind = (typeof HARNESS_CONTEXT_KINDS)[number];

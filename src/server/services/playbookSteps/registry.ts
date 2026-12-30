@@ -79,6 +79,9 @@ const READABLE_TIMESTAMP = z
   .string()
   .refine((value) => !Number.isNaN(Date.parse(value)), 'must be a timestamp that reads as a time');
 
+/** Links to the records a step created, changed or read, shown on the step and in the run header. */
+const STEP_LINKS_SCHEMA = z.array(z.object({ label: z.string().min(1), url: z.string().min(1) })).optional();
+
 /**
  * What each step type takes and returns, per TBI-032.
  *
@@ -95,6 +98,9 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   mcpProfile: z.enum(['repository-read-only']).optional().describe(
     'Read-only repository and network access; no external writes or deployment.'
   ),
+  repositoryRef: z.string().max(300).optional().describe(
+    'Commit or branch the repository tools read. Blank reads the project branch.'
+  ),
   // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
   allowExternalWrites: z.boolean().optional().describe(
     'When true, every path into this step must cross an approval gate.'
@@ -104,7 +110,10 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   // Skill; the schema alone does not.
   deadlineMs: z.number().positive().max(INTERVIEW_MAX_DEADLINE_MS).optional(),
   threadId: z.string().min(1).optional(),
-  // Used only when the Skill is interactive. Publish refuses an interactive task without one.
+  handoffToGate: z.string().min(1).optional().describe('Immediate approval gate for a proposal drafted with the run initiator.'),
+  proposalKind: z.enum(['github-issues@1', 'delivery-documents@1']).optional(),
+  reviewByInitiator: z.literal(true).optional(),
+  // An interactive task needs a named assignee unless the run initiator takes part.
   assigneeUserId: z.string().min(1).optional(),
   assigneeEmail: z.string().email().optional(),
   outcomes: z
@@ -114,6 +123,22 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
     .refine((values) => new Set(values).size === values.length, 'outcomes must be different')
     .optional()
     .describe('Results the agent picks from. A branch can route on the one it picked.'),
+  attentionOutcomes: z
+    .array(z.string().regex(PLAYBOOK_OUTCOME_PATTERN))
+    .max(PLAYBOOK_MAX_OUTCOMES)
+    .optional()
+    .describe('Subset of outcomes that need attention in the run header.'),
+}).superRefine((config, ctx) => {
+  if (config.proposalKind !== undefined && !config.handoffToGate && !config.reviewByInitiator) {
+    ctx.addIssue({ code: 'custom', path: ['proposalKind'], message: 'Set an approval gate handoff or review by the run initiator.' });
+  }
+  if (config.handoffToGate && config.reviewByInitiator) {
+    ctx.addIssue({ code: 'custom', path: ['reviewByInitiator'], message: 'Use either an approval gate handoff or review in the Agent task.' });
+  }
+  const unknownResult = config.attentionOutcomes?.find((outcome) => !config.outcomes?.includes(outcome));
+  if (unknownResult !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['attentionOutcomes'], message: `"${unknownResult}" is not one of the results of this step.` });
+  }
 });
 
 const CURSOR_AGENT_OUTPUT_SCHEMA = z.object({
@@ -156,6 +181,18 @@ const CONNECTOR_INPUT_SCHEMA = z.object({
 });
 
 const CONNECTOR_OUTPUT_SCHEMA = z.object({
+  issueNumber: z.number().int().positive().optional(),
+  issueUrl: z.string().optional(),
+  issueLinks: z.string().min(1).optional(),
+  links: STEP_LINKS_SCHEMA,
+  /** Commit the response describes. Blank when the operation could not read one. */
+  headSha: z.string().optional(),
+  /** One-line status note from the integration, shown on the step and run header. */
+  statusNote: z.string().optional(),
+  /** True when the status note needs attention. */
+  statusAttention: z.boolean().optional(),
+  /** Deprecated alias for statusNote on older runs. */
+  checkSummary: z.string().optional(),
   integration: z.string(),
   operation: z.string(),
   parameters: z.record(z.string(), z.string()).optional(),
@@ -293,12 +330,16 @@ const APEX_ACTION_OUTPUT_SCHEMA = z.object({
   operation: z.string().min(1),
   summary: z.string().min(1),
   workItemId: z.number().int().positive().optional(),
+  links: STEP_LINKS_SCHEMA,
 });
 
 const CLOUD_AGENT_DEADLINE_MS = 6 * HOUR_MS;
 
 const BINDING_STRING = z.string().regex(
   /^\$\{(?:input\.[A-Za-z][A-Za-z0-9_]*|steps\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*)\}$/,
+);
+const JOIN_ARM_BINDING_STRING = z.string().regex(
+  /^\$\{steps\.[A-Za-z][A-Za-z0-9_-]*\.arms\.[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*\}$/,
 );
 
 /**
@@ -307,6 +348,11 @@ const BINDING_STRING = z.string().regex(
  * type or state the step reads them from Azure DevOps.
  */
 const CLOUD_AGENT_INPUT_SCHEMA = z.object({
+  source: z.literal('github-issue').optional(),
+  issueNumber: z.union([z.number().int().positive(), BINDING_STRING, JOIN_ARM_BINDING_STRING]).optional(),
+  issueUrl: z.string().min(1).optional().describe('Issue URL returned by the GitHub connector. When set it must match the delivery repository and issue number.'),
+  specification: z.string().min(1).optional(),
+  implementationPlan: z.string().min(1).optional(),
   workItemId: z.union([z.number().int().positive(), BINDING_STRING]).optional(),
   /** Set when the author asked for a specific id. Absent means the step may infer one. */
   workItemSource: z.enum(['automatic', 'manual']).optional(),
@@ -316,12 +362,32 @@ const CLOUD_AGENT_INPUT_SCHEMA = z.object({
   prompt: z.string().optional(),
   model: z.string().min(1).optional(),
   deadlineMs: z.number().positive().optional(),
+}).superRefine((config, ctx) => {
+  if (config.source !== 'github-issue') {
+    if ([config.issueNumber, config.issueUrl, config.specification, config.implementationPlan].some(value => value !== undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['source'], message: 'Set source to github-issue to use an issue number or approved documents.' });
+    }
+    return;
+  }
+  if (config.issueNumber === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['issueNumber'], message: 'Provide a GitHub issue number or binding.' });
+  }
+  if (!config.prompt?.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['prompt'], message: 'Provide the specification and implementation plan.' });
+  }
+  if ((config.specification === undefined) !== (config.implementationPlan === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['specification'], message: 'Provide both approved document packages.' });
+  }
+  for (const key of ['workItemId', 'workItemSource', 'workItemType', 'state', 'tags'] as const) {
+    if (config[key] !== undefined) ctx.addIssue({ code: 'custom', path: [key], message: 'GitHub issue steps do not use Azure DevOps work items.' });
+  }
 });
 
 const CLOUD_AGENT_OUTPUT_SCHEMA = z.object({
   runId: z.string().min(1),
   status: z.string().min(1),
   pullRequestUrl: z.string().nullable(),
+  links: STEP_LINKS_SCHEMA,
 });
 
 const JOIN_INPUT_SCHEMA = z.object({

@@ -183,8 +183,8 @@ async function assertPlaybookCapabilitiesForPublish(input: {
     repository,
     provider,
   });
-  // The pinned Skill decides whether the Agent task chats or runs on its own. Its assignee and
-  // deadline have to fit that mode before the version freezes.
+  // The node's step type decides whether it chats or runs on its own. Validate the assignment,
+  // deadline, and any proposal handoff before the version freezes.
   assertAgentTasksFitTheirSkills(
     input.graph,
     policies.map(({ nodeId, mode }) => ({ nodeId, mode })),
@@ -608,9 +608,13 @@ export async function publishDraft(
     assertGraphWithinGuards(draft.graph);
     if (input.authoredInBuilder) {
       assertStepTitles(draft.graph);
-      const cloudNode = draft.graph.nodes.find((node) => node.stepType === 'cloud-agent');
-      const setupGap = cloudNode ? await cloudAgentPlaybookSetupGap(input.project) : null;
-      if (cloudNode && setupGap) throw new PlaybookGraphNodeRuleError(cloudNode.id, setupGap);
+      const cloudNodes = draft.graph.nodes.filter((node) => node.stepType === 'cloud-agent');
+      for (const source of [undefined, 'github-issue'] as const) {
+        const node = cloudNodes.find((candidate) => candidate.config?.source === source);
+        if (!node) continue;
+        const setupGap = await cloudAgentPlaybookSetupGap(input.project, source);
+        if (setupGap) throw new PlaybookGraphNodeRuleError(node.id, setupGap);
+      }
     }
     assertCursorAgentsUseReadOnlyMcp(draft.graph);
     const policies = await assertPlaybookCapabilitiesForPublish({

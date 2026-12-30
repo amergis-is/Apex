@@ -33,8 +33,8 @@ describe('toCloudRunActivityRows', () => {
     const group = rows[1];
     if (group.type !== 'tools') throw new Error('expected a tool group');
     expect(group.tools).toEqual([
-      { key: 'tool:a', name: 'grep_search', status: 'completed' },
-      { key: 'tool:b', name: 'grep_search', status: 'completed' },
+      { key: 'tool:a', name: 'Searching the codebase', status: 'completed' },
+      { key: 'tool:b', name: 'Searching the codebase', status: 'completed' },
     ]);
   });
 
@@ -45,7 +45,7 @@ describe('toCloudRunActivityRows', () => {
     ]);
 
     expect(rows).toEqual([
-      { type: 'tools', id: 'tool:a', tools: [{ key: 'tool:a', name: 'edit', status: 'failed' }] },
+      { type: 'tools', id: 'tool:a', tools: [{ key: 'tool:a', name: 'Editing files', status: 'failed' }] },
     ]);
   });
 
@@ -53,7 +53,7 @@ describe('toCloudRunActivityRows', () => {
     expect(toCloudRunActivityRows([])).toEqual([]);
     const rows = toCloudRunActivityRows([{ id: 'tool:x:running', kind: 'tool', title: '' }]);
     expect(rows).toEqual([
-      { type: 'tools', id: 'tool:x', tools: [{ key: 'tool:x', name: 'Tool', status: 'running' }] },
+      { type: 'tools', id: 'tool:x', tools: [{ key: 'tool:x', name: 'Using a tool', status: 'running' }] },
     ]);
   });
 });
@@ -72,10 +72,10 @@ describe('toolGroupStatus', () => {
 describe('toolGroupLabel', () => {
   it('counts repeated tools', () => {
     expect(toolGroupLabel([
-      call('grep_search', 'completed'),
-      call('grep_search', 'completed'),
-      call('read_file', 'completed'),
-    ])).toBe('grep_search ×2 · read_file');
+      call('Searching the codebase', 'completed'),
+      call('Searching the codebase', 'completed'),
+      call('Reading files', 'completed'),
+    ])).toBe('Searching the codebase ×2 · Reading files');
   });
 
   it('returns an empty label for no calls', () => {

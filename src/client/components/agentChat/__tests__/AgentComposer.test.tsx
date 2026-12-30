@@ -89,6 +89,28 @@ describe('AgentComposer', () => {
     expect(screen.queryByTestId('demo-model-menu')).not.toBeInTheDocument();
   });
 
+  it('shows a locked model with its reason and does not let the user change it', () => {
+    render(
+      <AgentComposer
+        value=""
+        onChange={jest.fn()}
+        onSend={jest.fn()}
+        model="model-a"
+        models={[{ id: 'model-a', displayName: 'Model A' }, { id: 'model-b', displayName: 'Model B' }]}
+        onModelChange={jest.fn()}
+        modelLockedReason="Set by the Playbook author"
+        testIdPrefix="demo"
+      />,
+    );
+
+    const trigger = screen.getByTestId('demo-model-trigger');
+    expect(trigger).toHaveTextContent('Model A');
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAccessibleName('Selected model: Model A. Set by the Playbook author');
+    expect(screen.getByTestId('demo-model')).toBeDisabled();
+    expect(screen.getByTestId('demo-model-locked')).toHaveTextContent('Set by the Playbook author');
+  });
+
   it('pastes a clipboard image as a screenshot file and leaves plain text alone', () => {
     const onPasteFiles = jest.fn();
     render(

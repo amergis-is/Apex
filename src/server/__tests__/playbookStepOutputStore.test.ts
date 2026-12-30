@@ -46,6 +46,22 @@ describe('Playbook step output store', () => {
     })).toBe('stapexdevasync');
   });
 
+  it('keeps the links and the commit of a large output in the summary', async () => {
+    const store = createPlaybookStepOutputStore({ backend: memoryBackend(), thresholdBytes: 100 });
+    const links = [{ label: 'Work item #12', url: 'https://dev.azure.com/acme/Web/_workitems/edit/12' }];
+    const stored = await store.persist({
+      ...metadata,
+      output: {
+        result: 'x'.repeat(500), headSha: 'c'.repeat(40), pullRequestUrl: 'https://github.com/acme/api/pull/9',
+        links: [...links, { label: 'Bad', url: 'javascript:alert(1)' }],
+      },
+    });
+
+    expect(stored.outputBlobRef).not.toBeNull();
+    expect(stored.outputInline).toMatchObject({ links, headSha: 'c'.repeat(40), pullRequestUrl: 'https://github.com/acme/api/pull/9' });
+    expect(stored.outputInline).not.toHaveProperty('result');
+  });
+
   it('keeps a small output inline', async () => {
     const backend = memoryBackend();
     const store = createPlaybookStepOutputStore({ backend, thresholdBytes: 100 });

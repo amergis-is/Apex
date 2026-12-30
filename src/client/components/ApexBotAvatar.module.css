@@ -1,0 +1,43 @@
+.avatar {
+  display: block;
+  flex-shrink: 0;
+}
+
+.head {
+  fill: var(--accent-color);
+}
+
+.antenna {
+  stroke: var(--accent-color);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.visor {
+  stroke: var(--bg-primary);
+  stroke-width: 11;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: look 2.4s ease-in-out infinite;
+}
+
+@keyframes look {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  25% {
+    transform: translateX(-9px);
+  }
+
+  75% {
+    transform: translateX(9px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visor {
+    animation: none;
+  }
+}
