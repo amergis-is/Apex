@@ -9,15 +9,15 @@ Extend the Epic 1 Phase 0 playbook **runs list** (`/playbooks?view=runs`) with a
 
 ## Affected components
 
-| Layer       | Component / interface                                         | Change                                                                                                                                                     |
-| ----------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shared      | `PlaybookRunSummary` in `src/shared/types/playbook.ts`        | Add `initiatorDisplayName: string \| null`                                                                                                                 |
-| Shared      | `PlaybookRunFilter`                                           | Union `'initiated-by-me'` (client query param; mutually exclusive with `assigned-to-me`)                                                                   |
-| Projection  | `listRuns` in `playbookRunProjectionService.ts`               | Optional initiator filter via `eq(playbookRuns.initiatorUserId, …)`; batch `getDisplayNamesByIds` on page rows (same pattern as `getRun`)                  |
-| API         | `GET /api/playbooks/runs` in `src/server/routes/playbooks.ts` | Branch `filter=initiated-by-me` → 401 without user, 400 for unknown filters; pass-through to projection (VT-10)                                            |
-| Client hook | `usePlaybookRuns`                                             | Query key `['playbook-runs', project, filter]` includes `initiated-by-me` or omit for Everyone                                                             |
-| View        | `PlaybookStatusView.tsx` + `PlaybookStatusView.module.css`    | Scope segmented control, initial mode probe, mode-specific hints and empty states, `data-testid` `playbook-runs-scope-my` / `playbook-runs-scope-everyone` |
-| Rows        | `PlaybookRunList.tsx`                                         | Meta line: display name when present, else `initiatorUserId`                                                                                               |
+| Layer | Component / interface | Change |
+| --- | --- | --- |
+| Shared | `PlaybookRunSummary` in `src/shared/types/playbook.ts` | Add `initiatorDisplayName: string \| null` |
+| Shared | `PlaybookRunFilter` | Union `'initiated-by-me'` (client query param; mutually exclusive with `assigned-to-me`) |
+| Projection | `listRuns` in `playbookRunProjectionService.ts` | Optional initiator filter via `eq(playbookRuns.initiatorUserId, …)`; batch `getDisplayNamesByIds` on page rows (same pattern as `getRun`) |
+| API | `GET /api/playbooks/runs` in `src/server/routes/playbooks.ts` | Branch `filter=initiated-by-me` → 401 without user, 400 for unknown filters; pass-through to projection (VT-10) |
+| Client hook | `usePlaybookRuns` | Query key `['playbook-runs', project, filter]` includes `initiated-by-me` or omit for Everyone |
+| View | `PlaybookStatusView.tsx` + `PlaybookStatusView.module.css` | Scope segmented control, initial mode probe, mode-specific hints and empty states, `data-testid` `playbook-runs-scope-my` / `playbook-runs-scope-everyone` |
+| Rows | `PlaybookRunList.tsx` | Meta line: display name when present, else `initiatorUserId` |
 
 ## Architecture decisions
 
@@ -64,25 +64,25 @@ See `tasks/playbook-runs-list-my-runs-todo.md` for ordered tasks, verification c
 
 ## Acceptance criteria mapping
 
-| AC                                             | Tasks                            |
-| ---------------------------------------------- | -------------------------------- |
-| 1 My runs default when user has initiated runs | 2, 3, 4, 5, 9                    |
-| 2 Everyone default when no initiated runs      | 5, 9                             |
-| 3 Toggle restores correct lists                | 3, 4, 5, 9                       |
-| 4 Starter display name on rows                 | 2, 6, 9                          |
-| 5 Newest first both modes                      | 2, 8 (regression)                |
-| 6 Expand/detail/actions unchanged              | 9 (regression in existing tests) |
-| 7 Everyone empty / others' runs                | 5, 9                             |
-| 8 No toggle on assigned-to-me                  | 5, 9                             |
+| AC | Tasks |
+| --- | --- |
+| 1 My runs default when user has initiated runs | 2, 3, 4, 5, 9 |
+| 2 Everyone default when no initiated runs | 5, 9 |
+| 3 Toggle restores correct lists | 3, 4, 5, 9 |
+| 4 Starter display name on rows | 2, 6, 9 |
+| 5 Newest first both modes | 2, 8 (regression) |
+| 6 Expand/detail/actions unchanged | 9 (regression in existing tests) |
+| 7 Everyone empty / others' runs | 5, 9 |
+| 8 No toggle on assigned-to-me | 5, 9 |
 
 ## Risks and mitigations
 
-| Risk                                 | Impact | Mitigation                                                                      |
-| ------------------------------------ | ------ | ------------------------------------------------------------------------------- |
-| Third-param `listRuns` callers break | Med    | Grep repo; only `playbooks.ts` and integration tests call projection `listRuns` |
-| Double fetch on first paint          | Low    | Accept probe + list; keep probe `limit=1`                                       |
-| `getDisplayNamesByIds` missing user  | Low    | Set `initiatorDisplayName: null`; row falls back to id (AC4 spirit)             |
-| Regression on assigned-to-me         | High   | Explicit tests; do not show toggle when URL has `filter=assigned-to-me`         |
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| Third-param `listRuns` callers break | Med | Grep repo; only `playbooks.ts` and integration tests call projection `listRuns` |
+| Double fetch on first paint | Low | Accept probe + list; keep probe `limit=1` |
+| `getDisplayNamesByIds` missing user | Low | Set `initiatorDisplayName: null`; row falls back to id (AC4 spirit) |
+| Regression on assigned-to-me | High | Explicit tests; do not show toggle when URL has `filter=assigned-to-me` |
 
 ## Open questions
 
