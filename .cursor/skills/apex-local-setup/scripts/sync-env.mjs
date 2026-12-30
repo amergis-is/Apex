@@ -187,6 +187,17 @@ if (next.ADO_ORG && next.ADO_PAT && (next.ADO_AUTH_MODE || 'pat') === 'pat') {
   }
 }
 
+// app-scrum-dev does not carry MAXVIEW_MCP_*; Agent Home on MaxView needs them when maxview-mcp is enabled.
+const hasMaxviewMcp =
+  Boolean(next.MAXVIEW_MCP_BASE_URL) &&
+  (Boolean(next.MAXVIEW_MCP_TOKEN) ||
+    (Boolean(next.MAXVIEW_MCP_USERNAME) && Boolean(next.MAXVIEW_MCP_PASSWORD)));
+if (!hasMaxviewMcp) {
+  console.warn(
+    'WARNING: MAXVIEW_MCP_* is not set (app-scrum-dev does not have these keys). Agent Home on MaxView needs MAXVIEW_MCP_BASE_URL plus MAXVIEW_MCP_USERNAME/MAXVIEW_MCP_PASSWORD (or MAXVIEW_MCP_TOKEN) in .env.'
+  );
+}
+
 // Keep comments and order; replace each key once and append new keys.
 const written = new Set();
 const lines = currentText.split(/\r?\n/).flatMap((line) => {

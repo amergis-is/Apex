@@ -72,6 +72,8 @@ The copied `ADO_PAT` belongs to the Dev site. Suggest that the user replaces it 
 
 If the script reports that Azure DevOps rejected `ADO_PAT`, a new token is required, because no projects load without it.
 
+`app-scrum-dev` does not have `MAXVIEW_MCP_*`. On a fresh clone, if the user uses Agent Home on the MaxView project, ask them to add `MAXVIEW_MCP_BASE_URL` and either `MAXVIEW_MCP_USERNAME` + `MAXVIEW_MCP_PASSWORD` or `MAXVIEW_MCP_TOKEN` (plus `MAXVIEW_MCP_INSECURE_TLS=true` for a local self-signed MaxView) to `.env` from the team's shared `.env`.
+
 ## 5. Prepare the database
 
 ### `local`
@@ -150,3 +152,4 @@ docker stop apex-redis apex-dapr-sidecar apex-dapr-placement apex-dapr-scheduler
 | A password in `.env` is cut short | `dotenv` stops at `#`. Put the value in single quotes. |
 | Sign-in goes to the Dev site | `AZURE_REDIRECT_URL` has the Dev value. Run step 4. |
 | A background job must run for a test | Use `local`, remove `BACKGROUND_JOBS_MODE`, and tell the user that some jobs change real Azure DevOps items. |
+| `[mcp/maxview] Mounted at /mcp/maxview (configured=false)` | `app-scrum-dev` does not have `MAXVIEW_MCP_*`. Add `MAXVIEW_MCP_BASE_URL` and `MAXVIEW_MCP_USERNAME`/`MAXVIEW_MCP_PASSWORD` (or `MAXVIEW_MCP_TOKEN`) to `.env`, then restart Apex. |
