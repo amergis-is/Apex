@@ -116,6 +116,10 @@ describe('upcomingSteps', () => {
   });
 });
 
+function interactiveDraft(fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return { threadId: 'thread-1', assigneeUserId: 'user-1', ...fields };
+}
+
 describe('personWaitLabel', () => {
   const chat = { ...step('s1', 'chat'), status: 'suspended', agentRunId: null } as PlaybookStepRun;
   const parked = run({
@@ -123,14 +127,51 @@ describe('personWaitLabel', () => {
     suspension: { stepId: 'chat', reason: 'interactive_agent', deadline: null },
   });
 
-  it('asks for a reply only when the agent is not working', () => {
-    expect(personWaitLabel(parked, chat)).toBe('Needs a reply');
+  it('returns null when the agent run is still open on an interactive step', () => {
     expect(personWaitLabel(parked, { ...chat, agentRunId: 'agent-1' })).toBeNull();
+  });
+
+  it('shows Needs approval when an approvable proposal is ready', () => {
+    const withProposal = {
+      ...chat,
+      outputInline: interactiveDraft({
+        proposalText: 'Notes.',
+        proposalOk: true,
+      }),
+    } as PlaybookStepRun;
+    expect(personWaitLabel(parked, withProposal)).toBe('Needs approval');
+  });
+
+  it.each([
+    ['outputInline missing', {}],
+    ['outputInline not a draft', { outputInline: { proposalText: 'x' } }],
+    ['empty proposalText', { outputInline: interactiveDraft({ proposalText: '', proposalOk: true }) }],
+    ['proposalOk false', { outputInline: interactiveDraft({ proposalText: 'Notes.', proposalOk: false }) }],
+    ['handoffToGate set', { outputInline: interactiveDraft({ proposalText: 'Notes.', proposalOk: true, handoffToGate: true }) }],
+  ])('shows Needs a reply when reply is needed (%s)', (_label, overrides) => {
+    expect(personWaitLabel(parked, { ...chat, ...overrides } as PlaybookStepRun)).toBe('Needs a reply');
+  });
+
+  it('shows Needs a reply when the interactive draft has no approvable proposal yet', () => {
+    expect(personWaitLabel(parked, chat)).toBe('Needs a reply');
+  });
+
+  it('shows Needs approval for approval_gate suspension on the matching step', () => {
+    const gateStep = { ...step('s2', 'approve'), status: 'suspended' } as PlaybookStepRun;
+    const gateRun = run({
+      status: 'suspended',
+      suspension: { stepId: 'approve', reason: 'approval_gate', deadline: null },
+    });
+    expect(personWaitLabel(gateRun, gateStep)).toBe('Needs approval');
   });
 
   it('is empty when the run waits on a machine', () => {
     const build = run({ suspension: { stepId: 'chat', reason: 'build', deadline: null } });
     expect(personWaitLabel(build, chat)).toBeNull();
+  });
+
+  it('is empty when the step does not match the suspension', () => {
+    expect(personWaitLabel(parked, { ...chat, stepId: 'other' })).toBeNull();
   });
 });
 
