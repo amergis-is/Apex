@@ -312,6 +312,44 @@ describe('VT-05 / VT-09 / VT-10 — the deadline boundary', () => {
   });
 });
 
+describe('an expired agent step on a run that carries design doc validation input', () => {
+  it('expires the run and leaves the validating design doc unchanged', async () => {
+    const [prd] = await query<{ id: string }>(
+      'INSERT INTO prds (author_id, project) VALUES ($1, $2) RETURNING id',
+      [USER_OID, PROJECT]
+    );
+    const [doc] = await query<{ id: string; validation_thread_id: string }>(
+      `INSERT INTO design_docs (prd_id, project, author_id, status, validation_thread_id)
+       VALUES ($1, $2, $3, 'validating', gen_random_uuid()) RETURNING id, validation_thread_id`,
+      [prd.id, PROJECT, USER_OID]
+    );
+    const docBefore = await query('SELECT * FROM design_docs WHERE id = $1', [doc.id]);
+
+    const runId = await seedRun();
+    await query('UPDATE playbook_runs SET run_input = $2 WHERE id = $1', [
+      runId,
+      JSON.stringify({
+        documentType: 'design_doc',
+        documentId: doc.id,
+        validationThreadId: doc.validation_thread_id,
+        ownerUserId: USER_OID,
+      }),
+    ]);
+    const [step] = await query<{ id: string }>(
+      `INSERT INTO playbook_step_runs (run_id, step_id, step_type, status, expires_at)
+       VALUES ($1, 'score', 'cursor-agent', 'suspended', $2) RETURNING id`,
+      [runId, deadline(-1)]
+    );
+
+    const outcome = await sweep.runReconciliationPass({ clock });
+
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.expired).toBe(1);
+    expect(await statusOf(runId, step.id)).toEqual(['expired', 'expired']);
+    expect(await query('SELECT * FROM design_docs WHERE id = $1', [doc.id])).toEqual(docBefore);
+  });
+});
+
 describe('VT-11 — a run that already finished is never overwritten', () => {
   it('leaves a completed run alone even though its old deadline has passed', async () => {
     const runId = await seedRun('completed');

@@ -36,9 +36,6 @@ import { PLAYBOOK_GUARD_LIMITS, type PlaybookSweepOutcome } from '../../shared/t
 import { failGatesWithEmptyCurrentPools } from './playbookGateService';
 import { notifyPlaybookRunExpired } from './playbookExpiryNotifyService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
-import { createDesignDocValidationAdapter, getDesignDoc } from './designDocService';
-import { ingestValidationScorecard } from './documentValidationService';
-import { VALIDATION_TIMEOUT_REASON } from '../../shared/utils/validationReport';
 
 /** Agent-run statuses that mean the turn is over, one way or another. */
 const TERMINAL_AGENT_RUN_STATUSES = ['completed', 'failed', 'cancelled'] as const;
@@ -146,7 +143,7 @@ async function resumeMissedTerminalEvent(row: {
     return true;
   }
   // Same output and conditional update the event path uses, so a missed NOTIFY still
-  // hands ingest-artifact a scorecard instead of an empty payload.
+  // hands the next step a scorecard instead of an empty payload.
   const output = row.stepType === 'cloud-agent'
     ? await cloudAgentCompletionOutput(row.agentRunId)
     : await cursorAgentCompletionOutput({
@@ -190,15 +187,10 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
       runId: playbookStepRuns.runId,
       stepId: playbookStepRuns.stepId,
       stepType: playbookStepRuns.stepType,
-      outputInline: playbookStepRuns.outputInline,
     });
 
   const runsEndedThisPass = new Set<string>();
   for (const step of expiredSteps) {
-    // A chat with an assignee has no validation thread to score; only an autonomous task does.
-    if (step.stepType === 'cursor-agent' && !isInteractiveAgentTaskRow(step.stepType, step.outputInline)) {
-      await applyExpiredValidationTimeout(step.runId);
-    }
     if (step.stepType === 'interview') {
       await db
         .update(interviews)
@@ -247,25 +239,6 @@ async function expireOverdueSuspensions(now: Date): Promise<number> {
   }
 
   return expiredSteps.length;
-}
-
-async function applyExpiredValidationTimeout(runId: string): Promise<void> {
-  const [run] = await db
-    .select({ runInput: playbookRuns.runInput })
-    .from(playbookRuns)
-    .where(eq(playbookRuns.id, runId))
-    .limit(1);
-  const input = (run?.runInput ?? {}) as Record<string, unknown>;
-  if (input.documentType !== 'design_doc' || typeof input.documentId !== 'string') return;
-  if (typeof input.validationThreadId !== 'string') return;
-
-  const document = await getDesignDoc(input.documentId);
-  if (!document) return;
-  await ingestValidationScorecard(
-    createDesignDocValidationAdapter(input.documentId, document),
-    input.validationThreadId,
-    { kind: 'timeout', reason: VALIDATION_TIMEOUT_REASON },
-  );
 }
 
 /**
