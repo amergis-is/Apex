@@ -87,6 +87,7 @@ jest.mock('../services/projectSettingsService', () => ({
 
 import { publishDraft } from '../services/playbookDefinitionService';
 import { playbookVersionLayouts } from '../db/schema';
+import { loadPlaybookTemplateCatalog } from '../services/playbookTemplateCatalogService';
 import {
   PlaybookTemplateAlreadyPublishedError,
   PlaybookTemplateConfirmationRequiredError,
@@ -183,6 +184,34 @@ describe('VT-TEMPLATE-1 — shipped core-interview source', () => {
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i,
     );
     expect(raw).not.toMatch(/"project"\s*:/);
+  });
+});
+
+describe('shipped template catalog', () => {
+  it('ships exactly these templates, each under its own flags and permissions', () => {
+    expect(
+      loadPlaybookTemplateCatalog().map(({ templateKey, requiredFlags, requiredPermissions }) => ({
+        templateKey,
+        requiredFlags,
+        requiredPermissions,
+      })),
+    ).toEqual([
+      {
+        templateKey: 'core-interview',
+        requiredFlags: ['playbook-interview-step'],
+        requiredPermissions: ['playbooks:author', 'playbooks:run'],
+      },
+      {
+        templateKey: 'build-from-prompt',
+        requiredFlags: ['build-from-prompt'],
+        requiredPermissions: ['playbooks:author', 'builds:run'],
+      },
+      {
+        templateKey: 'agent-skills-to-pr',
+        requiredFlags: [],
+        requiredPermissions: ['playbooks:author', 'playbooks:run'],
+      },
+    ]);
   });
 });
 
@@ -508,7 +537,7 @@ describe('template apply replaces the draft and leaves published history', () =>
     await expect(applyPlaybookTemplate({
       project: 'Project A',
       definitionId: 'def-a',
-      templateKey: 'design-doc-validation',
+      templateKey: 'core-interview',
       templateVersion: 1,
       expectedDraftUpdatedAt: REVISION,
       confirmed: false,
@@ -522,12 +551,7 @@ describe('template apply replaces the draft and leaves published history', () =>
       nodes: [{ id: 'old', stepType: 'notify', config: { title: 'Old' } }],
       edges: [],
     };
-    const definition = {
-      ...definitionRow('Project A', 'def-doc'),
-      name: 'Design doc validation',
-      templateKey: 'design-doc-validation',
-      templateVersion: 1,
-    };
+    const definition = definitionRow('Project A', 'def-doc');
     const draft = draftRow('def-doc', publishedGraph);
     const published = {
       ...draftRow('def-doc', publishedGraph),
@@ -546,7 +570,7 @@ describe('template apply replaces the draft and leaves published history', () =>
     const applied = await applyPlaybookTemplate({
       project: 'Project A',
       definitionId: 'def-doc',
-      templateKey: 'design-doc-validation',
+      templateKey: 'core-interview',
       templateVersion: 1,
       expectedDraftUpdatedAt: REVISION,
       confirmed: true,
@@ -556,7 +580,7 @@ describe('template apply replaces the draft and leaves published history', () =>
     expect(published.graph).toEqual(publishedGraph);
     expect(committedWrites.some((write) => (write.values as { status?: string }).status === 'published')).toBe(false);
     const draftWrite = committedWrites.find((write) => (write.values as { graph?: unknown }).graph);
-    expect((draftWrite?.values as { graph: { nodes: Array<{ id: string }> } }).graph.nodes[0].id).toBe('score');
+    expect((draftWrite?.values as { graph: { nodes: Array<{ id: string }> } }).graph.nodes[0].id).toBe('interview');
     expect(applied.currentPublishedVersionId).toBe('published-doc');
   });
 });
