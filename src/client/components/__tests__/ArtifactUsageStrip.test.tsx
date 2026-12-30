@@ -153,4 +153,17 @@ describe('ArtifactUsageStrip', () => {
     );
     expect(screen.queryByTestId('artifact-usage-incomplete')).not.toBeInTheDocument();
   });
+
+  it('does not show a guessed cost as a figure', async () => {
+    const runs = [{ ...rollup.runs[0], costStatus: 'known' }, { ...rollup.runs[1], costStatus: 'unknown' }];
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...rollup, runs, costUsd: 0.01, costStatus: 'unknown' }),
+    }) as unknown as typeof fetch;
+    wrap(<ArtifactUsageStrip endpoint="/api/playbooks/runs/1/usage" visible />);
+    expect(await screen.findByTestId('artifact-usage-strip')).toHaveTextContent('at least $0.0100');
+    fireEvent.click(screen.getByTestId('artifact-usage-toggle'));
+    expect(screen.getByTestId('artifact-usage-run-0')).toHaveTextContent('$0.0100');
+    expect(screen.getByTestId('artifact-usage-run-1')).toHaveTextContent('cost unknown');
+  });
 });

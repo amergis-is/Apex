@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchEntityUsage } from '../hooks/useArtifactUsage';
-import type { EntityUsageRollup } from '../../shared/types/aiCostAnalytics';
+import type { EntityUsageRollup, EntityUsageRun } from '../../shared/types/aiCostAnalytics';
 import { effortLabel } from '../../shared/utils/effort';
 import styles from './ArtifactUsageStrip.module.css';
 
@@ -27,6 +27,19 @@ export function formatUsageCost(usd: number): string {
   if (usd < 0.01) return `$${usd.toFixed(4)}`;
   if (usd < 1) return `$${usd.toFixed(4)}`;
   return `$${usd.toFixed(2)}`;
+}
+
+/** A cost with a word for how far it can be trusted. Rollups without a status keep the plain cost. */
+function runCostText(run: EntityUsageRun): string {
+  if (run.costStatus === 'unknown') return 'cost unknown';
+  return `${formatUsageCost(run.costUsd)}${run.costStatus === 'estimated' ? ' estimated' : ''}`;
+}
+
+function totalCostText(rollup: EntityUsageRollup): string {
+  if (rollup.costStatus === 'unknown') {
+    return rollup.costUsd > 0 ? `at least ${formatUsageCost(rollup.costUsd)}` : 'unknown';
+  }
+  return `${formatUsageCost(rollup.costUsd)}${rollup.costStatus === 'estimated' ? ' estimated' : ''}`;
 }
 
 interface ArtifactUsageStripProps {
@@ -65,7 +78,7 @@ export const ArtifactUsageStrip: React.FC<ArtifactUsageStripProps> = ({ endpoint
       </span>
       <span className={styles.metric}>
         <span className={styles.label}>Cost</span>
-        <span className={styles.value}>{formatUsageCost(rollup.costUsd)}</span>
+        <span className={styles.value}>{totalCostText(rollup)}</span>
       </span>
       {rollup.runs.length > 0 ? (
         <button
@@ -119,9 +132,9 @@ export const ArtifactUsageStrip: React.FC<ArtifactUsageStripProps> = ({ endpoint
               {' · '}
               {run.modelId}
               {run.effort ? ` · ${effortLabel(run.effort)}` : ''} ·{' '}
-              {formatUsageTokens(run.inputTokens + run.outputTokens + run.cacheReadTokens)} tokens
+              {formatUsageTokens(run.inputTokens + run.outputTokens + run.cacheReadTokens + (run.cacheWriteTokens ?? 0))} tokens
               {run.durationMs != null ? ` · ${formatUsageDuration(run.durationMs)}` : ''}
-              {` · ${formatUsageCost(run.costUsd)}`}
+              {` · ${runCostText(run)}`}
             </li>
           ))}
         </ul>
