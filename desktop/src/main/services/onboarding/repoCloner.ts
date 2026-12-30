@@ -1,17 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  OrgProject,
-  OrgRepo,
-  RepoCloneStatus,
-} from '../../../shared/onboarding';
+import type { OrgRepo, RepoCloneStatus } from '../../../shared/onboarding';
 
 /** Marker file written by the demo cloner so a later launch can spot its folders. */
 export const DEMO_CLONE_MARKER = '.apex-demo.json';
 
 export interface RepoCloneRequest {
   repo: OrgRepo;
-  project: OrgProject;
   /** Full target folder. The service builds it as `<parent>/<project>/<repo>`. */
   targetDir: string;
   /** Abort signal from the onboarding service. Cloners must stop fast on abort. */
@@ -23,7 +18,8 @@ export interface RepoCloneResult {
   status: RepoCloneStatus;
 }
 
-export type RepoCloneProgress = (percent: number) => void;
+/** `detail` is a plain sentence about the current work, for the user. */
+export type RepoCloneProgress = (percent: number, detail?: string) => void;
 
 /**
  * One clone engine behind one interface.
@@ -37,24 +33,16 @@ export interface RepoCloner {
   ): Promise<RepoCloneResult>;
 }
 
-/** Gives the git clone step a sign-in header. Must never log the returned value. */
-export interface RepoCloneAuthProvider {
-  getAuthHeader(): Promise<string | null>;
+export interface GitAuth {
+  /** Extra environment for one git command that talks to the server. */
+  env: Record<string, string>;
+  /** Values that must be removed from any text that leaves the git layer. */
+  secrets: string[];
 }
 
-/**
- * Reads a personal access token from the environment.
- * Phase 1 token source for Azure DevOps clones. Entra SSO will replace this class.
- */
-export class EnvPatAuthProvider implements RepoCloneAuthProvider {
-  constructor(private readonly env: NodeJS.ProcessEnv) {}
-
-  async getAuthHeader(): Promise<string | null> {
-    const pat = this.env.APEX_DESKTOP_ADO_PAT?.trim();
-    if (!pat) return null;
-    const basic = Buffer.from(`:${pat}`, 'utf8').toString('base64');
-    return `Basic ${basic}`;
-  }
+/** Gives git commands their sign-in. Must never log the returned values. */
+export interface RepoCloneAuthProvider {
+  getGitAuth(): Promise<GitAuth>;
 }
 
 /** Turns a project or repo name into one safe folder name. */
@@ -88,13 +76,32 @@ export function isPathInside(parentDir: string, candidate: string): boolean {
   return child === parent || child.startsWith(parent + path.sep);
 }
 
-/** Reads the percent value from one git progress chunk, for example `Receiving objects: 42%`. */
-export function parseClonePercent(chunk: string): number | null {
-  const matches = chunk.match(/(\d{1,3})%/g);
-  if (!matches || matches.length === 0) return null;
-  const last = Number.parseInt(matches[matches.length - 1], 10);
-  if (!Number.isFinite(last)) return null;
-  return Math.max(0, Math.min(100, last));
+/** Git counts each phase from 0 to 100. These are their parts of the one bar. */
+const CLONE_PHASES: Record<string, { from: number; to: number; label: string }> = {
+  'Receiving objects': { from: 0, to: 85, label: 'Downloading' },
+  'Resolving deltas': { from: 85, to: 90, label: 'Checking the files' },
+  'Updating files': { from: 90, to: 99, label: 'Saving files' },
+};
+
+/**
+ * Reads the newest git progress line, for example
+ * `Receiving objects: 42% (42/100), 12.50 MiB | 3.10 MiB/s`.
+ */
+export function parseCloneProgress(chunk: string): { percent: number; detail: string } | null {
+  const lines = [
+    ...chunk.matchAll(
+      /(Receiving objects|Resolving deltas|Updating files):\s+(\d{1,3})% \((\d+)\/(\d+)\)(?:, ([\d.]+ \w+) \| ([\d.]+ \w+\/s))?/g,
+    ),
+  ];
+  const last = lines[lines.length - 1];
+  if (!last) return null;
+  const [, name, phasePercent, done, total, size, speed] = last;
+  const { from, to, label } = CLONE_PHASES[name];
+  const percent = Math.floor(from + ((to - from) * Math.min(100, Number(phasePercent))) / 100);
+  const amount = size
+    ? `${size} so far, ${speed}`.replace(/([KMG])iB/g, '$1B')
+    : `${Number(done).toLocaleString('en-US')} of ${Number(total).toLocaleString('en-US')}`;
+  return { percent, detail: `${label}: ${amount}` };
 }
 
 /** Removes secrets and URL credentials from git output before it reaches the UI or logs. */

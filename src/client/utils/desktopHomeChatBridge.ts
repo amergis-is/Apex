@@ -17,7 +17,7 @@ export interface DesktopWorkspaceState {
 
 export interface DesktopCursorAuthStatus {
   authenticated: boolean;
-  source: 'api-key' | 'cursor-login' | 'none';
+  source: 'apex' | 'api-key' | 'cursor-login' | 'none';
 }
 
 export interface ApexDesktopHomeChatBridge {
@@ -67,6 +67,7 @@ export function isDesktopApp(): boolean {
 export type DesktopOnboardingStep =
   | 'sign-in'
   | 'select-team'
+  | 'waiting'
   | 'clone'
   | 'complete';
 
@@ -78,20 +79,22 @@ export interface DesktopOnboardingUser {
   authMode: 'demo' | 'sso';
 }
 
-export interface DesktopOrgTeam {
-  id: string;
-  name: string;
-  projectId: string;
-  projectName: string;
-  description?: string;
-}
-
 export interface DesktopOrgRepo {
   id: string;
   name: string;
-  projectId: string;
+  projectName: string;
   defaultBranch?: string;
   remoteUrl?: string;
+}
+
+export interface DesktopOrgTeam {
+  id: string;
+  name: string;
+  status: 'none' | 'pending' | 'approved' | 'rejected';
+  repositoryNames: string[];
+  repos: DesktopOrgRepo[];
+  description: string;
+  rules: string;
 }
 
 export interface DesktopRepoCloneRecord {
@@ -103,12 +106,18 @@ export interface DesktopRepoCloneRecord {
 export interface DesktopOnboardingState {
   step: DesktopOnboardingStep;
   user: DesktopOnboardingUser | null;
-  team: DesktopOrgTeam | null;
+  /** Every enabled team, with the user's status in each one. */
+  teams: DesktopOrgTeam[];
+  /** Repositories of the approved teams, without duplicates. */
   repos: DesktopOrgRepo[];
   clones: DesktopRepoCloneRecord[];
   cloneParentDir: string;
+  /** True while files download, also after the first setup. */
+  downloading: boolean;
   /** Platform admin signed in and chose to skip setup. */
   skippedForAdmin: boolean;
+  /** True after the user pressed Stop, until a download starts again. */
+  downloadStopped?: boolean;
   /** True when the signed-in web user is a platform (Super) admin. */
   isPlatformAdmin?: boolean;
 }
@@ -118,6 +127,8 @@ export interface DesktopCloneProgressEvent {
   repoId?: string;
   repoName?: string;
   percent?: number;
+  /** What the download does now, for example the size and speed. */
+  detail?: string;
   localPath?: string;
   status?: 'cloned' | 'existing' | 'demo';
   error?: string;
@@ -137,10 +148,8 @@ export interface DesktopWorkspaceUpdateStatus {
 
 export interface ApexDesktopOnboardingBridge {
   getOnboardingState?: () => Promise<DesktopOnboardingState>;
-  signInDemo?: () => Promise<DesktopOnboardingState>;
-  listTeams?: () => Promise<DesktopOrgTeam[]>;
-  selectTeam?: (teamId: string) => Promise<DesktopOnboardingState>;
-  cloneSelectedRepos?: () => Promise<DesktopOnboardingState>;
+  joinTeams?: (teamIds: string[]) => Promise<DesktopOnboardingState>;
+  cancelTeamRequest?: (teamId: string) => Promise<DesktopOnboardingState>;
   cancelClone?: () => Promise<DesktopOnboardingState>;
   pickCloneParentDir?: () => Promise<string | null>;
   subscribeCloneProgress?: (

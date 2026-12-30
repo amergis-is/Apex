@@ -1320,6 +1320,7 @@ export const ChatAgentPanel: React.FC<ChatAgentPanelProps> = ({
             area="agent-home"
             session={harnessSession}
             testIdPrefix="chat-agent"
+            followProgress
             testIds={{
               busy: 'chat-run-spinner',
               progressLabel: 'chat-agent-progress-label',

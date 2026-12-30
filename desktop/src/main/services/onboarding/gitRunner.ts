@@ -1,5 +1,5 @@
 import { execFile, type ChildProcess } from 'node:child_process';
-import { sanitizeGitText, type RepoCloneAuthProvider } from './repoCloner';
+import { sanitizeGitText, type GitAuth, type RepoCloneAuthProvider } from './repoCloner';
 
 export interface GitRunResult {
   exitCode: number;
@@ -83,27 +83,20 @@ export async function defaultGitSpawnRunner(
   });
 }
 
-export interface GitAuth {
-  /** `-c` arguments that go before the git subcommand. */
-  args: string[];
-  /** Values that must be removed from any text that leaves the git layer. */
-  secrets: string[];
-}
-
 export async function readGitAuth(authProvider?: RepoCloneAuthProvider): Promise<GitAuth> {
-  const authHeader = authProvider ? await authProvider.getAuthHeader() : null;
-  if (!authHeader) return { args: [], secrets: [] };
-  const headerValue = authHeader.startsWith('Authorization:')
-    ? authHeader
-    : `Authorization: ${authHeader}`;
-  return {
-    args: ['-c', `http.extraHeader=${headerValue}`],
-    secrets: [authHeader, `Authorization: ${authHeader}`, authHeader.replace(/^Basic\s+/i, '')],
-  };
+  return authProvider ? authProvider.getGitAuth() : { env: {}, secrets: [] };
 }
 
 export function plainGitDetail(text: string, secrets: string[]): string {
-  const cleaned = sanitizeGitText(text, secrets).replace(/\s+/g, ' ').trim();
+  if (/could not read Username|Authentication failed/i.test(text)) {
+    return 'Your sign-in ended. Sign in to Apex again.';
+  }
+  // Progress lines come first and would hide the error that ends the text.
+  const errorText = text
+    .split(/[\r\n]+/)
+    .filter((line) => !/\d%|^Cloning into|^remote: Found/.test(line))
+    .join(' ');
+  const cleaned = sanitizeGitText(errorText, secrets).replace(/\s+/g, ' ').trim();
   if (!cleaned) return 'Check your connection and try again.';
   return cleaned.length > 240 ? `${cleaned.slice(0, 237)}...` : cleaned;
 }

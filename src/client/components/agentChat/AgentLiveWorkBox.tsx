@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { AgentRunPhase } from '../../../shared/types/chat';
 import type { AgentActivityItem } from '../../chatHarness/types';
 import type { ToolProgress } from '../../hooks/useChatStream';
@@ -16,6 +16,27 @@ export interface AgentLiveWorkBoxTestIds {
   toolGroup?: string;
 }
 
+const LONG_WAIT_MS = 10_000;
+
+/** Tells the user that a long wait is normal. Appears only after the first seconds. */
+const LongWaitNote: React.FC<{ turnStartedAt: number }> = ({ turnStartedAt }) => {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setVisible(true),
+      Math.max(0, turnStartedAt + LONG_WAIT_MS - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [turnStartedAt]);
+
+  if (!visible) return null;
+  return (
+    <p className={styles.longWaitNote} {...{ 'data-testid': 'agent-long-wait-note' }}>
+      Still working. Bigger questions can take a few minutes.
+    </p>
+  );
+};
+
 export interface AgentLiveWorkBoxProps {
   activity: ReadonlyArray<AgentActivityItem>;
   progressLabel?: string | null;
@@ -23,6 +44,10 @@ export interface AgentLiveWorkBoxProps {
   toolProgress?: ToolProgress[];
   fallbackLabel?: string;
   turnStartedAt?: number | null;
+  /** The agent's own last line about what it is doing. */
+  narration?: string | null;
+  /** Adds a "still working" line to a long turn. */
+  showLongWaitNote?: boolean;
   testIdPrefix?: string;
   testIds?: AgentLiveWorkBoxTestIds;
   className?: string;
@@ -35,6 +60,8 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
   toolProgress = [],
   fallbackLabel = 'Working through your message',
   turnStartedAt = null,
+  narration = null,
+  showLongWaitNote = false,
   testIdPrefix,
   testIds,
   className,
@@ -75,12 +102,20 @@ export const AgentLiveWorkBox: React.FC<AgentLiveWorkBoxProps> = ({
           turnStartedAt={turnStartedAt}
         />
       </p>
+      {narration ? (
+        <p className={styles.narration} {...{ 'data-testid': 'agent-narration' }}>
+          {narration}
+        </p>
+      ) : null}
       {activity.length > 0 ? (
         <AgentActivityLog
           items={activity}
           testIdPrefix={testIdPrefix}
           testIds={logTestIds}
         />
+      ) : null}
+      {showLongWaitNote && turnStartedAt !== null ? (
+        <LongWaitNote key={turnStartedAt} turnStartedAt={turnStartedAt} />
       ) : null}
     </div>
   );

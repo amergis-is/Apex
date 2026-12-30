@@ -100,6 +100,7 @@ import type { ApprovalMode, OwnerApprovalStatus, ReviewerDocumentType } from '..
 import type { MenuItemKey } from '../../shared/types/menuSettings';
 import type { ArtifactDoneEventType } from '../../shared/types/homeDashboard';
 import type { ProjectAccessRequestStatus } from '../../shared/types/platformAdmin';
+import type { DesktopTeamMembershipStatus } from '../../shared/types/desktopTeams';
 import type { FlagLifecycle, FlagRuleType, FlagAuditAction } from '../../shared/types/featureFlags';
 import type { WorkItemType } from '../../shared/types/featureRequest';
 import type { DesignModuleIconKey } from '../../shared/types/designModule';
@@ -1820,6 +1821,30 @@ export const projectReleasePlatformsRelations = relations(projectReleasePlatform
   workItemAssignments: many(releaseWorkItemPlatforms),
 }));
 
+// ── Desktop Team Memberships ──────────────────────────────────────────────────
+
+export const desktopTeamMemberships = pgTable(
+  'desktop_team_memberships',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => desktopTeamBundles.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => appUsers.oid, { onDelete: 'cascade' }),
+    status: text('status').$type<DesktopTeamMembershipStatus>().notNull().default('pending'),
+    requestedAt: timestamp('requested_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+    reviewedBy: text('reviewed_by'),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true, mode: 'string' }),
+  },
+  (t) => [
+    unique('uq_desktop_team_memberships_team_user').on(t.teamId, t.userId),
+    index('idx_desktop_team_memberships_user').on(t.userId),
+    index('idx_desktop_team_memberships_status').on(t.status),
+  ],
+);
+
 // ── Desktop Team Bundles ──────────────────────────────────────────────────────
 
 export const desktopTeamBundles = pgTable(
@@ -1827,10 +1852,12 @@ export const desktopTeamBundles = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     displayName: text('display_name').notNull(),
+    description: text('description').notNull().default(''),
     adoOrg: text('ado_org').notNull(),
     adoProject: text('ado_project').notNull(),
     apexProject: text('apex_project'),
     repositories: jsonb('repositories').$type<string[]>().notNull().default([]),
+    rules: text('rules').notNull().default(''),
     enabled: boolean('enabled').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),

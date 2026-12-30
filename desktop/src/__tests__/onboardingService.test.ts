@@ -1,419 +1,330 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { CloneProgressEvent, OrgProject, OrgRepo, OrgTeam } from '../shared/onboarding';
-import { DemoIdentityProvider } from '../main/services/identity/demoIdentityProvider';
-import { DemoRepoCloner } from '../main/services/onboarding/demoRepoCloner';
+import type { CloneProgressEvent, OrgRepo, OrgTeam } from '../shared/onboarding';
 import {
-  MemoryOnboardingStore,
-  type PersistedOnboarding,
-} from '../main/services/onboarding/onboardingStore';
-import { OnboardingService } from '../main/services/onboarding/onboardingService';
-import type {
-  RepoCloner,
-  RepoCloneProgress,
-  RepoCloneRequest,
-  RepoCloneResult,
-} from '../main/services/onboarding/repoCloner';
+  OnboardingService,
+  type OnboardingServiceDeps,
+} from '../main/services/onboarding/onboardingService';
+import { FileOnboardingStore, MemoryOnboardingStore } from '../main/services/onboarding/onboardingStore';
+import type { RepoCloner } from '../main/services/onboarding/repoCloner';
 import { DemoOrgDirectory } from '../main/services/orgDirectory/demoOrgDirectory';
-import type { OrgDirectory } from '../main/services/orgDirectory/types';
+import type { OrgDirectory, OrgSnapshot } from '../main/services/orgDirectory/types';
 
-const tempDirs: string[] = [];
+const PARENT_DIR = path.join(os.tmpdir(), 'apex-onboarding-parent');
 
-function makeTempDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
+function repo(name: string, projectName = 'Apex'): OrgRepo {
+  return {
+    id: `amergis/${projectName}/${name}`.toLowerCase(),
+    name,
+    projectName,
+    remoteUrl: `https://dev.azure.com/amergis/${projectName}/_git/${name}`,
+  };
 }
 
-afterAll(() => {
-  for (const dir of tempDirs) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-interface CreateServiceOverrides {
-  store?: MemoryOnboardingStore;
-  directory?: OrgDirectory;
-  cloner?: RepoCloner;
-  defaultCloneParentDir?: string;
-  onCloneProgress?: (event: CloneProgressEvent) => void;
-  onWorkspaceReady?: (workspaceDir: string) => void;
-  onWorkspaceCleared?: () => void;
-  isPlatformAdmin?: () => Promise<boolean>;
+function team(id: string, status: OrgTeam['status'], repos: OrgRepo[] = []): OrgTeam {
+  return {
+    id,
+    name: `Team ${id}`,
+    status,
+    repositoryNames: repos.map((entry) => entry.name),
+    repos: status === 'approved' ? repos : [],
+    description: '',
+    rules: '',
+  };
 }
 
-function createService(overrides: CreateServiceOverrides = {}): OnboardingService {
-  return new OnboardingService({
-    identity: new DemoIdentityProvider(),
-    directory: overrides.directory ?? new DemoOrgDirectory(),
-    store: overrides.store ?? new MemoryOnboardingStore(),
-    cloner: overrides.cloner ?? new DemoRepoCloner(),
-    defaultCloneParentDir: overrides.defaultCloneParentDir ?? makeTempDir('apex-onboarding-'),
-    onCloneProgress: overrides.onCloneProgress,
-    onWorkspaceReady: overrides.onWorkspaceReady,
-    onWorkspaceCleared: overrides.onWorkspaceCleared,
-    isPlatformAdmin: overrides.isPlatformAdmin,
-  });
-}
+/** A server that the test can change between calls. */
+class FakeDirectory implements OrgDirectory {
+  userId = 'user-1';
+  isPlatformAdmin = false;
+  offline = false;
+  loads = 0;
 
-async function walkToClone(service: OnboardingService): Promise<void> {
-  await service.signIn();
-  const [team] = await service.listTeams();
-  await service.selectTeam(team.id);
-}
+  constructor(public teams: OrgTeam[]) {}
 
-class FailingOnDocsCloner implements RepoCloner {
-  async cloneRepo(
-    request: RepoCloneRequest,
-    onProgress: RepoCloneProgress,
-  ): Promise<RepoCloneResult> {
-    if (request.repo.id === 'demo-apex-docs') {
-      throw new Error('network down');
-    }
-    onProgress(100);
-    return { localPath: request.targetDir, status: 'cloned' };
-  }
-}
-
-class SingleTeamDirectory implements OrgDirectory {
-  async listMyTeams(): Promise<OrgTeam[]> {
-    return [
-      {
-        id: 'demo-apex-platform',
-        name: 'Platform Team',
-        projectId: 'demo-apex',
-        projectName: 'Apex',
-        description: 'Internal product-building platform',
+  async load(): Promise<OrgSnapshot> {
+    this.loads += 1;
+    if (this.offline) throw new Error('Apex is not available.');
+    return {
+      user: {
+        id: this.userId,
+        displayName: 'Sam',
+        email: 'sam@example.com',
+        orgName: 'Amergis',
+        authMode: 'sso',
       },
-    ];
+      isPlatformAdmin: this.isPlatformAdmin,
+      teams: this.teams,
+    };
   }
 
-  async listRepos(project: OrgProject): Promise<OrgRepo[]> {
-    return [
-      { id: 'demo-apex-app', name: 'ai-pilot', projectId: project.id, defaultBranch: 'main' },
-      { id: 'demo-apex-docs', name: 'apex-docs', projectId: project.id, defaultBranch: 'main' },
-    ];
+  async requestToJoin(teamIds: string[]): Promise<OrgSnapshot> {
+    this.teams = this.teams.map((entry) =>
+      teamIds.includes(entry.id) ? { ...entry, status: 'pending' } : entry,
+    );
+    return this.load();
   }
 
-  async close(): Promise<void> {}
+  async cancelRequest(teamId: string): Promise<OrgSnapshot> {
+    this.teams = this.teams.map((entry) =>
+      entry.id === teamId ? { ...entry, status: 'none' } : entry,
+    );
+    return this.load();
+  }
 }
 
-class SlowCloner implements RepoCloner {
-  async cloneRepo(
-    request: RepoCloneRequest,
-    onProgress: RepoCloneProgress,
-  ): Promise<RepoCloneResult> {
-    onProgress(10);
-    await new Promise<never>((_resolve, reject) => {
-      request.signal.addEventListener(
-        'abort',
-        () => {
-          const error = new Error('Clone cancelled');
-          error.name = 'AbortError';
-          reject(error);
-        },
-        { once: true },
-      );
-    });
-    throw new Error('unreachable');
-  }
+const okCloner: RepoCloner = {
+  cloneRepo: async (request) => ({ localPath: request.targetDir, status: 'cloned' }),
+};
+
+function createService(directory: OrgDirectory, overrides: Partial<OnboardingServiceDeps> = {}) {
+  const events: CloneProgressEvent[] = [];
+  const onWorkspaceReady = jest.fn();
+  const onWorkspaceCleared = jest.fn();
+  const service = new OnboardingService({
+    directory,
+    store: new MemoryOnboardingStore(),
+    cloner: okCloner,
+    defaultCloneParentDir: PARENT_DIR,
+    onCloneProgress: (event) => events.push(event),
+    onWorkspaceReady,
+    onWorkspaceCleared,
+    ...overrides,
+  });
+  return { service, events, onWorkspaceReady, onWorkspaceCleared };
+}
+
+async function flush(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
 }
 
 describe('OnboardingService', () => {
-  it('walks sign-in, team, clone, then complete', async () => {
-    const parentDir = makeTempDir('apex-onboarding-full-');
-    const workspaceDirs: string[] = [];
-    const service = createService({
-      defaultCloneParentDir: parentDir,
-      onWorkspaceReady: (dir) => {
-        workspaceDirs.push(dir);
-      },
-    });
+  it('walks choose, wait, approve, download, then complete', async () => {
+    const app = repo('ai-pilot');
+    const directory = new FakeDirectory([team('a', 'none'), team('b', 'none')]);
+    const { service, onWorkspaceReady } = createService(directory);
 
     expect(service.getState().step).toBe('sign-in');
-    expect(service.getState().cloneParentDir).toBe(parentDir);
+    expect((await service.ensureStarted()).step).toBe('select-team');
+    expect((await service.joinTeams(['a', 'b'])).step).toBe('waiting');
+    await expect(service.cloneSelectedRepos()).rejects.toThrow('Join a team first');
 
-    expect((await service.signIn()).step).toBe('select-team');
-    const teams = await service.listTeams();
-    const picked = await service.selectTeam(teams[0].id);
-    expect(picked.step).toBe('clone');
-    expect(picked.team?.name).toBe('Platform Team');
-    expect(picked.repos).toHaveLength(2);
+    directory.teams = [team('a', 'approved', [app]), team('b', 'pending')];
+    expect((await service.ensureStarted()).step).toBe('clone');
 
-    const done = await service.cloneSelectedRepos();
+    const done = await service.startBackgroundClone();
     expect(done.step).toBe('complete');
+    expect(done.clones).toEqual([
+      { repoId: app.id, localPath: path.join(PARENT_DIR, 'Apex', 'ai-pilot'), status: 'cloned' },
+    ]);
+    expect(onWorkspaceReady).toHaveBeenCalledWith({
+      workspaceDir: path.join(PARENT_DIR, 'Apex'),
+      teams: [directory.teams[0]],
+      downloaded: true,
+    });
+  });
+
+  it('returns to the team list after a cancelled or declined request', async () => {
+    const directory = new FakeDirectory([team('a', 'none')]);
+    const { service } = createService(directory);
+    await service.joinTeams(['a']);
+    expect((await service.cancelTeamRequest('a')).step).toBe('select-team');
+
+    directory.teams = [team('a', 'rejected')];
+    expect((await service.ensureStarted()).step).toBe('select-team');
+  });
+
+  it('downloads a shared repository once and uses the folder above two projects', async () => {
+    const shared = repo('shared');
+    const directory = new FakeDirectory([
+      team('a', 'approved', [shared, repo('web', 'MaxView')]),
+      team('b', 'approved', [shared]),
+    ]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+
+    const done = await service.startBackgroundClone();
     expect(done.clones).toHaveLength(2);
-    expect(done.clones[0].status).toBe('demo');
-
-    const projectDir = path.join(parentDir, 'Apex');
-    expect(path.dirname(done.clones[0].localPath)).toBe(projectDir);
-    expect(fs.existsSync(path.join(done.clones[0].localPath, '.apex-demo.json'))).toBe(true);
-    expect(workspaceDirs).toEqual([projectDir]);
+    expect(service.getWorkspaceDir()).toBe(PARENT_DIR);
   });
 
-  it('remembers choices and clones across launches', async () => {
+  it('downloads a repository that a team adds later without the setup screen', async () => {
+    const first = repo('one');
+    const second = repo('two');
+    const directory = new FakeDirectory([team('a', 'approved', [first])]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+    await service.startBackgroundClone();
+
+    directory.teams = [team('a', 'approved', [first, second])];
+    await service.syncTeams();
+    expect(service.getState().step).toBe('complete');
+    await flush();
+    expect(service.getState().clones.map((clone) => clone.repoId)).toEqual([first.id, second.id]);
+    expect(service.listUpdateTargets()).toHaveLength(2);
+  });
+
+  it('returns to the team list when an admin removes the last team', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+    await service.startBackgroundClone();
+
+    directory.teams = [team('a', 'none')];
+    await service.syncTeams();
+    expect(service.getState().step).toBe('select-team');
+    expect(service.listUpdateTargets()).toEqual([]);
+  });
+
+  it('opens a saved setup without the server, but not a first run', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
     const store = new MemoryOnboardingStore();
-    const parentDir = makeTempDir('apex-onboarding-remember-');
-    const first = createService({ store, defaultCloneParentDir: parentDir });
-    await walkToClone(first);
-    expect(first.getState().step).toBe('clone');
-    await first.cloneSelectedRepos();
+    const first = createService(directory, { store }).service;
+    await first.ensureStarted();
+    await first.startBackgroundClone();
 
-    const second = createService({ store, defaultCloneParentDir: parentDir });
-    const state = second.getState();
-    expect(state.step).toBe('complete');
-    expect(state.clones).toHaveLength(2);
+    directory.offline = true;
+    const second = createService(directory, { store }).service;
+    expect((await second.ensureStarted()).step).toBe('complete');
+    await expect(createService(directory).service.ensureStarted()).rejects.toThrow('not available');
   });
 
-  it('treats old saved state without clones as not done', async () => {
-    const store = new MemoryOnboardingStore();
-    store.save({
-      user: {
-        id: 'demo-user',
-        displayName: 'Demo User',
-        email: 'demo.user@amergis.com',
-        orgName: 'Amergis',
-        authMode: 'demo',
-      },
-      project: { id: 'demo-apex', name: 'Apex' },
-      repos: [{ id: 'demo-apex-app', name: 'ai-pilot', projectId: 'demo-apex' }],
-    } as unknown as PersistedOnboarding);
-
-    const state = createService({ store }).getState();
-    expect(state.team?.projectName).toBe('Apex');
-    expect(state.step).toBe('clone');
+  it('asks the server once per launch after setup is complete', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+    await service.startBackgroundClone();
+    const loads = directory.loads;
+    await service.ensureStarted();
+    expect(directory.loads).toBe(loads);
   });
 
-  it('treats old completed saved state as complete', async () => {
-    const store = new MemoryOnboardingStore();
-    store.save({
-      user: {
-        id: 'demo-user',
-        displayName: 'Demo User',
-        email: 'demo.user@amergis.com',
-        orgName: 'Amergis',
-        authMode: 'demo',
-      },
-      project: { id: 'demo-apex', name: 'Apex' },
-      repos: [{ id: 'demo-apex-app', name: 'ai-pilot', projectId: 'demo-apex' }],
-      clones: [
-        { repoId: 'demo-apex-app', localPath: '/tmp/Apex/ai-pilot', status: 'cloned' },
-      ],
-    } as unknown as PersistedOnboarding);
+  it('starts from zero when another person signs in', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
+    const { service, onWorkspaceCleared } = createService(directory);
+    await service.ensureStarted();
+    await service.startBackgroundClone();
 
-    expect(createService({ store }).getState().step).toBe('complete');
-  });
-
-  it('keeps successful clones when a later repo fails', async () => {
-    const events: CloneProgressEvent[] = [];
-    const workspaceDirs: string[] = [];
-    const service = createService({
-      cloner: new FailingOnDocsCloner(),
-      onCloneProgress: (event) => {
-        events.push(event);
-      },
-      onWorkspaceReady: (dir) => {
-        workspaceDirs.push(dir);
-      },
-    });
-    await walkToClone(service);
-
-    await expect(service.cloneSelectedRepos()).rejects.toThrow('network down');
-
+    directory.userId = 'user-2';
+    directory.teams = [team('a', 'none')];
+    await service.syncTeams();
     const state = service.getState();
-    expect(state.step).toBe('clone');
-    expect(state.clones.map((clone) => clone.repoId)).toEqual(['demo-apex-app']);
-    expect(events.some((event) => event.type === 'failed' && event.repoId === 'demo-apex-docs')).toBe(true);
-    expect(workspaceDirs).toEqual([]);
+    expect(state.user?.id).toBe('user-2');
+    expect(state.step).toBe('select-team');
+    expect(state.clones).toEqual([]);
+    expect(onWorkspaceCleared).toHaveBeenCalled();
   });
 
-  it('cancel stops the clone and stays on the clone step', async () => {
-    const events: CloneProgressEvent[] = [];
-    const service = createService({
-      cloner: new SlowCloner(),
-      onCloneProgress: (event) => {
-        events.push(event);
+  it('lets only a platform admin skip, and set up later', async () => {
+    const directory = new FakeDirectory([team('a', 'none')]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+    expect(() => service.skipForAdmin()).toThrow('Only a platform admin');
+
+    directory.isPlatformAdmin = true;
+    await service.ensureStarted();
+    expect(service.skipForAdmin()).toMatchObject({ step: 'complete', skippedForAdmin: true });
+    expect(service.getWorkspaceDir()).toBeNull();
+    expect((await service.startWorkspaceSetup()).step).toBe('select-team');
+  });
+
+  it('keeps going after one failed repository and retries only that one', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('bad'), repo('good')])]);
+    let broken = true;
+    const cloned: string[] = [];
+    const cloner: RepoCloner = {
+      cloneRepo: async (request) => {
+        if (request.repo.name === 'bad' && broken) throw new Error('network down');
+        cloned.push(request.repo.name);
+        return { localPath: request.targetDir, status: 'cloned' };
       },
-    });
-    await walkToClone(service);
+    };
+    const { service, events, onWorkspaceReady } = createService(directory, { cloner });
+    await service.ensureStarted();
 
-    const cloning = service.cloneSelectedRepos();
-    service.cancelClone();
-    const state = await cloning;
+    expect((await service.startBackgroundClone()).step).toBe('clone');
+    expect(events).toContainEqual(expect.objectContaining({ type: 'failed', repoName: 'bad' }));
+    expect(onWorkspaceReady).not.toHaveBeenCalled();
 
-    expect(state.step).toBe('clone');
-    expect(state.clones).toHaveLength(0);
-    expect(events.some((event) => event.type === 'cancelled')).toBe(true);
+    broken = false;
+    expect((await service.startBackgroundClone()).step).toBe('complete');
+    expect(cloned).toEqual(['good', 'bad']);
   });
 
-  it('uses a picked parent folder and rejects relative paths', async () => {
-    const service = createService();
-    await walkToClone(service);
+  it('cancel stops the download and stays on the setup step', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
+    const cloner: RepoCloner = {
+      cloneRepo: (request) =>
+        new Promise((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(new Error('stopped')));
+        }),
+    };
+    const { service, events } = createService(directory, { cloner });
+    await service.ensureStarted();
+    const cloning = service.cloneSelectedRepos();
+    expect(service.getState().downloading).toBe(true);
+    service.cancelClone();
+    expect(await cloning).toMatchObject({
+      step: 'clone',
+      clones: [],
+      downloading: false,
+      downloadStopped: true,
+    });
+    expect(events.at(-1)?.type).toBe('cancelled');
+  });
+
+  it('changes the save folder and downloads again', async () => {
+    const directory = new FakeDirectory([team('a', 'approved', [repo('one')])]);
+    const { service } = createService(directory);
+    await service.ensureStarted();
+    await service.startBackgroundClone();
 
     expect(() => service.setCloneParentDir('relative/folder')).toThrow('Pick a folder');
-    const customParent = makeTempDir('apex-onboarding-custom-');
-    expect(service.setCloneParentDir(customParent).cloneParentDir).toBe(customParent);
-
-    const done = await service.cloneSelectedRepos();
-    expect(done.step).toBe('complete');
-    expect(done.clones[0].localPath.startsWith(customParent)).toBe(true);
-
-    expect(() => service.setCloneParentDir(makeTempDir('apex-onboarding-late-'))).toThrow(
-      'Start over',
-    );
-  });
-
-  it('rejects calls made out of order and ids outside the lists', async () => {
-    const service = createService();
-    await expect(service.listTeams()).rejects.toThrow('Sign in first');
-    await expect(service.cloneSelectedRepos()).rejects.toThrow('Sign in first');
-
-    await service.signIn();
-    await expect(service.cloneSelectedRepos()).rejects.toThrow('Pick a team first');
-    await expect(service.selectTeam('nope')).rejects.toThrow('not in your list');
-  });
-
-  it('reset returns to sign-in and clears clones', async () => {
-    const service = createService();
-    await walkToClone(service);
-    await service.cloneSelectedRepos();
-    expect(service.getState().step).toBe('complete');
-
-    const state = service.reset();
-    expect(state.step).toBe('sign-in');
-    expect(state.clones).toEqual([]);
-  });
-
-  it('ensureStarted signs in and auto-picks the only team', async () => {
-    const service = createService({ directory: new SingleTeamDirectory() });
-
-    const started = await service.ensureStarted();
-    expect(started.user).not.toBeNull();
-    expect(started.team?.name).toBe('Platform Team');
-    expect(started.step).toBe('clone');
-    expect(started.repos).toHaveLength(2);
-
+    const other = path.join(os.tmpdir(), 'apex-onboarding-other');
+    expect(service.setCloneParentDir(other).step).toBe('clone');
     const done = await service.startBackgroundClone();
-    expect(done.step).toBe('complete');
-    expect(done.clones).toHaveLength(2);
+    expect(done.clones[0].localPath.startsWith(other)).toBe(true);
   });
+});
 
-  it('ensureStarted leaves the choice open with two teams', async () => {
-    const service = createService();
-
-    const started = await service.ensureStarted();
-    expect(started.user).not.toBeNull();
-    expect(started.team).toBeNull();
-    expect(started.step).toBe('select-team');
-    expect(started.skippedForAdmin).toBe(false);
+describe('FileOnboardingStore', () => {
+  it('starts setup again for a file from before join requests', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-onboarding-store-'));
+    try {
+      const file = path.join(dir, 'onboarding.json');
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ user: { id: 'demo-user' }, team: { id: 't' }, cloneParentDir: 'C:\\Work' }),
+      );
+      expect(new FileOnboardingStore(file).load()).toMatchObject({
+        user: null,
+        teams: [],
+        clones: [],
+        cloneParentDir: 'C:\\Work',
+        setupDone: false,
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
+});
 
-  it('ensureStarted marks isPlatformAdmin and lets the admin skip explicitly', async () => {
-    const service = createService({ isPlatformAdmin: async () => true });
-
-    const started = await service.ensureStarted();
-    expect(started.isPlatformAdmin).toBe(true);
-    expect(started.skippedForAdmin).toBe(false);
-    expect(started.step).toBe('select-team');
-
-    const skipped = service.skipForAdmin();
-    expect(skipped.step).toBe('complete');
-    expect(skipped.skippedForAdmin).toBe(true);
-    expect(skipped.team).toBeNull();
-    expect(skipped.clones).toEqual([]);
-
-    const cleared = await service.startWorkspaceSetup();
-    expect(cleared.skippedForAdmin).toBe(false);
-    expect(cleared.team).toBeNull();
-    expect(cleared.step).toBe('select-team');
-  });
-
-  it('startWorkspaceSetup auto-picks the only team after an admin skip', async () => {
-    const service = createService({
-      directory: new SingleTeamDirectory(),
-      isPlatformAdmin: async () => true,
+describe('DemoOrgDirectory', () => {
+  it('approves a request after the wait', async () => {
+    let now = 0;
+    const directory = new DemoOrgDirectory(1_000, () => now);
+    const [first] = (await directory.load()).teams;
+    expect((await directory.requestToJoin([first.id])).teams[0]).toMatchObject({
+      status: 'pending',
+      repos: [],
     });
+    now = 1_000;
+    const [approved] = (await directory.load()).teams;
+    expect(approved.status).toBe('approved');
+    expect(approved.repos).toHaveLength(2);
 
-    await service.ensureStarted();
-    service.skipForAdmin();
-    expect(service.getState().skippedForAdmin).toBe(true);
-
-    const started = await service.startWorkspaceSetup();
-    expect(started.skippedForAdmin).toBe(false);
-    expect(started.team?.name).toBe('Platform Team');
-    expect(started.step).toBe('clone');
-
-    const done = await service.startBackgroundClone();
-    expect(done.step).toBe('complete');
-  });
-
-  it('startBackgroundClone keeps partial clones and does not throw on failure', async () => {
-    const events: CloneProgressEvent[] = [];
-    const service = createService({
-      cloner: new FailingOnDocsCloner(),
-      onCloneProgress: (event) => {
-        events.push(event);
-      },
-    });
-    await walkToClone(service);
-
-    const state = await service.startBackgroundClone();
-    expect(state.step).toBe('clone');
-    expect(state.clones.map((clone) => clone.repoId)).toEqual(['demo-apex-app']);
-    expect(events.some((event) => event.type === 'failed')).toBe(true);
-  });
-
-  it('lists update targets only for finished git clones', async () => {
-    const cloner: RepoCloner = {
-      cloneRepo: async (request) => ({ localPath: request.targetDir, status: 'cloned' }),
-    };
-    const targetCounts: number[] = [];
-    const onWorkspaceCleared = jest.fn();
-    const service: OnboardingService = createService({
-      cloner,
-      onWorkspaceReady: () => targetCounts.push(service.listUpdateTargets().length),
-      onWorkspaceCleared,
-    });
-    await walkToClone(service);
-    expect(service.listUpdateTargets()).toEqual([]);
-
-    await service.cloneSelectedRepos();
-    expect(targetCounts).toEqual([2]);
-    expect(service.listUpdateTargets()[0]).toMatchObject({
-      repoId: 'demo-apex-app',
-      repoName: 'ai-pilot',
-      defaultBranch: 'main',
-    });
-
-    onWorkspaceCleared.mockClear();
-    service.skipForAdmin();
-    expect(service.listUpdateTargets()).toEqual([]);
-    service.reset();
-    expect(service.listUpdateTargets()).toEqual([]);
-    expect(onWorkspaceCleared).toHaveBeenCalledTimes(2);
-  });
-
-  it('lists no update targets for demo clones', async () => {
-    const service = createService();
-    await walkToClone(service);
-    expect((await service.cloneSelectedRepos()).step).toBe('complete');
-    expect(service.listUpdateTargets()).toEqual([]);
-  });
-
-  it('startBackgroundClone is a no-op once complete', async () => {
-    const events: CloneProgressEvent[] = [];
-    const service = createService({
-      onCloneProgress: (event) => {
-        events.push(event);
-      },
-    });
-    await walkToClone(service);
-    await service.cloneSelectedRepos();
-    const eventCount = events.length;
-
-    const state = await service.startBackgroundClone();
-    expect(state.step).toBe('complete');
-    expect(events).toHaveLength(eventCount);
+    directory.reset();
+    expect((await directory.load()).teams[0].status).toBe('none');
   });
 });

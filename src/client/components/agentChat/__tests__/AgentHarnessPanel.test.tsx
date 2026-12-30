@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HARNESS_AREA_IDS, type HarnessAreaId } from '../../../../shared/types/chatHarness';
 import type {
   AgentActivityItem,
@@ -817,5 +817,37 @@ describe('AgentHarnessPanel — signed-out, loading, load error, draft/receipt l
     expect(screen.getByTestId('chat-agent-agent-thinking')).toHaveTextContent(
       'Inspecting workspace',
     );
+  });
+});
+
+describe('AgentHarnessPanel followProgress', () => {
+  const panel = (session: Partial<AgentChatSession>) => (
+    <AgentHarnessPanel area="agent-home" session={session} testIdPrefix="fp" followProgress />
+  );
+
+  it('keeps progress while the agent writes, and its last line during the next step', () => {
+    const line = 'Exploring the project.';
+    const { rerender } = render(panel(makeSession({ isRunning: true, streamingText: line })));
+    expect(screen.getByTestId('fp-agent-progress')).toHaveTextContent('Writing…');
+
+    rerender(panel(makeSession({ isRunning: true, streamingText: '' })));
+    expect(screen.getByTestId('agent-narration')).toHaveTextContent(line);
+
+    rerender(panel(makeSession({ isRunning: false })));
+    expect(screen.queryByTestId('fp-agent-progress')).not.toBeInTheDocument();
+  });
+
+  it('says that a long wait is normal', () => {
+    jest.useFakeTimers();
+    try {
+      render(panel(makeSession({ isRunning: true })));
+      expect(screen.queryByTestId('agent-long-wait-note')).not.toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByTestId('agent-long-wait-note')).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -4,21 +4,22 @@ Status: Implemented (Phase 1 core) | Surface: `desktop/` Electron shell + `src/c
 
 ## Overview
 
-Phase 1 lets a non-technical user download Apex Desktop, sign in, pick their team, and have that team's project files cloned to their computer with no local git setup. Once cloned, the project folder becomes the active workspace for the local Cursor SDK agent.
+Phase 1 lets a non-technical user open Apex Desktop, sign in, ask to join a team, and get that team's project files and rules with no local git setup. The project folder then becomes the workspace for the local Cursor SDK agent. The user needs no Azure DevOps account.
 
 ## Phase 1 Flow
 
 ```mermaid
 flowchart TD
-  A[User downloads Apex Desktop] --> B[Electron main process starts]
-  A --> C[Local Node agent worker starts with Cursor SDK]
-  B --> D[App opens]
-  C --> D
-  D --> E[Evaluate ADO teams for the user]
-  E --> F[Pick your team]
-  F --> H[Clone the team's repos with bundled git]
-  H --> I[Set project folder as local agent workspace]
-  I --> J[Open Apex Agent Home]
+  A[User opens Apex Desktop] --> B[Sign in with Entra]
+  B --> C{Platform admin?}
+  C -->|Skips setup| J[Open Apex]
+  C -->|No, or wants files| D[Choose one or more teams]
+  D --> E[Request to join and wait]
+  E -->|Declined or cancelled| D
+  E -->|Admin approves in Apex| F[Save files and apply team rules]
+  F --> G[You are all set, with starter questions]
+  G --> J
+  J --> K[Files, teams, and rules stay current]
 ```
 
 ## Key Design Decisions
@@ -30,20 +31,25 @@ Non-technical users must never install `git`, manage SSH keys, or see credential
 - **Single engine:** Production uses `dugite` (`BundledGitRepoCloner`), which ships a portable `git` binary inside the app.
 - **Interface boundary:** All clone calls go through `RepoCloner` (`desktop/src/main/services/onboarding/repoCloner.ts`). Demo mode uses `DemoRepoCloner` (creates local folders with no network). Tests use fakes.
 - **Shallow clone:** Clones run with `--depth 1 --single-branch` on the repo's default branch to keep downloads fast.
-- **Silent auth:** Credentials pass per-command via `-c http.extraHeader=Authorization: ...` with `GIT_TERMINAL_PROMPT=0`. Tokens never appear in the remote URL, logs, or UI error messages.
+- **Silent auth:** The server's Azure DevOps credential (`ADO_AUTH_MODE`, `adoAuthProvider.ts`) stays on the Apex server. `ApexApi.getGitAuth` gives git an address swap (`url.<apex>.insteadOf`) and the user's Apex session cookie through `GIT_CONFIG_*` environment values. Git then downloads through Apex, while `origin` keeps the real Azure DevOps address. The cookie never appears in the remote URL, the command line, logs, or UI error messages.
+- **Read-only download route:** `desktopGitDownloadService.ts` forwards only `info/refs` (upload-pack) and `git-upload-pack`. No push route exists. Each call checks that the user has an approved membership in an enabled team that lists the repository.
+- **Git LFS:** The route does not carry LFS files. Git saves the small pointer files instead (`GIT_LFS_SKIP_SMUDGE=1`).
 - **Safe retry and cancel:** Completed repos stay saved in `onboarding.json`. Cancelling or failing removes only partial folders that the cloner created, so retrying downloads only the remaining repos.
 
-### 2. Team discovery (Stage A)
+### 2. Teams and membership
 
-- **ADO teams are the pick item:** `AdoMcpOrgDirectory.listMyTeams` queries `@azure-devops/mcp` (`core_list_projects` and `core_list_project_teams` with `mine: true`) and returns each team with its project. Users only see teams they belong to, and an ADO admin already maintains those teams. No new admin screen is needed for Stage A.
-- **Picking a team picks its project and all its repos:** `OnboardingService.selectTeam` loads every repo in the team's project. The user makes no technical choices.
-- **Demo fallback:** When `APEX_DESKTOP_ORG_SOURCE=demo` (default for local dev), `DemoOrgDirectory` returns fixture teams and repos.
+- **Teams live in Apex.** A Super Admin sets up each team in Platform Admin → Desktop Teams: name, a short description, repositories, and optional rules. A repository entry is `Repository` (the team's project) or `Project/Repository` (another project in the same organization).
+- **People join a team, and the team connects to repositories.** When an admin adds a repository, every member gets it at the next sync.
+- **Requests:** `desktop_team_memberships` holds one row per person and team: pending, approved, or rejected. Super Admins get a notification for each request, and the requester gets one for the decision. A Super Admin who asks to join is approved at once.
+- **What a user can see:** Repository names show before approval. Repository addresses and rules arrive only after approval.
+- **Removal:** Removing a member stops downloads and updates. It does not delete files already on that computer.
+- **Source:** `APEX_DESKTOP_ORG_SOURCE` is `apex` (default) or `demo`. Demo teams approve themselves after 8 seconds and use `~/ApexReposDemo`.
 
 ### 3. Local folder layout and workspace wiring
 
 - Default clone root: `~/ApexRepos/<project>/<repo>`.
-- Users can pick a different parent folder during the download step (`Change folder`).
-- When all selected repos are on disk, `OnboardingService` calls `onWorkspaceReady` with the project folder (`~/ApexRepos/<project>`), which sets `LocalHomeChatService`'s workspace directory and prewarms the local agent.
+- Users can pick a different parent folder in the Workspace panel, during or after setup. Files download again to the new folder.
+- When all selected repos are on disk, `OnboardingService` calls `onWorkspaceReady` with the project folder (`~/ApexRepos/<project>`), or with `~/ApexRepos` when the teams use several projects. That sets `LocalHomeChatService`'s workspace directory and prewarms the local agent.
 
 #### Keeping the files current
 
@@ -54,13 +60,31 @@ Non-technical users must never install `git`, manage SSH keys, or see credential
 - **Chat:** `ChatFileGate` lets files move only when no chat turn runs. A new turn waits up to 15 seconds for a running file step, then starts anyway. The fetch can run during chat.
 - **Failures:** Chat continues on the current files, the panel shows a short message, and the next check tries again.
 
-### 4. Zero-touch first run (no gate)
+### 4. First run
 
-- `DesktopOnboardingStatus` (`src/client/components/DesktopOnboarding.tsx`) sits beside the desktop view in `src/client/App.tsx`. The app always renders. Browsers never see it because `window.apexDesktop` is absent.
-- On the first state read, `OnboardingService.ensureStarted` signs in, skips setup for platform admins, and auto-picks the team when the directory returns exactly one. The background clone starts on its own (`startBackgroundClone`). The user makes no choices.
-- A small **Workspace** button in the corner shows save status ("Saving files…", "Files saved", "Save failed"). Its panel holds the team switcher, the save folder, per-file progress with retry/cancel, and Start over. The panel opens on its own only when two or more teams exist and no choice is saved yet, and it remembers the pick.
-- Panel words avoid "repo", "git", and "download": the UI says "Team", "project files", and "Save files". The Stage B admin screen keeps the web app's words (Team, Project, Repository) because admins already know them.
-- **Platform admins skip setup fully.** The bundles endpoint (`GET /api/platform-admin/desktop-teams/mine`) returns a server-verified `isSuperAdmin` flag. The desktop main process reads it with the session cookies. When true, state stays `skippedForAdmin` at step `complete` (no team, no clone) and the Workspace panel offers **Set up my workspace** for when the admin wants files (`startWorkspaceSetup` clears the skip and resolves the team).
+- `DesktopOnboardingGate` (`src/client/components/DesktopOnboarding.tsx`) covers the app until setup is complete. Browsers never see it because `window.apexDesktop` is absent.
+- **Steps:** `sign-in`, `select-team`, `waiting`, `clone`, `complete`. The server owns the user, teams, and status. The desktop app saves only its own choices and the download results.
+- **Team details stay closed.** The user sees each team's name and description. **What does this team include?** shows the repositories.
+- **Waiting:** The screen asks Apex for news every 5 seconds and moves on by itself after approval.
+- **Download:** It starts by itself and shows one progress bar. One failed repository does not stop the others, and a retry downloads only what is missing.
+- **Ending:** After setup in this launch, one screen names the teams and offers three starter questions. A question starts a chat on Home. Later launches go straight to Home.
+- **After setup:** The app opens at once, also with no connection. Teams sync every 10 minutes. New repositories download in the background with no setup screen.
+- **Workspace button:** Its panel shows teams, files, the save folder, and retry. Users can join more teams there.
+- **Platform admins can skip.** The main process checks `isSuperAdmin` from the server before it allows the skip. **Set up my workspace** starts setup later.
+
+### Team rules
+
+- `teamRules.ts` writes each approved team's rules to `<workspace>/.cursor/rules/apex-team-<id>.mdc` and removes the file when the user leaves the team. It does not touch other files in that folder.
+- The agent worker loads project settings (`settingSources: ['project']`) and reloads them when the rules change.
+
+### Chat access
+
+- The server's `CURSOR_API_KEY` must be a service account key. It stays on the server.
+- The server calls Cursor's `POST /v1/sub-tokens` with the user's email. The user must be an active member of the Cursor team.
+- The desktop app keeps the token in memory and replaces it 15 minutes before it ends.
+- Before each use of a saved token, the app checks that the user still has a team. Cursor has no way to cancel a token, so a removed user's token stays valid at Cursor until it ends.
+- With no key on the server, and in demo mode, the chat uses the computer's own Cursor key or sign-in.
+- Not yet proven: that `@cursor/sdk` accepts this token for a local agent.
 
 ### 5. Packaging (`electron-builder`)
 
@@ -70,22 +94,21 @@ Non-technical users must never install `git`, manage SSH keys, or see credential
 - Protocol registration: registers the `apex://` scheme on install.
 - Output directory: `desktop/release/` (gitignored).
 
-## Stage B — Admin-Mapped Team Bundles (Super Admin in the web app, built)
+## Server API
 
-Stage A uses ADO teams as-is, so every repo in the team's project gets cloned. Stage B moves the last technical choice to a Super Admin. It reuses the admin model the web app already has. Apex and MaxView are Apex projects, and Super Admins control platform setup for them in Platform Admin.
+All routes sit under `/api/platform-admin/desktop-teams`.
 
-- **Super Admin only:** Reuse the existing Super Admin check (`src/server/utils/superAdmin.ts`, email list per environment) on the server and the existing Platform Admin gate in the client. No new permission key in the first version.
-- **New Platform Admin tab:** Add a **Desktop Teams** tab next to the existing tabs (Access, Menu, User Access, Builds, Flags, Skills, Walkthroughs, Observability).
-- **Admin words stay web words:** The admin screen keeps the web app's vocabulary: Team, Project, and Repository. Admins already know these words. Only the end-user wizard uses plain words.
-- **Bundle fields:** Each bundle holds a display name (the name the user sees), an ADO organization and project, the selected repositories, and an enabled flag. An optional Apex project link ties the bundle to platform permissions and reporting.
-- **Server storage:** Store bundles on the Apex server in a new table (one migration). Suggested fields: `id`, `display_name`, `ado_org`, `ado_project`, `repositories` (JSON list of repo ids and names), `apex_project`, `enabled`, `created_at`, `updated_at`.
-- **API:** Admin CRUD under `/api/platform-admin/desktop-teams` behind the Super Admin check. One read endpoint for signed-in desktop users returns their enabled bundles.
-- **Desktop reads bundles at sign-in:** The desktop main process calls the Apex API with the saved web session cookies from its Electron partition. It intersects bundles with the user's ADO team memberships, so a user only sees bundles for teams they belong to. The intersection matches on ADO project name (case-insensitive) and, when the desktop app is configured with an ADO organization, on that organization too. A matched team takes the bundle display name. Its repositories come from the bundle, with clone URLs built as `https://dev.azure.com/<org>/<project>/_git/<repo>`. If the bundle fetch fails or no bundle matches, the directory falls back to every ADO team and repository (Stage A behavior).
-- **Validation:** Check each mapped repository against ADO at sign-in. Drop missing repositories and warn admins about stale mapping. Merge and de-duplicate repositories when a user belongs to several teams.
-- **No first-run wizard:** The user experience holds no setup screens. The app opens at once, the team auto-picks from the bundle, and files clone in the background behind the Workspace status button. The team choice appears only when a user has two or more teams and no saved choice. Platform admins skip setup fully (see §4).
+| Route | Who | Use |
+| --- | --- | --- |
+| `GET /mine` | Signed-in user | User, Super Admin flag, and teams with status |
+| `POST /join`, `DELETE /join/:teamId` | Signed-in user | Ask to join, or cancel |
+| `/git/...` | Approved member | Read-only repository download |
+| `POST /chat-token` | Approved member or Super Admin | One-hour Cursor token for the local chat |
+| Team create, edit, and delete | Super Admin | Team setup |
+| `/members` routes | Super Admin | Approve, reject, and remove |
 
 ## Remaining Follow-Ups (Post-Phase 1)
 
-1. **Entra SSO token provider:** Replace `DemoIdentityProvider` and `EnvPatAuthProvider` (`APEX_DESKTOP_ADO_PAT`) with a real Entra token provider for Azure DevOps clones.
+1. **Git LFS:** Carry LFS files through the download route if a team needs them.
 2. **Code signing and distribution:** Enable Windows code signing in `desktop/electron-builder.yml` and publish installers via CI / Intune.
 3. **Next diagram steps:** Continue building the workflows that branch after the repos are cloned locally.

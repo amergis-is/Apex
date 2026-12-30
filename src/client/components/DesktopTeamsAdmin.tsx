@@ -11,17 +11,21 @@ import {
   usePlatformAdminProjects,
   useUpdateDesktopTeamBundle,
 } from '../hooks/usePlatformAdmin';
+import { parseAdoRepoLink } from '../utils/adoRepoLink';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { DesktopTeamMembers } from './DesktopTeamMembers';
 import styles from './PlatformAdmin.module.css';
 
 const schema = z.object({
   displayName: z.string().trim().min(1, 'Display name is required'),
+  description: z.string().trim().max(300, 'Description must be 300 characters or fewer'),
   adoOrg: z
     .string()
     .trim()
     .regex(/^[A-Za-z0-9._-]+$/, 'Enter a valid ADO organization name'),
   adoProject: z.string().trim().min(1, 'ADO project is required'),
   apexProject: z.string().optional(),
+  rules: z.string().max(20_000, 'Team rules must be 20,000 characters or fewer'),
   enabled: z.boolean(),
 });
 
@@ -29,9 +33,11 @@ type FormValues = z.infer<typeof schema>;
 
 const EMPTY_FORM: FormValues = {
   displayName: '',
+  description: '',
   adoOrg: '',
   adoProject: '',
   apexProject: '',
+  rules: '',
   enabled: true,
 };
 
@@ -39,6 +45,7 @@ export const DesktopTeamsAdmin: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
   const [manualRepo, setManualRepo] = useState('');
+  const [repoLink, setRepoLink] = useState('');
   const [repoError, setRepoError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DesktopTeamBundle | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -48,6 +55,8 @@ export const DesktopTeamsAdmin: React.FC = () => {
     handleSubmit,
     reset,
     watch,
+    getValues,
+    setValue,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -93,6 +102,31 @@ export const DesktopTeamsAdmin: React.FC = () => {
     setManualRepo('');
   };
 
+  /** Fills the empty fields from a repository link. False when the text is not one. */
+  const addFromLink = (text: string): boolean => {
+    const link = parseAdoRepoLink(text);
+    if (!link) return false;
+    const org = getValues('adoOrg').trim();
+    const project = getValues('adoProject').trim();
+    if (org && org.toLowerCase() !== link.org.toLowerCase()) {
+      setRepoError('A team can use only one ADO organization.');
+      return true;
+    }
+    if (!org) setValue('adoOrg', link.org);
+    if (!project) setValue('adoProject', link.project);
+    if (!getValues('displayName').trim()) setValue('displayName', link.repository);
+    const sameProject = !project || project.toLowerCase() === link.project.toLowerCase();
+    toggleRepo(sameProject ? link.repository : `${link.project}/${link.repository}`, true);
+    setRepoLink('');
+    return true;
+  };
+
+  const checkTypedLink = (): void => {
+    if (repoLink.trim() && !addFromLink(repoLink)) {
+      setRepoError('Paste an Azure DevOps repository link. It contains /_git/.');
+    }
+  };
+
   const startEdit = (bundle: DesktopTeamBundle): void => {
     setStatusMessage(null);
     setRepoError(null);
@@ -100,9 +134,11 @@ export const DesktopTeamsAdmin: React.FC = () => {
     setSelectedRepos(bundle.repositories);
     reset({
       displayName: bundle.displayName,
+      description: bundle.description,
       adoOrg: bundle.adoOrg,
       adoProject: bundle.adoProject,
       apexProject: bundle.apexProject ?? '',
+      rules: bundle.rules,
       enabled: bundle.enabled,
     });
   };
@@ -111,6 +147,7 @@ export const DesktopTeamsAdmin: React.FC = () => {
     setEditingId(null);
     setSelectedRepos([]);
     setRepoError(null);
+    setRepoLink('');
     reset(EMPTY_FORM);
   };
 
@@ -122,10 +159,12 @@ export const DesktopTeamsAdmin: React.FC = () => {
     }
     const input = {
       displayName: values.displayName.trim(),
+      description: values.description.trim(),
       adoOrg: values.adoOrg.trim(),
       adoProject: values.adoProject.trim(),
       apexProject: values.apexProject?.trim() ? values.apexProject.trim() : null,
       repositories: selectedRepos,
+      rules: values.rules.trim(),
       enabled: values.enabled,
     };
     try {
@@ -145,14 +184,16 @@ export const DesktopTeamsAdmin: React.FC = () => {
   };
 
   return (
+    <>
+    <DesktopTeamMembers />
     <section className={styles.section} aria-labelledby="desktop-teams-title">
       <div className={styles.sectionHeader}>
         <div>
           <h2 id="desktop-teams-title" className={styles.sectionTitle}>Desktop Teams</h2>
           <p className={styles.sectionHint}>
-            Map a team name to an ADO project and its repositories. Desktop users pick the team
-            name. Apex saves those repositories on their computer. Large or sensitive
-            repositories stay out unless you add them here.
+            Map a team name to its repositories and rules. Desktop users ask to join a team.
+            After you approve them, Apex saves the repositories on their computer. New
+            repositories that you add here also reach current members.
           </p>
         </div>
         <span className={styles.countBadge}>{bundles.length} teams</span>
@@ -173,6 +214,26 @@ export const DesktopTeamsAdmin: React.FC = () => {
           {editingId ? 'Edit team bundle' : 'Create team bundle'}
         </h3>
 
+        <label className={styles.label} htmlFor="desktop-team-repo-link">
+          Paste a repository link to fill in the form
+          <input
+            id="desktop-team-repo-link"
+            className={styles.input}
+            placeholder="https://dev.azure.com/organization/Project/_git/Repository"
+            disabled={pending}
+            value={repoLink}
+            onChange={(event) => {
+              setRepoError(null);
+              setRepoLink(event.target.value);
+            }}
+            onPaste={(event) => {
+              if (addFromLink(event.clipboardData.getData('text'))) event.preventDefault();
+            }}
+            onBlur={checkTypedLink}
+            {...{ 'data-testid': 'platform-admin-desktop-team-repo-link' }}
+          />
+        </label>
+
         <label className={styles.label} htmlFor="desktop-team-display-name">
           Display name (shown to desktop users)
           <input
@@ -185,6 +246,21 @@ export const DesktopTeamsAdmin: React.FC = () => {
         </label>
         {errors.displayName && (
           <p className={styles.fieldError}>{errors.displayName.message}</p>
+        )}
+
+        <label className={styles.label} htmlFor="desktop-team-description">
+          Description (shown under the team name)
+          <input
+            id="desktop-team-description"
+            className={styles.input}
+            placeholder="For people who help MaxView users and look into issues."
+            disabled={pending}
+            {...register('description')}
+            {...{ 'data-testid': 'platform-admin-desktop-team-description' }}
+          />
+        </label>
+        {errors.description && (
+          <p className={styles.fieldError}>{errors.description.message}</p>
         )}
 
         <label className={styles.label} htmlFor="desktop-team-ado-org">
@@ -233,7 +309,8 @@ export const DesktopTeamsAdmin: React.FC = () => {
           <p className={styles.label}>Repositories</p>
           <p className={styles.muted}>
             Repositories configured in Project Settings for the Apex project above appear as
-            suggestions. You can also type a repository name.
+            suggestions. You can also type a repository name. Type Project/Repository for a
+            repository in another ADO project.
           </p>
           {candidateReposQuery.isLoading && (
             <p className={styles.muted}>Loading repositories…</p>
@@ -261,7 +338,7 @@ export const DesktopTeamsAdmin: React.FC = () => {
               className={styles.input}
               value={manualRepo}
               onChange={(event) => setManualRepo(event.target.value)}
-              placeholder="Repository name"
+              placeholder="Repository or Project/Repository"
               disabled={pending}
               {...{ 'data-testid': 'platform-admin-desktop-team-manual-repo' }}
             />
@@ -298,6 +375,19 @@ export const DesktopTeamsAdmin: React.FC = () => {
           )}
           {repoError && <p className={styles.fieldError}>{repoError}</p>}
         </div>
+
+        <label className={styles.label} htmlFor="desktop-team-rules">
+          Team rules for the AI agent (optional)
+          <textarea
+            id="desktop-team-rules"
+            className={styles.input}
+            rows={6}
+            disabled={pending}
+            {...register('rules')}
+            {...{ 'data-testid': 'platform-admin-desktop-team-rules' }}
+          />
+        </label>
+        {errors.rules && <p className={styles.fieldError}>{errors.rules.message}</p>}
 
         <label className={styles.label} htmlFor="desktop-team-enabled">
           <input
@@ -353,6 +443,7 @@ export const DesktopTeamsAdmin: React.FC = () => {
             >
               <div>
                 <h3 className={styles.cardTitle}>{bundle.displayName}</h3>
+                {bundle.description && <p className={styles.muted}>{bundle.description}</p>}
                 <p className={styles.muted}>
                   ADO: {bundle.adoOrg} / {bundle.adoProject}
                   {bundle.apexProject ? ` · Apex: ${bundle.apexProject}` : ''}
@@ -395,7 +486,7 @@ export const DesktopTeamsAdmin: React.FC = () => {
           {...{ 'data-testid': 'platform-admin-desktop-teams-delete-modal' }}
           title="Remove desktop team bundle"
           itemName={deleteTarget.displayName}
-          description="Desktop users in this team will fall back to every repository in the ADO project. Remove"
+          description="Members lose access to this team's downloads and updates. Files already on their computers stay there. Remove"
           isPending={removeBundle.isPending}
           onCancel={() => setDeleteTarget(null)}
           onConfirm={() => {
@@ -412,5 +503,6 @@ export const DesktopTeamsAdmin: React.FC = () => {
         />
       )}
     </section>
+    </>
   );
 };

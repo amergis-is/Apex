@@ -4,7 +4,6 @@ import { desktopTeamBundles } from '../db/schema';
 import type {
   DesktopTeamBundle,
   DesktopTeamBundleInput,
-  DesktopTeamBundleMine,
 } from '../../shared/types/desktopTeams';
 
 export type DesktopTeamBundleErrorKind = 'INVALID' | 'NOT_FOUND';
@@ -21,6 +20,8 @@ export class DesktopTeamBundleError extends Error {
 
 const ADO_ORG_PATTERN = /^[A-Za-z0-9._-]+$/;
 const MAX_REPOSITORIES = 200;
+const MAX_RULES_LENGTH = 20_000;
+const MAX_DESCRIPTION_LENGTH = 300;
 
 type BundleRow = typeof desktopTeamBundles.$inferSelect;
 
@@ -28,10 +29,12 @@ function toBundleDto(row: BundleRow): DesktopTeamBundle {
   return {
     id: row.id,
     displayName: row.displayName,
+    description: row.description,
     adoOrg: row.adoOrg,
     adoProject: row.adoProject,
     apexProject: row.apexProject,
     repositories: Array.isArray(row.repositories) ? row.repositories : [],
+    rules: row.rules,
     enabled: row.enabled,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -53,6 +56,14 @@ export function validateDesktopTeamBundleInput(
     throw new DesktopTeamBundleError(
       'INVALID',
       'Display name must be 120 characters or fewer.',
+    );
+  }
+
+  const description = typeof input.description === 'string' ? input.description.trim() : '';
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new DesktopTeamBundleError(
+      'INVALID',
+      `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`,
     );
   }
 
@@ -81,6 +92,14 @@ export function validateDesktopTeamBundleInput(
   for (const repo of input.repositories) {
     const name = typeof repo === 'string' ? repo.trim() : '';
     if (!name) continue;
+    // `Repo`, or `Project/Repo` for a repository in another ADO project.
+    const parts = name.split('/');
+    if (parts.length > 2 || parts.some((part) => !part.trim())) {
+      throw new DesktopTeamBundleError(
+        'INVALID',
+        `"${name}" is not a valid repository. Use Repo or Project/Repo.`,
+      );
+    }
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -96,12 +115,22 @@ export function validateDesktopTeamBundleInput(
     );
   }
 
+  const rules = typeof input.rules === 'string' ? input.rules.trim() : '';
+  if (rules.length > MAX_RULES_LENGTH) {
+    throw new DesktopTeamBundleError(
+      'INVALID',
+      `Team rules must be ${MAX_RULES_LENGTH} characters or fewer.`,
+    );
+  }
+
   return {
     displayName,
+    description,
     adoOrg,
     adoProject,
     apexProject,
     repositories,
+    rules,
     enabled: input.enabled !== false,
   };
 }
@@ -112,21 +141,6 @@ export async function listDesktopTeamBundles(): Promise<DesktopTeamBundle[]> {
     .from(desktopTeamBundles)
     .orderBy(asc(desktopTeamBundles.displayName));
   return rows.map(toBundleDto);
-}
-
-export async function listEnabledDesktopTeamBundles(): Promise<DesktopTeamBundleMine[]> {
-  const rows = await db
-    .select()
-    .from(desktopTeamBundles)
-    .where(eq(desktopTeamBundles.enabled, true))
-    .orderBy(asc(desktopTeamBundles.displayName));
-  return rows.map((row) => ({
-    id: row.id,
-    displayName: row.displayName,
-    adoOrg: row.adoOrg,
-    adoProject: row.adoProject,
-    repositories: Array.isArray(row.repositories) ? row.repositories : [],
-  }));
 }
 
 export async function createDesktopTeamBundle(

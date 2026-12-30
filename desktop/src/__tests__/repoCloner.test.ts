@@ -2,16 +2,16 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { OrgProject, OrgRepo } from '../shared/onboarding';
+import type { OrgRepo } from '../shared/onboarding';
 import {
   BundledGitRepoCloner,
   type GitSpawnRunner,
 } from '../main/services/onboarding/bundledGitRepoCloner';
+import { plainGitDetail } from '../main/services/onboarding/gitRunner';
 import { DemoRepoCloner } from '../main/services/onboarding/demoRepoCloner';
 import {
-  EnvPatAuthProvider,
   normalizeRemoteUrl,
-  parseClonePercent,
+  parseCloneProgress,
   toSafeFolderName,
   type RepoCloneRequest,
 } from '../main/services/onboarding/repoCloner';
@@ -30,17 +30,16 @@ afterAll(async () => {
   }
 });
 
-const PROJECT: OrgProject = { id: 'p1', name: 'My Project' };
 const REPO: OrgRepo = {
   id: 'r1',
   name: 'My Repo',
-  projectId: 'p1',
+  projectName: 'My Project',
   defaultBranch: 'refs/heads/main',
   remoteUrl: 'https://dev.azure.com/org/proj/_git/myrepo',
 };
 
 function makeRequest(targetDir: string, signal = new AbortController().signal): RepoCloneRequest {
-  return { repo: REPO, project: PROJECT, targetDir, signal };
+  return { repo: REPO, targetDir, signal };
 }
 
 describe('DemoRepoCloner', () => {
@@ -79,16 +78,21 @@ describe('BundledGitRepoCloner', () => {
   it('clones shallow with bundled git and keeps the token out of the remote URL', async () => {
     const parent = makeTempDir('apex-git-clone-');
     const targetDir = path.join(parent, 'My Repo');
-    const calls: Array<{ args: string[]; cwd: string }> = [];
-    const runner: GitSpawnRunner = async (args, cwd, _env, _signal, onStderrChunk) => {
-      calls.push({ args, cwd });
+    const calls: Array<{ args: string[]; cwd: string; env: unknown }> = [];
+    const runner: GitSpawnRunner = async (args, cwd, env, _signal, onStderrChunk) => {
+      calls.push({ args, cwd, env });
       onStderrChunk('Receiving objects: 42% (42/100)\nReceiving objects: 100% (100/100)\n');
       await fsp.mkdir(targetDir, { recursive: true });
       await fsp.writeFile(path.join(targetDir, 'file.txt'), 'x', 'utf8');
       return { exitCode: 0, stdout: '', stderr: '' };
     };
     const cloner = new BundledGitRepoCloner({
-      authProvider: { getAuthHeader: async () => 'Basic dGVzdA==' },
+      authProvider: {
+        getGitAuth: async () => ({
+          env: { GIT_CONFIG_VALUE_0: 'Cookie: dGVzdA==' },
+          secrets: ['dGVzdA=='],
+        }),
+      },
       runGit: runner,
     });
     const progress: number[] = [];
@@ -106,10 +110,11 @@ describe('BundledGitRepoCloner', () => {
     expect(args).toContain('1');
     expect(args).toContain('--single-branch');
     expect(args[args.indexOf('--branch') + 1]).toBe('main');
-    // The token appears only in the auth header config, never in a URL argument.
+    // The session goes to git in the environment, never on the command line.
     expect(args).toContain(REPO.remoteUrl);
     expect(args.filter((arg) => arg.includes('dev.azure.com'))).toEqual([REPO.remoteUrl]);
-    expect(args.join(' ')).toContain('http.extraHeader=Authorization: Basic dGVzdA==');
+    expect(args.join(' ')).not.toContain('dGVzdA');
+    expect(calls[0].env).toMatchObject({ GIT_CONFIG_VALUE_0: 'Cookie: dGVzdA==' });
   });
 
   it('sanitizes secrets from git errors and removes the partial folder', async () => {
@@ -122,11 +127,16 @@ describe('BundledGitRepoCloner', () => {
         exitCode: 128,
         stdout: '',
         stderr:
-          "fatal: Authentication failed for 'https://user:dGVzdA==@dev.azure.com/org/proj/_git/myrepo' Authorization: Basic dGVzdA==\n",
+          "fatal: unable to access 'https://user:dGVzdA==@dev.azure.com/org/proj/_git/myrepo' Authorization: Basic dGVzdA==\n",
       };
     };
     const cloner = new BundledGitRepoCloner({
-      authProvider: { getAuthHeader: async () => 'Basic dGVzdA==' },
+      authProvider: {
+        getGitAuth: async () => ({
+          env: { GIT_CONFIG_VALUE_0: 'Cookie: dGVzdA==' },
+          secrets: ['dGVzdA=='],
+        }),
+      },
       runGit: runner,
     });
 
@@ -157,6 +167,25 @@ describe('BundledGitRepoCloner', () => {
       () => {},
     );
     expect(result.status).toBe('existing');
+  });
+
+  it('removes a half download that was left when the app closed', async () => {
+    const parent = makeTempDir('apex-git-clone-half-');
+    const targetDir = path.join(parent, 'My Repo');
+    await fsp.mkdir(path.join(targetDir, '.git'), { recursive: true });
+    await fsp.writeFile(`${targetDir}.apex-download`, '', 'utf8');
+    const runner: GitSpawnRunner = async (args) => {
+      expect(args[0]).toBe('clone');
+      expect(fs.existsSync(targetDir)).toBe(false);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+
+    const result = await new BundledGitRepoCloner({ runGit: runner }).cloneRepo(
+      makeRequest(targetDir),
+      () => {},
+    );
+    expect(result.status).toBe('cloned');
+    expect(fs.existsSync(`${targetDir}.apex-download`)).toBe(false);
   });
 
   it('refuses folders with different contents without running clone', async () => {
@@ -205,7 +234,6 @@ describe('BundledGitRepoCloner', () => {
     const targetDir = path.join(parent, 'My Repo');
     const request: RepoCloneRequest = {
       repo: { ...REPO, remoteUrl: undefined },
-      project: PROJECT,
       targetDir,
       signal: new AbortController().signal,
     };
@@ -224,24 +252,27 @@ describe('clone helpers', () => {
     expect(toSafeFolderName('../evil')).toBe('..-evil');
   });
 
-  it('parses and clamps clone percent', () => {
-    expect(parseClonePercent('Receiving objects: 42% (42/100)')).toBe(42);
-    expect(parseClonePercent('Resolving deltas: 100%')).toBe(100);
-    expect(parseClonePercent('Cloning into repo...')).toBeNull();
-    expect(parseClonePercent('Receiving objects: 150%')).toBe(100);
+  it('turns git progress into one bar and a plain sentence', () => {
+    expect(
+      parseCloneProgress(
+        'Receiving objects:  10% (10/100)\rReceiving objects:  40% (40/100), 12.50 MiB | 3.10 MiB/s\r',
+      ),
+    ).toEqual({ percent: 34, detail: 'Downloading: 12.50 MB so far, 3.10 MB/s' });
+    expect(parseCloneProgress('Updating files: 100% (2000/2000), done.')).toEqual({
+      percent: 99,
+      detail: 'Saving files: 2,000 of 2,000',
+    });
+    expect(parseCloneProgress('Cloning into repo...')).toBeNull();
+  });
+
+  it('shows the git error, not the progress before it', () => {
+    const text = 'Cloning into x...\nReceiving objects:  21% (21/100)\rfatal: early EOF\n';
+    expect(plainGitDetail(text, [])).toBe('fatal: early EOF');
   });
 
   it('normalizes remote URLs ignoring credentials and .git suffix', () => {
     expect(normalizeRemoteUrl('https://user:secret@dev.azure.com/org/proj/_git/r.git/')).toBe(
       'https://dev.azure.com/org/proj/_git/r',
     );
-  });
-
-  it('reads the PAT auth header from the environment', async () => {
-    const withPat = new EnvPatAuthProvider({ APEX_DESKTOP_ADO_PAT: 'pat123' });
-    expect(await withPat.getAuthHeader()).toBe(
-      `Basic ${Buffer.from(':pat123', 'utf8').toString('base64')}`,
-    );
-    expect(await new EnvPatAuthProvider({}).getAuthHeader()).toBeNull();
   });
 });

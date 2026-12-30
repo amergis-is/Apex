@@ -31,6 +31,8 @@ describe('validateDesktopTeamBundleInput', () => {
       adoProject: 'MaxView',
       apexProject: 'MaxView',
       repositories: ['MaxView', 'MaxView.Api'],
+      rules: '',
+      description: '',
       enabled: true,
     });
   });
@@ -40,6 +42,15 @@ describe('validateDesktopTeamBundleInput', () => {
       validInput({ repositories: ['MaxView.Api', 'maxview.api', 'MAXVIEW', 'MaxView'] }),
     );
     expect(result.repositories).toEqual(['MaxView.Api', 'MaxView']);
+  });
+
+  it('keeps a repository from another project and trims rules', () => {
+    const result = validateDesktopTeamBundleInput(
+      validInput({ repositories: ['Apex/ai-pilot'], rules: '  Be brief.  ', description: ' For support. ' }),
+    );
+    expect(result.repositories).toEqual(['Apex/ai-pilot']);
+    expect(result.rules).toBe('Be brief.');
+    expect(result.description).toBe('For support.');
   });
 
   it('normalizes a blank or missing Apex project to null', () => {
@@ -60,6 +71,10 @@ describe('validateDesktopTeamBundleInput', () => {
     ['empty ADO project', { adoProject: '' }],
     ['no repositories', { repositories: [] }],
     ['only blank repository names', { repositories: ['  ', ''] }],
+    ['a repository with two slashes', { repositories: ['a/b/c'] }],
+    ['a repository with no project before the slash', { repositories: ['/repo'] }],
+    ['a description that is too long', { description: 'x'.repeat(301) }],
+    ['rules that are too long', { rules: 'x'.repeat(20_001) }],
   ])('rejects %s', (_label, overrides) => {
     expect(() =>
       validateDesktopTeamBundleInput(validInput(overrides as Partial<DesktopTeamBundleInput>)),

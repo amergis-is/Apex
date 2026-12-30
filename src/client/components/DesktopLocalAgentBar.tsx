@@ -39,7 +39,17 @@ export const DesktopLocalAgentBar: React.FC = () => {
         <DesktopOnboardingStatus />
         {auth?.authenticated ? (
           <span className={styles.authOk} {...{ 'data-testid': 'desktop-cursor-auth-ready' }}>
-            Cursor ready ({auth.source === 'api-key' ? 'API key' : 'Signed in'})
+            {auth.source === 'apex'
+              ? 'Chat ready'
+              : `Cursor ready (${auth.source === 'api-key' ? 'API key' : 'Signed in'})`}
+          </span>
+        ) : auth?.source === 'apex' ? (
+          <span
+            className={styles.authWarn}
+            title="Send a message to see why."
+            {...{ 'data-testid': 'desktop-chat-not-ready' }}
+          >
+            Chat is not ready
           </span>
         ) : (
           <button

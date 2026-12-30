@@ -27,6 +27,8 @@
     "typescript": "^5.7.3"
   },
   "dependencies": {
-    "dugite": "^3.3.4"
+    "@cursor/sdk": "1.5.3",
+    "dugite": "^3.3.4",
+    "zod": "^4.3.6"
   }
 }

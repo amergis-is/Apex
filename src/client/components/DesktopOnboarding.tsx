@@ -3,12 +3,13 @@ import { ApexLoader } from './ApexLoader';
 import { relativeTime } from './playbookStatusFormat';
 import {
   useCancelDesktopClone,
+  useCancelDesktopTeamRequest,
+  useDesktopCloneProgressByRepo,
   useDesktopOnboardingState,
-  useDesktopOnboardingTeams,
   useDesktopWorkspaceUpdateStatus,
+  useJoinDesktopTeams,
   usePickCloneParentDir,
   useResetDesktopOnboarding,
-  useSelectDesktopTeam,
   useSkipDesktopOnboardingForAdmin,
   useStartBackgroundClone,
   useStartDesktopWorkspaceSetup,
@@ -18,27 +19,52 @@ import {
   getDesktopOnboardingBridge,
   type DesktopCloneProgressEvent,
   type DesktopOnboardingState,
+  type DesktopOrgTeam,
   type DesktopWorkspaceUpdateStatus,
 } from '../utils/desktopHomeChatBridge';
 import styles from './DesktopOnboarding.module.css';
 
+/** Git reports about once a second, so this is a real pause. */
+const QUIET_AFTER_MS = 15_000;
+
+type ProgressByRepo = Record<string, DesktopCloneProgressEvent>;
+
+function repoPercent(
+  state: DesktopOnboardingState,
+  progress: ProgressByRepo,
+  repoId: string,
+): number {
+  if (state.clones.some((clone) => clone.repoId === repoId)) return 100;
+  return progress[repoId]?.percent ?? 0;
+}
+
+function overallPercent(state: DesktopOnboardingState, progress: ProgressByRepo): number {
+  if (state.repos.length === 0) return 0;
+  const total = state.repos.reduce((sum, repo) => sum + repoPercent(state, progress, repo.id), 0);
+  return Math.floor(total / state.repos.length);
+}
+
 interface DesktopOnboardingGateProps {
   children: React.ReactNode;
-  isSuperAdmin?: boolean;
+  /** Sends a starter question to the chat when the user picks one. */
+  onStartChat?: (message: string) => void;
 }
 
 /**
- * Branded full-screen corporate welcome and automatic setup gate for the
- * desktop app. Renders until onboarding completes, then shows the main app.
- * Platform admins see a "Platform Admin — Skip setup" button to enter Home
- * right away or test onboarding. Browsers never see this gate.
+ * Full-screen setup for the desktop app: choose teams, wait for approval, and
+ * watch one progress bar. Shows the main app after setup. Platform admins can
+ * skip. Browsers never see this screen.
  */
 export const DesktopOnboardingGate: React.FC<DesktopOnboardingGateProps> = ({
   children,
-  isSuperAdmin = false,
+  onStartChat,
 }) => {
   const bridge = getDesktopOnboardingBridge();
   const stateQuery = useDesktopOnboardingState();
+  // True when this launch showed setup, so the ending screen appears only then.
+  const [setupShown, setSetupShown] = useState(false);
+  const step = stateQuery.data?.step;
+  if (step && step !== 'complete' && !setupShown) setSetupShown(true);
 
   if (!bridge) return <>{children}</>;
 
@@ -50,12 +76,13 @@ export const DesktopOnboardingGate: React.FC<DesktopOnboardingGateProps> = ({
     );
   }
 
-  if (stateQuery.isError || !stateQuery.data) {
+  // A failed refresh keeps the last good state on screen.
+  if (!stateQuery.data) {
     return (
       <div className={styles.welcomeShell}>
         <div className={styles.welcomeCard} {...{ 'data-testid': 'desktop-onboarding-error-state' }}>
           <h1 className={styles.welcomeTitle}>Apex could not load setup</h1>
-          <p className={styles.errorText}>
+          <p className={styles.errorText} role="alert">
             {stateQuery.error?.message ?? 'Setup state is not available.'}
           </p>
           <div className={styles.actions}>
@@ -63,6 +90,7 @@ export const DesktopOnboardingGate: React.FC<DesktopOnboardingGateProps> = ({
               type="button"
               className={styles.primaryBtn}
               onClick={() => void stateQuery.refetch()}
+              disabled={stateQuery.isFetching}
               {...{ 'data-testid': 'desktop-onboarding-retry-btn' }}
             >
               Try again
@@ -73,61 +101,102 @@ export const DesktopOnboardingGate: React.FC<DesktopOnboardingGateProps> = ({
     );
   }
 
-  if (stateQuery.data.step === 'complete') return <>{children}</>;
+  if (stateQuery.data.step === 'complete') {
+    if (!setupShown || stateQuery.data.skippedForAdmin) return <>{children}</>;
+    return (
+      <AllSetScreen
+        state={stateQuery.data}
+        onDone={(question) => {
+          setSetupShown(false);
+          if (question) onStartChat?.(question);
+        }}
+      />
+    );
+  }
+
+  return <DesktopWelcomeScreen state={stateQuery.data} />;
+};
+
+const STARTER_QUESTIONS = [
+  'What does my team work on?',
+  'What can you help me do here?',
+  'Where should I start?',
+];
+
+/** Ends setup: what the user joined, and what to do first. */
+const AllSetScreen: React.FC<{
+  state: DesktopOnboardingState;
+  onDone: (question?: string) => void;
+}> = ({ state, onDone }) => {
+  const teams = state.teams.filter((team) => team.status === 'approved');
+  const teamNames = teams.map((team) => team.name).join(' and ');
+  const greetingName = state.user?.displayName ? `, ${state.user.displayName}` : '';
 
   return (
-    <DesktopWelcomeScreen
-      state={stateQuery.data}
-      showAdminSkip={Boolean(stateQuery.data.isPlatformAdmin || isSuperAdmin)}
-    />
+    <div className={styles.welcomeShell}>
+      <div className={styles.welcomeCard} {...{ 'data-testid': 'desktop-onboarding-all-set' }}>
+        <div className={styles.welcomeBrand}>
+          <span className={styles.welcomeBadge}>Apex Desktop</span>
+        </div>
+        <h1 className={styles.welcomeTitle}>You are all set{greetingName}</h1>
+        <p className={styles.welcomeSubtitle}>
+          You joined {teamNames}. The AI chat can now answer questions about your team&apos;s work.
+        </p>
+        <div className={styles.optionList}>
+          {teams.map((team) => (
+            <div key={team.id} className={styles.teamRow}>
+              <span className={styles.teamRowText}>
+                <span className={styles.optionName}>{team.name}</span>
+                {team.description && (
+                  <span className={styles.teamDescription}>{team.description}</span>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+        <h2 className={styles.starterTitle}>Try the AI chat</h2>
+        <p className={styles.starterHint}>
+          The chat is where you ask Apex for help. Click a question to send it, and watch Apex
+          work on the answer.
+        </p>
+        <div className={styles.optionList}>
+          {STARTER_QUESTIONS.map((question, index) => (
+            <button
+              key={question}
+              type="button"
+              className={styles.starterBtn}
+              onClick={() => onDone(`I just joined ${teamNames}. ${question} Use plain language.`)}
+              {...{ 'data-testid': `desktop-onboarding-starter-${index}` }}
+            >
+              <span>{question}</span>
+              <span className={styles.starterAction}>Ask in chat →</span>
+            </button>
+          ))}
+        </div>
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={styles.ghostBtn}
+            onClick={() => onDone()}
+            {...{ 'data-testid': 'desktop-onboarding-go-home' }}
+          >
+            I will ask my own question
+          </button>
+        </div>
+      </div>
+    </div>
   );
 };
 
-interface DesktopWelcomeScreenProps {
-  state: DesktopOnboardingState;
-  showAdminSkip: boolean;
-}
+const WELCOME_TEXT: Record<Exclude<DesktopOnboardingState['step'], 'complete'>, string> = {
+  'sign-in': 'Apex is checking your sign-in.',
+  'select-team': 'Choose one or more teams. An admin approves your request.',
+  waiting: 'Your request is in. An admin needs to approve it, so this can take a while.',
+  clone: 'Apex is setting up your workspace. This screen moves on when it is ready.',
+};
 
-const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
-  state,
-  showAdminSkip,
-}) => {
-  const [progressByRepo, setProgressByRepo] = useState<
-    Record<string, DesktopCloneProgressEvent>
-  >({});
-
-  const selectTeamMutation = useSelectDesktopTeam();
-  const startCloneMutation = useStartBackgroundClone();
-  const cancelCloneMutation = useCancelDesktopClone();
+const DesktopWelcomeScreen: React.FC<{ state: DesktopOnboardingState }> = ({ state }) => {
   const skipForAdminMutation = useSkipDesktopOnboardingForAdmin();
-  const teamsQuery = useDesktopOnboardingTeams(state.step === 'select-team');
-  const cloning = startCloneMutation.isPending;
-
-  useEffect(() => {
-    const bridge = getDesktopOnboardingBridge();
-    if (!bridge?.subscribeCloneProgress) return undefined;
-    return bridge.subscribeCloneProgress((event) => {
-      if (event.repoId) {
-        setProgressByRepo((previous) => ({ ...previous, [event.repoId as string]: event }));
-      }
-    });
-  }, []);
-
-  const kickKey =
-    state.step === 'clone' && state.team
-      ? `${state.team.id}|${state.repos.map((repo) => repo.id).join(',')}`
-      : null;
-  const kickedRef = useRef<string | null>(null);
-  const startCloneRef = useRef(startCloneMutation.mutate);
-  useEffect(() => {
-    startCloneRef.current = startCloneMutation.mutate;
-  });
-  useEffect(() => {
-    if (!kickKey || kickedRef.current === kickKey) return;
-    kickedRef.current = kickKey;
-    startCloneRef.current();
-  }, [kickKey]);
-
   const greetingName = state.user?.displayName ? `, ${state.user.displayName}` : '';
 
   return (
@@ -138,122 +207,20 @@ const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
         </div>
         <h1 className={styles.welcomeTitle}>Welcome to Apex{greetingName}</h1>
         <p className={styles.welcomeSubtitle}>
-          {state.step === 'select-team'
-            ? 'Choose your team so Apex can prepare your workspace automatically.'
-            : 'Apex is setting up your workspace on this computer. Home will open automatically when ready.'}
+          {state.step === 'complete' ? '' : WELCOME_TEXT[state.step]}
         </p>
 
-        {state.step === 'select-team' && (
-          <div {...{ 'data-testid': 'desktop-onboarding-team-step' }}>
-            {teamsQuery.isError && (
-              <p className={styles.errorText} role="alert">
-                {teamsQuery.error.message}
-              </p>
-            )}
-            {selectTeamMutation.isError && (
-              <p className={styles.errorText} role="alert">
-                {selectTeamMutation.error.message}
-              </p>
-            )}
-            {teamsQuery.isLoading ? (
-              <p className={styles.muted}>Loading your teams…</p>
-            ) : (
-              <div className={styles.optionList} {...{ 'data-testid': 'desktop-onboarding-teams' }}>
-                {teamsQuery.data?.map((team) => (
-                  <button
-                    key={team.id}
-                    type="button"
-                    className={styles.optionBtn}
-                    onClick={() => selectTeamMutation.mutate(team.id)}
-                    disabled={selectTeamMutation.isPending}
-                    {...{ 'data-testid': `desktop-onboarding-team-${team.id}` }}
-                  >
-                    <span className={styles.optionName}>{team.name}</span>
-                    <span className={styles.optionDescription}>{team.projectName}</span>
-                    {team.description && (
-                      <span className={styles.optionDescription}>{team.description}</span>
-                    )}
-                  </button>
-                ))}
-                {teamsQuery.data?.length === 0 && (
-                  <p className={styles.muted}>
-                    No teams are assigned to this account yet. Ask an admin for help.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        {state.step === 'select-team' && <TeamStep teams={state.teams} />}
+        {state.step === 'waiting' && <WaitingStep teams={state.teams} />}
+        {state.step === 'clone' && <SetupStep state={state} />}
 
-        {state.step === 'clone' && (
-          <div {...{ 'data-testid': 'desktop-onboarding-clone-step' }}>
-            <div className={styles.optionList}>
-              {state.repos.map((repo) => {
-                const record = state.clones.find((clone) => clone.repoId === repo.id);
-                const progress = progressByRepo[repo.id];
-                const percent = record ? 100 : progress?.percent ?? 0;
-                const statusText = record
-                  ? 'Ready'
-                  : progress?.type === 'failed'
-                    ? 'Failed'
-                    : cloning
-                      ? 'Preparing…'
-                      : 'Waiting';
-                return (
-                  <div
-                    key={repo.id}
-                    className={styles.cloneRow}
-                    {...{ 'data-testid': `desktop-onboarding-clone-repo-${repo.id}` }}
-                  >
-                    <div className={styles.cloneRowTop}>
-                      <span className={styles.repoName}>{repo.name}</span>
-                      <span className={styles.cloneStatus}>{statusText}</span>
-                    </div>
-                    <div className={styles.progressTrack}>
-                      <div
-                        className={styles.progressFill}
-                        style={{ width: `${percent}%` }}
-                        {...{ 'data-testid': `desktop-onboarding-clone-progress-${repo.id}` }}
-                      />
-                    </div>
-                    {!record && progress?.type === 'failed' && progress.error && (
-                      <div className={styles.errorText} style={{ marginTop: 8, marginBottom: 0 }}>
-                        {progress.error}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className={styles.actions}>
-              {!cloning && (
-                <button
-                  type="button"
-                  className={styles.primaryBtn}
-                  onClick={() => startCloneMutation.mutate()}
-                  disabled={state.repos.length === 0}
-                  {...{ 'data-testid': 'desktop-onboarding-retry-clone-btn' }}
-                >
-                  Try again
-                </button>
-              )}
-              {cloning && (
-                <button
-                  type="button"
-                  className={styles.ghostBtn}
-                  onClick={() => cancelCloneMutation.mutate()}
-                  disabled={cancelCloneMutation.isPending}
-                  {...{ 'data-testid': 'desktop-onboarding-cancel-clone-btn' }}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {showAdminSkip && (
+        {state.isPlatformAdmin && (
           <div className={styles.welcomeAdminBar}>
+            {skipForAdminMutation.isError && (
+              <p className={styles.errorText} role="alert">
+                {skipForAdminMutation.error.message}
+              </p>
+            )}
             <button
               type="button"
               className={styles.ghostBtn}
@@ -270,16 +237,313 @@ const DesktopWelcomeScreen: React.FC<DesktopWelcomeScreenProps> = ({
   );
 };
 
+/** What a team includes. Closed by default, so most users never need it. */
+const TeamDetails: React.FC<{ team: DesktopOrgTeam }> = ({ team }) => (
+  <details
+    className={styles.details}
+    {...{ 'data-testid': `desktop-onboarding-team-details-${team.id}` }}
+  >
+    <summary>What does this team include?</summary>
+    <p className={styles.detailsLabel}>Code repositories</p>
+    <p className={styles.detailsHint}>
+      Apex saves a copy on your computer so the AI can answer questions about them. You do not
+      need to open them.
+    </p>
+    <ul className={styles.detailsList}>
+      {team.repositoryNames.map((name) => (
+        <li key={name}>{name}</li>
+      ))}
+    </ul>
+    {team.rules && (
+      <>
+        <p className={styles.detailsLabel}>Team rules</p>
+        <p className={styles.detailsRules}>{team.rules}</p>
+      </>
+    )}
+  </details>
+);
+
+const TeamStep: React.FC<{ teams: DesktopOrgTeam[] }> = ({ teams }) => {
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const joinMutation = useJoinDesktopTeams();
+  // A team can disappear from the list while this screen is open.
+  const selected = selectedIds.filter((id) => teams.some((team) => team.id === id));
+
+  const toggle = (teamId: string, checked: boolean): void => {
+    setSelectedIds((previous) =>
+      checked ? [...previous, teamId] : previous.filter((id) => id !== teamId),
+    );
+  };
+
+  if (teams.length === 0) {
+    return (
+      <p className={styles.muted} {...{ 'data-testid': 'desktop-onboarding-no-teams' }}>
+        No teams are ready yet. Ask an admin to add your team.
+      </p>
+    );
+  }
+
+  return (
+    <div {...{ 'data-testid': 'desktop-onboarding-team-step' }}>
+      {joinMutation.isError && (
+        <p className={styles.errorText} role="alert">
+          {joinMutation.error.message}
+        </p>
+      )}
+      <div className={styles.optionList}>
+        {teams.map((team) => (
+          <div key={team.id} className={styles.teamCard}>
+            <label className={styles.teamChoice}>
+              <input
+                type="checkbox"
+                checked={selected.includes(team.id)}
+                onChange={(event) => toggle(team.id, event.target.checked)}
+                disabled={joinMutation.isPending}
+                {...{ 'data-testid': `desktop-onboarding-team-${team.id}` }}
+              />
+              <span className={styles.teamRowText}>
+                <span className={styles.optionName}>{team.name}</span>
+                {team.description && (
+                  <span className={styles.teamDescription}>{team.description}</span>
+                )}
+                {team.status === 'rejected' && (
+                  <span className={styles.optionDescription}>Last request declined</span>
+                )}
+              </span>
+            </label>
+            <TeamDetails team={team} />
+          </div>
+        ))}
+      </div>
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.primaryBtn}
+          onClick={() => joinMutation.mutate(selected)}
+          disabled={selected.length === 0 || joinMutation.isPending}
+          {...{ 'data-testid': 'desktop-onboarding-join-btn' }}
+        >
+          {joinMutation.isPending ? 'Sending…' : 'Request to join'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Approval waits for a person, so this shows steps and not a loading spinner. */
+const RequestSteps: React.FC = () => (
+  <ol className={styles.steps} aria-label="Request progress">
+    <li className={`${styles.stepItem} ${styles.stepDone}`}>
+      <span className={styles.stepMarker} aria-hidden="true">✓</span>
+      <span className={styles.teamRowText}>
+        <span className={styles.optionName}>Request sent</span>
+        <span className={styles.optionDescription}>Done. Apex told the admins.</span>
+      </span>
+    </li>
+    <li className={`${styles.stepItem} ${styles.stepCurrent}`} aria-current="step">
+      <span className={styles.stepMarker} aria-hidden="true" />
+      <span className={styles.teamRowText}>
+        <span className={styles.optionName}>Admin review</span>
+        <span className={styles.optionDescription}>
+          Waiting for an admin. The time depends on when they are available.
+        </span>
+      </span>
+    </li>
+    <li className={styles.stepItem}>
+      <span className={styles.stepMarker} aria-hidden="true" />
+      <span className={styles.teamRowText}>
+        <span className={styles.optionName}>Workspace setup</span>
+        <span className={styles.optionDescription}>Starts on its own after approval.</span>
+      </span>
+    </li>
+  </ol>
+);
+
+const WaitingStep: React.FC<{ teams: DesktopOrgTeam[] }> = ({ teams }) => {
+  const cancelMutation = useCancelDesktopTeamRequest();
+  return (
+    <div {...{ 'data-testid': 'desktop-onboarding-waiting-step' }}>
+      {cancelMutation.isError && (
+        <p className={styles.errorText} role="alert">
+          {cancelMutation.error.message}
+        </p>
+      )}
+      <RequestSteps />
+      <p className={styles.detailsLabel}>Teams you asked to join</p>
+      <div className={styles.optionList}>
+        {teams
+          .filter((team) => team.status === 'pending')
+          .map((team) => (
+            <div key={team.id} className={styles.teamRow}>
+              <span className={styles.teamRowText}>
+                <span className={styles.optionName}>{team.name}</span>
+              </span>
+              <button
+                type="button"
+                className={styles.linkBtn}
+                onClick={() => cancelMutation.mutate(team.id)}
+                disabled={cancelMutation.isPending}
+                aria-label={`Cancel request for ${team.name}`}
+                {...{ 'data-testid': `desktop-onboarding-cancel-request-${team.id}` }}
+              >
+                Cancel request
+              </button>
+            </div>
+          ))}
+      </div>
+      <p className={styles.waitingNote}>
+        <strong>You do not need to wait here.</strong> You can close Apex and come back later. Your
+        request stays open.
+      </p>
+    </div>
+  );
+};
+
+/** Shows live download text. Says so when no new data arrives for a while. */
+const DownloadDetail: React.FC<{ name: string; detail?: string }> = ({ name, detail }) => {
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuiet(true), QUIET_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <p className={styles.downloadDetail} {...{ 'data-testid': 'desktop-onboarding-download-detail' }}>
+      {name}: {detail ?? 'Connecting…'}
+      {quiet && ' (waiting for more data)'}
+    </p>
+  );
+};
+
+const SetupStep: React.FC<{ state: DesktopOnboardingState }> = ({ state }) => {
+  const progress = useDesktopCloneProgressByRepo();
+  const startCloneMutation = useStartBackgroundClone();
+  const cancelCloneMutation = useCancelDesktopClone();
+  const pickParentMutation = usePickCloneParentDir();
+  const downloading = startCloneMutation.isPending || state.downloading;
+  // A stopped or failed download keeps nothing, so its old percent does not count.
+  const liveProgress = downloading ? progress : {};
+  const percent = overallPercent(state, liveProgress);
+  // "Try again" still holds the old stopped flag until the next read, so ask for both.
+  const stopping =
+    downloading && (cancelCloneMutation.isPending || (state.downloading && !!state.downloadStopped));
+  const activeRepo = state.repos.find((repo) =>
+    ['started', 'progress'].includes(progress[repo.id]?.type ?? ''),
+  );
+  const activeDetail = activeRepo && progress[activeRepo.id]?.detail;
+  const errors = downloading
+    ? []
+    : state.repos.flatMap((repo) => {
+        const event = progress[repo.id];
+        return event?.type === 'failed' && event.error ? [event.error] : [];
+      });
+
+  // Start once for each set of files. "Try again" starts it by hand.
+  const kickKey = state.repos.map((repo) => repo.id).join(',');
+  const kickedRef = useRef<string | null>(null);
+  const startCloneRef = useRef(startCloneMutation.mutate);
+  useEffect(() => {
+    startCloneRef.current = startCloneMutation.mutate;
+  });
+  useEffect(() => {
+    if (kickedRef.current === kickKey) return;
+    kickedRef.current = kickKey;
+    if (!state.downloadStopped) startCloneRef.current();
+  }, [kickKey, state.downloadStopped]);
+
+  return (
+    <div {...{ 'data-testid': 'desktop-onboarding-clone-step' }}>
+      <div className={styles.cloneRowTop}>
+        <span className={styles.repoName}>
+          {stopping ? 'Stopping…' : downloading ? 'Setting up your workspace…' : 'Setup stopped'}
+        </span>
+        <span className={styles.cloneStatus}>{percent}%</span>
+      </div>
+      <div
+        className={styles.progressTrack}
+        role="progressbar"
+        aria-label="Workspace setup"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        {...{ 'data-testid': 'desktop-onboarding-progress' }}
+      >
+        <div className={styles.progressFill} style={{ width: `${percent}%` }} />
+      </div>
+      {!downloading && state.downloadStopped && (
+        <p className={styles.downloadDetail}>
+          You stopped the download. Apex removed the unfinished files.
+        </p>
+      )}
+      {downloading && !stopping && activeRepo && (
+        <DownloadDetail
+          key={`${activeRepo.id}:${activeDetail ?? ''}`}
+          name={activeRepo.name}
+          detail={activeDetail}
+        />
+      )}
+      {errors.map((message) => (
+        <p key={message} className={styles.setupError} role="alert">
+          {message}
+        </p>
+      ))}
+      <details className={styles.details} {...{ 'data-testid': 'desktop-onboarding-setup-details' }}>
+        <summary>View details</summary>
+        <p className={styles.detailsLabel}>Save folder</p>
+        <p className={styles.parentPath}>{state.cloneParentDir}</p>
+        <p className={styles.detailsLabel}>Code repositories</p>
+        <ul className={styles.detailsList}>
+          {state.repos.map((repo) => (
+            <li key={repo.id}>
+              {repo.name}: {repoPercent(state, liveProgress, repo.id)}%
+            </li>
+          ))}
+        </ul>
+      </details>
+      <div className={styles.actions}>
+        {downloading ? (
+          <button
+            type="button"
+            className={styles.ghostBtn}
+            onClick={() => cancelCloneMutation.mutate()}
+            disabled={stopping}
+            {...{ 'data-testid': 'desktop-onboarding-cancel-clone-btn' }}
+          >
+            Stop
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              onClick={() => startCloneMutation.mutate()}
+              {...{ 'data-testid': 'desktop-onboarding-retry-clone-btn' }}
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              className={styles.ghostBtn}
+              onClick={() => pickParentMutation.mutate()}
+              disabled={pickParentMutation.isPending}
+              {...{ 'data-testid': 'desktop-onboarding-pick-parent-btn' }}
+            >
+              Change folder
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 interface DesktopOnboardingStatusProps {
   children?: React.ReactNode;
 }
 
 /**
- * Zero-touch first run for the desktop app. Renders a compact Workspace
- * button in the top bar that carries save status. Its dropdown panel
- * holds the team choice, the save folder, per-file progress, and the
- * admin setup button. Clones start in the background on their own.
- * Browsers never see this because the desktop bridge is absent there.
+ * Compact Workspace button for the desktop top bar. Its panel holds the teams,
+ * the save folder, file status, and the admin setup button. Browsers never see
+ * it because the desktop bridge is absent there.
  */
 export const DesktopOnboardingStatus: React.FC<DesktopOnboardingStatusProps> = ({ children }) => {
   const bridge = getDesktopOnboardingBridge();
@@ -291,7 +555,7 @@ export const DesktopOnboardingStatus: React.FC<DesktopOnboardingStatusProps> = (
     <>
       {children}
       {stateQuery.data && <WorkspacePanel state={stateQuery.data} />}
-      {stateQuery.isError && (
+      {!stateQuery.data && stateQuery.isError && (
         <div className={styles.root}>
           <button
             type="button"
@@ -315,107 +579,51 @@ function updateStatusText(status: DesktopWorkspaceUpdateStatus, now: Date): stri
   return `Updated ${relativeTime(status.lastUpdatedAt, now)}`;
 }
 
-interface WorkspacePanelProps {
-  state: DesktopOnboardingState;
-}
+const TEAM_STATUS_TEXT: Record<DesktopOrgTeam['status'], string> = {
+  none: 'Not joined',
+  pending: 'Waiting for approval',
+  approved: 'Joined',
+  rejected: 'Last request declined',
+};
 
-const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
+const WorkspacePanel: React.FC<{ state: DesktopOnboardingState }> = ({ state }) => {
   const [panelOpen, setPanelOpen] = useState(false);
-  const [dismissedChoice, setDismissedChoice] = useState(false);
-  const [progressByRepo, setProgressByRepo] = useState<
-    Record<string, DesktopCloneProgressEvent>
-  >({});
-  const [lastProgressEvent, setLastProgressEvent] = useState<DesktopCloneProgressEvent | null>(
-    null,
-  );
+  const progress = useDesktopCloneProgressByRepo();
 
-  const stateQuery = useDesktopOnboardingState();
   const startCloneMutation = useStartBackgroundClone();
   const cancelCloneMutation = useCancelDesktopClone();
-  const selectTeamMutation = useSelectDesktopTeam();
+  const joinMutation = useJoinDesktopTeams();
+  const cancelRequestMutation = useCancelDesktopTeamRequest();
   const pickParentMutation = usePickCloneParentDir();
   const resetMutation = useResetDesktopOnboarding();
   const startSetupMutation = useStartDesktopWorkspaceSetup();
   const updateNowMutation = useUpdateDesktopWorkspaceNow();
 
-  const needsChoice = state.step === 'select-team' && !state.skippedForAdmin;
-  // The panel opens on its own while a team choice is pending, unless the
-  // user dismissed it this session. The pill can always reopen it.
-  const panelVisible = panelOpen || (needsChoice && !dismissedChoice);
-  const teamsQuery = useDesktopOnboardingTeams(panelVisible || needsChoice);
-  const updateStatusQuery = useDesktopWorkspaceUpdateStatus(
-    panelVisible && state.step === 'complete' && !state.skippedForAdmin,
-  );
+  const updateStatusQuery = useDesktopWorkspaceUpdateStatus(panelOpen && !state.skippedForAdmin);
   const updateStatus = updateStatusQuery.data?.available ? updateStatusQuery.data : null;
-  const cloning = startCloneMutation.isPending;
-
-  useEffect(() => {
-    const bridge = getDesktopOnboardingBridge();
-    if (!bridge?.subscribeCloneProgress) return undefined;
-    return bridge.subscribeCloneProgress((event) => {
-      setLastProgressEvent(event);
-      if (event.repoId) {
-        setProgressByRepo((previous) => ({ ...previous, [event.repoId as string]: event }));
-      }
-    });
-  }, []);
-
-  // Start the background clone once per team and repo set. A manual
-  // retry bypasses this guard by calling the mutation directly.
-  const kickKey =
-    state.step === 'clone' && state.team
-      ? `${state.team.id}|${state.repos.map((repo) => repo.id).join(',')}`
-      : null;
-  const kickedRef = useRef<string | null>(null);
-  const startCloneRef = useRef(startCloneMutation.mutate);
-  useEffect(() => {
-    startCloneRef.current = startCloneMutation.mutate;
-  });
-  useEffect(() => {
-    if (!kickKey || kickedRef.current === kickKey) return;
-    kickedRef.current = kickKey;
-    startCloneRef.current();
-  }, [kickKey]);
-
-  const closePanel = (): void => {
-    setPanelOpen(false);
-    if (needsChoice) setDismissedChoice(true);
-  };
-
-  const handleReset = (): void => {
-    void resetMutation
-      .mutateAsync()
-      .then(() => stateQuery.refetch())
-      .catch(() => undefined);
-  };
+  const downloading = startCloneMutation.isPending || state.downloading;
+  const missingFiles = state.repos.some(
+    (repo) => !state.clones.some((clone) => clone.repoId === repo.id),
+  );
+  const actionError =
+    joinMutation.error ??
+    cancelRequestMutation.error ??
+    pickParentMutation.error ??
+    startCloneMutation.error ??
+    cancelCloneMutation.error ??
+    updateNowMutation.error ??
+    resetMutation.error;
 
   let pillLabel = 'Workspace';
-  if (state.skippedForAdmin) {
-    pillLabel = 'Workspace';
-  } else if (needsChoice) {
-    pillLabel = 'Choose team files';
-  } else if (state.step === 'clone') {
-    if (cloning) {
-      pillLabel =
-        lastProgressEvent?.percent != null
-          ? `Saving files… ${lastProgressEvent.percent}%`
-          : 'Saving files…';
-    } else if (lastProgressEvent?.type === 'failed') {
-      pillLabel = 'Save failed';
-    } else if (lastProgressEvent?.type === 'cancelled') {
-      pillLabel = 'Save stopped';
-    } else {
-      pillLabel = 'Files not saved';
-    }
-  } else if (state.step === 'complete' && state.clones.length > 0) {
-    pillLabel = 'Files saved';
+  if (!state.skippedForAdmin && state.repos.length > 0) {
+    if (downloading) pillLabel = `Saving files… ${overallPercent(state, progress)}%`;
+    else pillLabel = missingFiles ? 'Files not saved' : 'Files saved';
   }
-
-  const attention = needsChoice || (state.step === 'clone' && !cloning);
+  const attention = !state.skippedForAdmin && missingFiles && !downloading;
 
   return (
     <div className={styles.root}>
-      {panelVisible && (
+      {panelOpen && (
         <section
           className={styles.panel}
           aria-label="Workspace"
@@ -426,7 +634,7 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
             <button
               type="button"
               className={styles.closeBtn}
-              onClick={closePanel}
+              onClick={() => setPanelOpen(false)}
               aria-label="Close workspace panel"
               {...{ 'data-testid': 'desktop-workspace-close' }}
             >
@@ -438,7 +646,7 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
             <div>
               <p className={styles.muted}>
                 You are signed in as a platform admin. Apex skipped workspace setup, so no
-                project files are saved on this computer.
+                code repositories are saved on this computer.
               </p>
               {startSetupMutation.isError && (
                 <p className={styles.errorText} role="alert">
@@ -457,192 +665,151 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
             </div>
           ) : (
             <>
-              <p className={styles.sectionLabel}>Team</p>
-              {teamsQuery.isError && (
-                <>
-                  <p className={styles.errorText} role="alert">
-                    {teamsQuery.error.message}
-                  </p>
-                  <button
-                    type="button"
-                    className={styles.ghostBtn}
-                    onClick={() => {
-                      void teamsQuery.refetch();
-                      void stateQuery.refetch();
-                    }}
-                    {...{ 'data-testid': 'desktop-workspace-teams-retry' }}
-                  >
-                    Try again
-                  </button>
-                </>
-              )}
-              {selectTeamMutation.isError && (
+              {actionError && (
                 <p className={styles.errorText} role="alert">
-                  {selectTeamMutation.error.message}
+                  {actionError.message}
                 </p>
               )}
-              {teamsQuery.isLoading ? (
-                <p className={styles.muted}>Loading your teams…</p>
-              ) : (
-                <div className={styles.optionList}>
-                  {teamsQuery.data?.map((team) => {
-                    const current = state.team?.id === team.id;
-                    return (
+              <p className={styles.sectionLabel}>Teams</p>
+              <div className={styles.optionList}>
+                {state.teams.map((team) => (
+                  <div
+                    key={team.id}
+                    className={styles.teamRow}
+                    {...{ 'data-testid': `desktop-workspace-team-${team.id}` }}
+                  >
+                    <span className={styles.teamRowText}>
+                      <span className={styles.optionName}>{team.name}</span>
+                      <span className={styles.optionDescription}>
+                        {TEAM_STATUS_TEXT[team.status]}
+                      </span>
+                    </span>
+                    {(team.status === 'none' || team.status === 'rejected') && (
                       <button
-                        key={team.id}
                         type="button"
-                        className={styles.optionBtn}
-                        onClick={() => selectTeamMutation.mutate(team.id)}
-                        disabled={current || cloning || selectTeamMutation.isPending}
-                        aria-current={current || undefined}
-                        {...{ 'data-testid': `desktop-workspace-team-${team.id}` }}
+                        className={styles.ghostBtn}
+                        onClick={() => joinMutation.mutate([team.id])}
+                        disabled={joinMutation.isPending}
+                        aria-label={`Request to join ${team.name}`}
+                        {...{ 'data-testid': `desktop-workspace-join-${team.id}` }}
                       >
-                        <span className={styles.optionName}>
-                          {team.name}
-                          {current && <span className={styles.currentBadge}>Current</span>}
-                        </span>
-                        <span className={styles.optionDescription}>{team.projectName}</span>
-                        {team.description && (
-                          <span className={styles.optionDescription}>{team.description}</span>
-                        )}
+                        Request to join
                       </button>
-                    );
-                  })}
-                  {teamsQuery.data?.length === 0 && (
-                    <p className={styles.muted}>
-                      No team files are configured for this account. Ask an admin for help.
-                    </p>
-                  )}
-                </div>
-              )}
+                    )}
+                    {team.status === 'pending' && (
+                      <button
+                        type="button"
+                        className={styles.linkBtn}
+                        onClick={() => cancelRequestMutation.mutate(team.id)}
+                        disabled={cancelRequestMutation.isPending}
+                        aria-label={`Cancel request for ${team.name}`}
+                        {...{ 'data-testid': `desktop-workspace-cancel-request-${team.id}` }}
+                      >
+                        Cancel request
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
 
               <p className={styles.sectionLabel}>Save folder</p>
               <div className={styles.parentRow}>
                 <div className={styles.parentPath} {...{ 'data-testid': 'desktop-workspace-parent' }}>
                   {state.cloneParentDir}
                 </div>
-                {state.step !== 'complete' && (
+                <button
+                  type="button"
+                  className={styles.ghostBtn}
+                  onClick={() => pickParentMutation.mutate()}
+                  disabled={downloading || pickParentMutation.isPending}
+                  {...{ 'data-testid': 'desktop-workspace-pick-parent' }}
+                >
+                  Change folder
+                </button>
+              </div>
+
+              <p className={styles.sectionLabel}>Code repositories</p>
+              {updateStatus && (
+                <div className={styles.updateRow}>
+                  <span
+                    className={styles.updateText}
+                    role="status"
+                    {...{ 'data-testid': 'desktop-workspace-update-status' }}
+                  >
+                    {updateStatusText(updateStatus, new Date(updateStatusQuery.dataUpdatedAt))}
+                  </span>
                   <button
                     type="button"
                     className={styles.ghostBtn}
-                    onClick={() => pickParentMutation.mutate()}
-                    disabled={cloning || pickParentMutation.isPending}
-                    {...{ 'data-testid': 'desktop-workspace-pick-parent' }}
+                    onClick={() => updateNowMutation.mutate()}
+                    disabled={updateStatus.updating || updateNowMutation.isPending}
+                    {...{ 'data-testid': 'desktop-workspace-update-now' }}
                   >
-                    Change folder
+                    Update now
                   </button>
-                )}
-              </div>
-              {state.step === 'complete' && (
-                <p className={styles.muted}>Start over to change the folder.</p>
+                </div>
               )}
-
-              {state.repos.length > 0 && (
-                <>
-                  <p className={styles.sectionLabel}>Project files</p>
-                  {state.step === 'complete' && updateStatus && (
-                    <div className={styles.updateRow}>
-                      <span
-                        className={styles.updateText}
-                        role="status"
-                        {...{ 'data-testid': 'desktop-workspace-update-status' }}
-                      >
-                        {updateStatusText(updateStatus, new Date(updateStatusQuery.dataUpdatedAt))}
-                      </span>
-                      <button
-                        type="button"
-                        className={styles.ghostBtn}
-                        onClick={() => updateNowMutation.mutate()}
-                        disabled={updateStatus.updating || updateNowMutation.isPending}
-                        {...{ 'data-testid': 'desktop-workspace-update-now' }}
-                      >
-                        Update now
-                      </button>
-                    </div>
-                  )}
-                  {updateNowMutation.isError && (
-                    <p className={styles.errorText} role="alert">
-                      {updateNowMutation.error.message}
-                    </p>
-                  )}
-                  <div className={styles.optionList}>
-                    {state.repos.map((repo) => {
-                      const record = state.clones.find((clone) => clone.repoId === repo.id);
-                      const progress = progressByRepo[repo.id];
-                      const percent = record ? 100 : progress?.percent ?? 0;
-                      const updateMessage = updateStatus?.repos.find(
-                        (entry) => entry.repoId === repo.id,
-                      )?.message;
-                      const statusText = record
-                        ? 'Saved'
-                        : progress?.type === 'failed'
-                          ? 'Failed'
-                          : cloning && progress
-                            ? 'Saving…'
-                            : 'Waiting';
-                      return (
+              <div className={styles.optionList}>
+                {state.repos.map((repo) => {
+                  const record = state.clones.find((clone) => clone.repoId === repo.id);
+                  const event = progress[repo.id];
+                  const failed = !record && !downloading && event?.type === 'failed';
+                  const updateMessage = updateStatus?.repos.find(
+                    (entry) => entry.repoId === repo.id,
+                  )?.message;
+                  let statusText = 'Waiting';
+                  if (record) statusText = 'Saved';
+                  else if (failed) statusText = 'Failed';
+                  else if (downloading && event) statusText = 'Saving…';
+                  return (
+                    <div
+                      key={repo.id}
+                      className={styles.cloneRow}
+                      {...{ 'data-testid': `desktop-workspace-repo-${repo.id}` }}
+                    >
+                      <div className={styles.cloneRowTop}>
+                        <span className={styles.repoName}>{repo.name}</span>
+                        <span className={styles.cloneStatus}>{statusText}</span>
+                      </div>
+                      <div className={styles.progressTrack}>
                         <div
-                          key={repo.id}
-                          className={styles.cloneRow}
-                          {...{ 'data-testid': `desktop-workspace-repo-${repo.id}` }}
+                          className={styles.progressFill}
+                          style={{
+                            width: `${repoPercent(state, downloading ? progress : {}, repo.id)}%`,
+                          }}
+                        />
+                      </div>
+                      {record && <div className={styles.clonePath}>{record.localPath}</div>}
+                      {record && updateMessage && (
+                        <div
+                          className={styles.updateMessage}
+                          {...{ 'data-testid': `desktop-workspace-repo-update-${repo.id}` }}
                         >
-                          <div className={styles.cloneRowTop}>
-                            <span className={styles.repoName}>{repo.name}</span>
-                            <span className={styles.cloneStatus}>{statusText}</span>
-                          </div>
-                          <div className={styles.progressTrack}>
-                            <div
-                              className={styles.progressFill}
-                              style={{ width: `${percent}%` }}
-                              {...{
-                                'data-testid': `desktop-workspace-repo-progress-${repo.id}`,
-                              }}
-                            />
-                          </div>
-                          {record && <div className={styles.clonePath}>{record.localPath}</div>}
-                          {record && updateMessage && (
-                            <div
-                              className={styles.updateMessage}
-                              {...{ 'data-testid': `desktop-workspace-repo-update-${repo.id}` }}
-                            >
-                              {updateMessage}
-                            </div>
-                          )}
-                          {!record && progress?.type === 'failed' && progress.error && (
-                            <div className={styles.errorText} style={{ marginTop: 8, marginBottom: 0 }}>
-                              {progress.error}
-                            </div>
-                          )}
+                          {updateMessage}
                         </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
+                      )}
+                      {failed && event.error && (
+                        <p className={styles.setupError} role="alert">
+                          {event.error}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-              {startCloneMutation.isError && (
-                <p className={styles.errorText} role="alert">
-                  {startCloneMutation.error.message}
-                </p>
-              )}
-              {cancelCloneMutation.isError && (
-                <p className={styles.errorText} role="alert">
-                  {cancelCloneMutation.error.message}
-                </p>
-              )}
               <div className={styles.actions}>
-                {state.step === 'clone' && !cloning && (
+                {missingFiles && !downloading && (
                   <button
                     type="button"
                     className={styles.primaryBtn}
                     onClick={() => startCloneMutation.mutate()}
-                    disabled={state.repos.length === 0}
                     {...{ 'data-testid': 'desktop-workspace-save-btn' }}
                   >
-                    {state.clones.length > 0 ? 'Try again' : 'Save files'}
+                    Save files
                   </button>
                 )}
-                {cloning && (
+                {downloading && (
                   <button
                     type="button"
                     className={styles.ghostBtn}
@@ -656,11 +823,11 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
                 <button
                   type="button"
                   className={styles.linkBtn}
-                  onClick={handleReset}
-                  disabled={cloning || resetMutation.isPending}
+                  onClick={() => resetMutation.mutate()}
+                  disabled={downloading || resetMutation.isPending}
                   {...{ 'data-testid': 'desktop-workspace-reset-btn' }}
                 >
-                  Start over
+                  Run setup again
                 </button>
               </div>
             </>
@@ -671,11 +838,11 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({ state }) => {
       <button
         type="button"
         className={`${styles.pill} ${attention ? styles.pillAttention : ''}`}
-        onClick={() => (panelVisible ? closePanel() : setPanelOpen(true))}
-        aria-expanded={panelVisible}
+        onClick={() => setPanelOpen((open) => !open)}
+        aria-expanded={panelOpen}
         {...{ 'data-testid': 'desktop-workspace-button' }}
       >
-        {cloning && <span className={styles.spinner} aria-hidden="true" />}
+        {downloading && <span className={styles.spinner} aria-hidden="true" />}
         {pillLabel}
       </button>
     </div>

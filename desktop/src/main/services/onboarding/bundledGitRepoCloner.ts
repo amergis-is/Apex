@@ -10,7 +10,7 @@ import {
 import {
   checkTargetDir,
   normalizeRemoteUrl,
-  parseClonePercent,
+  parseCloneProgress,
   throwIfAborted,
   type RepoCloner,
   type RepoCloneAuthProvider,
@@ -55,6 +55,10 @@ export class BundledGitRepoCloner implements RepoCloner {
       );
     }
 
+    // A marker that is still there means this folder is from a download that never finished.
+    const marker = unfinishedMarker(targetDir);
+    if (await fs.stat(marker).then(() => true, () => false)) await removeFolder(targetDir);
+
     const state = await checkTargetDir(targetDir);
     if (state === 'git') {
       const existing = await this.readsSameRemote(targetDir, remoteUrl, signal);
@@ -75,32 +79,41 @@ export class BundledGitRepoCloner implements RepoCloner {
     await fs.mkdir(parentDir, { recursive: true });
     throwIfAborted(signal);
 
-    const { args: authArgs, secrets } = await readGitAuth(this.authProvider);
+    const { env: authEnv, secrets } = await readGitAuth(this.authProvider);
     const branch = repo.defaultBranch?.replace(/^refs\/heads\//, '');
 
-    const args: string[] = [...authArgs];
-    args.push('clone', '--progress', '--depth', '1', '--single-branch');
+    const args = ['clone', '--progress', '--depth', '1', '--single-branch'];
     if (branch) args.push('--branch', branch);
     args.push('--', remoteUrl, targetDir);
 
-    let lastPercent = -1;
-    const report = (percent: number): void => {
-      if (percent === lastPercent) return;
-      lastPercent = percent;
-      onProgress(percent);
-    };
-    report(0);
+    let lastPercent = 0;
+    let lastDetail = '';
+    onProgress(0);
+
+    // Written last, so a marker always means git started on this folder.
+    await fs.writeFile(marker, '');
 
     let result: GitRunResult;
     try {
       result = await this.runGit(
         args,
         parentDir,
-        { GIT_TERMINAL_PROMPT: '0' },
+        {
+          GIT_TERMINAL_PROMPT: '0',
+          // A download must never open a sign-in window.
+          GCM_INTERACTIVE: 'never',
+          GIT_ASKPASS: '',
+          // Apex forwards no Git LFS files, so LFS must not try to download them.
+          GIT_LFS_SKIP_SMUDGE: '1',
+          ...authEnv,
+        },
         signal,
         (chunk) => {
-          const percent = parseClonePercent(chunk);
-          if (percent !== null) report(Math.max(lastPercent, percent));
+          const progress = parseCloneProgress(chunk);
+          if (!progress || progress.detail === lastDetail) return;
+          lastPercent = Math.max(lastPercent, progress.percent);
+          lastDetail = progress.detail;
+          onProgress(lastPercent, lastDetail);
         },
       );
     } catch (error) {
@@ -123,7 +136,8 @@ export class BundledGitRepoCloner implements RepoCloner {
       );
     }
 
-    report(100);
+    await fs.rm(marker, { force: true });
+    onProgress(100);
     return { localPath: targetDir, status: 'cloned' };
   }
 
@@ -154,9 +168,20 @@ function differentContentsError(repoName: string): Error {
   );
 }
 
+/** Sits next to the folder while its download runs. */
+function unfinishedMarker(targetDir: string): string {
+  return `${path.resolve(targetDir)}.apex-download`;
+}
+
 /** Removes a partial clone folder that this cloner created. Never touches other folders. */
 async function removeFolder(targetDir: string): Promise<void> {
   const resolved = path.resolve(targetDir);
   if (!path.basename(resolved)) return;
-  await fs.rm(resolved, { recursive: true, force: true }).catch(() => {});
+  try {
+    // Windows can hold files for a moment after git stops.
+    await fs.rm(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await fs.rm(unfinishedMarker(resolved), { force: true });
+  } catch {
+    // The marker stays, so the next download removes the folder.
+  }
 }

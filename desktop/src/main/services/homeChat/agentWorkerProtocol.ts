@@ -5,6 +5,13 @@ import type {
   DesktopCursorAuthStatus,
 } from '../../../shared/homeChat';
 
+/** Cursor access for one request. Absent means this computer's own key or sign-in. */
+export interface ChatCredential {
+  apiKey?: string;
+  /** Why Apex gave no token. The request fails with this text. */
+  error?: string;
+}
+
 export type WorkerInboundMessage =
   | {
       type: 'run-turn';
@@ -16,6 +23,7 @@ export type WorkerInboundMessage =
       workspaceDir: string;
       resumeAgentId: string | null;
       attachments?: DesktopChatAttachment[];
+      credential?: ChatCredential;
     }
   | {
       type: 'steer-turn';
@@ -31,6 +39,7 @@ export type WorkerInboundMessage =
       model: string;
       workspaceDir: string;
       resumeAgentId: string | null;
+      credential?: ChatCredential;
     }
   | {
       type: 'cancel-turn';
@@ -49,6 +58,11 @@ export type WorkerInboundMessage =
       type: 'prewarm';
       workspaceDir: string;
       model: string;
+      credential?: ChatCredential;
+    }
+  | {
+      /** Team rules changed on disk. Agents read them again before their next turn. */
+      type: 'reload-rules';
     }
   | {
       type: 'shutdown';

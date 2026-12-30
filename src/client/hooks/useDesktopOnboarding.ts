@@ -4,14 +4,35 @@ import {
   getDesktopOnboardingBridge,
   type DesktopCloneProgressEvent,
   type DesktopOnboardingState,
-  type DesktopOrgTeam,
   type DesktopWorkspaceUpdateStatus,
 } from '../utils/desktopHomeChatBridge';
 
 const STATE_KEY = ['desktop-onboarding-state'] as const;
-const TEAMS_KEY = ['desktop-onboarding-teams'] as const;
 const UPDATE_STATUS_KEY = ['desktop-workspace-update-status'] as const;
 const WORKSPACE_KEY = ['desktop-home-chat-workspace'] as const;
+
+/** Fast enough to show an approval soon. Each read asks the Apex server during setup. */
+const SETUP_REFRESH_MS = 5_000;
+const DOWNLOAD_REFRESH_MS = 2_000;
+/** After setup a read stays on this computer. It shows files that a team added. */
+const IDLE_REFRESH_MS = 30_000;
+
+/** Electron puts technical text before the message. Users only need the message. */
+async function withPlainError<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, ''));
+  }
+}
+
+function stateRefreshMs(state: DesktopOnboardingState | null | undefined): number | false {
+  // Without a state the screen shows an error with a "Try again" button.
+  if (!state) return false;
+  if (state.downloading) return DOWNLOAD_REFRESH_MS;
+  return state.step === 'complete' ? IDLE_REFRESH_MS : SETUP_REFRESH_MS;
+}
 
 export function useDesktopOnboardingState() {
   const bridge = getDesktopOnboardingBridge();
@@ -19,82 +40,62 @@ export function useDesktopOnboardingState() {
     queryKey: STATE_KEY,
     queryFn: async () => {
       if (!bridge?.getOnboardingState) return null;
-      return bridge.getOnboardingState();
+      return withPlainError(bridge.getOnboardingState());
     },
     enabled: Boolean(bridge?.getOnboardingState),
     staleTime: 30_000,
+    refetchInterval: (query) => stateRefreshMs(query.state.data),
   });
 }
 
-export function useDesktopOnboardingTeams(enabled: boolean) {
-  const bridge = getDesktopOnboardingBridge();
-  return useQuery<DesktopOrgTeam[]>({
-    queryKey: TEAMS_KEY,
-    queryFn: async () => {
-      if (!bridge?.listTeams) return [];
-      return bridge.listTeams();
-    },
-    enabled: Boolean(enabled && bridge?.listTeams),
-    staleTime: 60_000,
-  });
-}
-
-export function useDesktopCloneProgress(): DesktopCloneProgressEvent | null {
-  const [lastEvent, setLastEvent] = useState<DesktopCloneProgressEvent | null>(null);
+/** Last download event for each repository. */
+export function useDesktopCloneProgressByRepo(): Record<string, DesktopCloneProgressEvent> {
+  const queryClient = useQueryClient();
+  const [progress, setProgress] = useState<Record<string, DesktopCloneProgressEvent>>({});
 
   useEffect(() => {
     const bridge = getDesktopOnboardingBridge();
     if (!bridge?.subscribeCloneProgress) return undefined;
-    return bridge.subscribeCloneProgress(setLastEvent);
-  }, []);
+    return bridge.subscribeCloneProgress((event) => {
+      const { repoId } = event;
+      if (repoId) setProgress((previous) => ({ ...previous, [repoId]: event }));
+      if (event.type !== 'progress') {
+        void queryClient.invalidateQueries({ queryKey: STATE_KEY });
+      }
+    });
+  }, [queryClient]);
 
-  return lastEvent;
+  return progress;
 }
 
-function useOnboardingMutation(mutationFn: () => Promise<DesktopOnboardingState>) {
+function useOnboardingMutation<TInput = void>(
+  mutationFn: (input: TInput) => Promise<DesktopOnboardingState>,
+) {
   const queryClient = useQueryClient();
-  return useMutation<DesktopOnboardingState, Error, void>({
-    mutationFn,
-    onSuccess: (next) => {
-      queryClient.setQueryData(STATE_KEY, next);
-    },
-  });
-}
-
-export function useSignInDesktopOnboarding() {
-  const bridge = getDesktopOnboardingBridge();
-  return useOnboardingMutation(async () => {
-    if (!bridge?.signInDemo) throw new Error('Desktop sign-in is not available');
-    return bridge.signInDemo();
-  });
-}
-
-export function useSelectDesktopTeam() {
-  const queryClient = useQueryClient();
-  const bridge = getDesktopOnboardingBridge();
-  return useMutation<DesktopOnboardingState, Error, string>({
-    mutationFn: async (teamId) => {
-      if (!bridge?.selectTeam) throw new Error('Desktop team picker is not available');
-      return bridge.selectTeam(teamId);
-    },
-    onSuccess: (next) => {
-      queryClient.setQueryData(STATE_KEY, next);
-    },
-  });
-}
-
-export function useCloneDesktopRepos() {
-  const queryClient = useQueryClient();
-  const bridge = getDesktopOnboardingBridge();
-  return useMutation<DesktopOnboardingState, Error, void>({
-    mutationFn: async () => {
-      if (!bridge?.cloneSelectedRepos) throw new Error('Desktop save is not available');
-      return bridge.cloneSelectedRepos();
-    },
+  return useMutation<DesktopOnboardingState, Error, TInput>({
+    mutationFn: (input) => withPlainError(mutationFn(input)),
+    // A slower background read must not replace the newer result.
+    onMutate: () => queryClient.cancelQueries({ queryKey: STATE_KEY }),
     onSuccess: (next) => {
       queryClient.setQueryData(STATE_KEY, next);
       void queryClient.invalidateQueries({ queryKey: WORKSPACE_KEY });
     },
+  });
+}
+
+export function useJoinDesktopTeams() {
+  const bridge = getDesktopOnboardingBridge();
+  return useOnboardingMutation<string[]>(async (teamIds) => {
+    if (!bridge?.joinTeams) throw new Error('Update Apex Desktop to join a team');
+    return bridge.joinTeams(teamIds);
+  });
+}
+
+export function useCancelDesktopTeamRequest() {
+  const bridge = getDesktopOnboardingBridge();
+  return useOnboardingMutation<string>(async (teamId) => {
+    if (!bridge?.cancelTeamRequest) throw new Error('Update Apex Desktop to cancel a request');
+    return bridge.cancelTeamRequest(teamId);
   });
 }
 
@@ -112,7 +113,7 @@ export function usePickCloneParentDir() {
   return useMutation<string | null, Error, void>({
     mutationFn: async () => {
       if (!bridge?.pickCloneParentDir) throw new Error('Folder picker is not available');
-      return bridge.pickCloneParentDir();
+      return withPlainError(bridge.pickCloneParentDir());
     },
     onSuccess: (next) => {
       if (next) {
@@ -176,20 +177,13 @@ export function useUpdateDesktopWorkspaceNow() {
 }
 
 /**
- * Kicks the background clone in the main process. The mutation stays
+ * Starts the background clone in the main process. The mutation stays
  * pending until the clone ends. Progress arrives through clone events.
  */
 export function useStartBackgroundClone() {
-  const queryClient = useQueryClient();
   const bridge = getDesktopOnboardingBridge();
-  return useMutation<DesktopOnboardingState, Error, void>({
-    mutationFn: async () => {
-      if (!bridge?.startBackgroundClone) throw new Error('Desktop save is not available');
-      return bridge.startBackgroundClone();
-    },
-    onSuccess: (next) => {
-      queryClient.setQueryData(STATE_KEY, next);
-      void queryClient.invalidateQueries({ queryKey: WORKSPACE_KEY });
-    },
+  return useOnboardingMutation(async () => {
+    if (!bridge?.startBackgroundClone) throw new Error('Desktop save is not available');
+    return bridge.startBackgroundClone();
   });
 }

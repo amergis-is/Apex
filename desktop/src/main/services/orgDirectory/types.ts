@@ -1,9 +1,15 @@
-import type { DesktopUser, OrgProject, OrgRepo, OrgTeam } from '../../../shared/onboarding';
+import type { DesktopUser, OrgTeam } from '../../../shared/onboarding';
 
-/** Source of "which teams does this person belong to, and what repos do they have". */
+export interface OrgSnapshot {
+  user: DesktopUser;
+  /** Server-verified Super Admin status. */
+  isPlatformAdmin: boolean;
+  teams: OrgTeam[];
+}
+
+/** Source of the signed-in user, the teams, and the user's place in each team. */
 export interface OrgDirectory {
-  /** Teams where the user is a member. Each team belongs to one project. */
-  listMyTeams(user: DesktopUser): Promise<OrgTeam[]>;
-  listRepos(project: OrgProject): Promise<OrgRepo[]>;
-  close(): Promise<void>;
+  load(): Promise<OrgSnapshot>;
+  requestToJoin(teamIds: string[]): Promise<OrgSnapshot>;
+  cancelRequest(teamId: string): Promise<OrgSnapshot>;
 }

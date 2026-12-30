@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { CloneProgressEvent, OrgTeamBundle } from '../../shared/onboarding';
+import type { CloneProgressEvent } from '../../shared/onboarding';
+import { ApexApi } from './apexApi';
 import { ChatFileGate } from './chatFileGate';
 import {
   ForkedNodeAgentWorker,
@@ -8,18 +10,15 @@ import {
   type StreamFrameBroadcaster,
 } from './homeChat/localHomeChatService';
 import { LocalHomeChatStore } from './homeChat/localHomeChatStore';
-import { DemoIdentityProvider } from './identity/demoIdentityProvider';
-import { McpStdioClient } from './mcp/mcpStdioClient';
 import { BundledGitRepoCloner } from './onboarding/bundledGitRepoCloner';
 import { DemoRepoCloner } from './onboarding/demoRepoCloner';
-import { OnboardingService } from './onboarding/onboardingService';
+import { OnboardingService, type WorkspaceReadyEvent } from './onboarding/onboardingService';
 import { FileOnboardingStore } from './onboarding/onboardingStore';
-import { EnvPatAuthProvider, type RepoCloner } from './onboarding/repoCloner';
 import { GitRepoUpdater } from './onboarding/repoUpdater';
+import { writeTeamRules } from './onboarding/teamRules';
 import { WorkspaceUpdateService } from './onboarding/workspaceUpdateService';
-import { AdoMcpOrgDirectory } from './orgDirectory/adoMcpOrgDirectory';
+import { ApexOrgDirectory } from './orgDirectory/apexOrgDirectory';
 import { DemoOrgDirectory } from './orgDirectory/demoOrgDirectory';
-import type { OrgDirectory } from './orgDirectory/types';
 
 export interface DesktopServices {
   onboarding: OnboardingService;
@@ -32,60 +31,36 @@ export interface DesktopServicesOptions {
   userDataDir: string;
   appVersion: string;
   env: NodeJS.ProcessEnv;
+  /** Apex web origin for this channel. */
+  apexOrigin: string;
+  /** Session cookies of the signed-in web user. Empty when signed out. */
+  getCookieHeader: () => Promise<string>;
   broadcastHomeChatFrame?: StreamFrameBroadcaster;
   broadcastCloneProgress?: (event: CloneProgressEvent) => void;
   onOpenExternal?: (url: string) => void;
-  fetchDesktopTeamBundles?: () => Promise<OrgTeamBundle[] | null>;
-  /** Server-verified Super Admin check for the signed-in web user. */
-  isPlatformAdmin?: () => Promise<boolean>;
 }
 
-const ADO_ORG_PATTERN = /^[A-Za-z0-9._-]+$/;
-
-type OrgSource = 'demo' | 'ado-mcp';
-
-function getOrgSource(options: DesktopServicesOptions): OrgSource {
-  const source = options.env.APEX_DESKTOP_ORG_SOURCE ?? 'demo';
-  if (source === 'demo' || source === 'ado-mcp') return source;
-  throw new Error(`Unknown APEX_DESKTOP_ORG_SOURCE "${source}"`);
-}
+/** How often the app looks for approvals, new repositories, and changed rules. */
+const TEAM_SYNC_INTERVAL_MS = 10 * 60_000;
+const DEMO_PROGRESS_STEP_MS = 150;
 
 /**
- * APEX_DESKTOP_ORG_SOURCE=demo (default) uses fixture projects and repos.
- * APEX_DESKTOP_ORG_SOURCE=ado-mcp reads them from the Azure DevOps MCP server
- * for the org in APEX_DESKTOP_ADO_ORG.
+ * APEX_DESKTOP_ORG_SOURCE=apex (default) reads teams and files from the Apex server.
+ * APEX_DESKTOP_ORG_SOURCE=demo shows the full path with sample teams and folders.
  */
-export function createOrgDirectory(options: DesktopServicesOptions): OrgDirectory {
-  if (getOrgSource(options) === 'demo') return new DemoOrgDirectory();
-
-  const org = options.env.APEX_DESKTOP_ADO_ORG;
-  if (!org || !ADO_ORG_PATTERN.test(org)) {
-    throw new Error('APEX_DESKTOP_ADO_ORG must be set to a valid Azure DevOps organization name');
-  }
-  const client = new McpStdioClient({
-    command: 'npx',
-    args: ['-y', '@azure-devops/mcp', org],
-    clientVersion: options.appVersion,
-  });
-  return new AdoMcpOrgDirectory(client, {
-    adoOrg: org,
-    fetchBundles: options.fetchDesktopTeamBundles,
-  });
-}
-
-/**
- * Demo mode creates local folders only. Real mode clones with the bundled git
- * binary (dugite). The token comes from APEX_DESKTOP_ADO_PAT in Phase 1.
- */
-export function createRepoCloner(options: DesktopServicesOptions): RepoCloner {
-  if (getOrgSource(options) === 'demo') return new DemoRepoCloner();
-  return new BundledGitRepoCloner({
-    authProvider: new EnvPatAuthProvider(options.env),
-  });
+function isDemoMode(env: NodeJS.ProcessEnv): boolean {
+  const source = env.APEX_DESKTOP_ORG_SOURCE?.trim() || 'apex';
+  if (source === 'demo') return true;
+  if (source === 'apex') return false;
+  throw new Error(`Unknown APEX_DESKTOP_ORG_SOURCE "${source}". Use "apex" or "demo".`);
 }
 
 export function createDesktopServices(options: DesktopServicesOptions): DesktopServices {
-  const directory = createOrgDirectory(options);
+  const isDemo = isDemoMode(options.env);
+  const api = new ApexApi({
+    origin: options.apexOrigin,
+    getCookieHeader: options.getCookieHeader,
+  });
 
   const homeChatStore = new LocalHomeChatStore(
     path.join(options.userDataDir, 'home-chat-threads.json'),
@@ -107,41 +82,69 @@ export function createDesktopServices(options: DesktopServicesOptions): DesktopS
     worker,
     options.broadcastHomeChatFrame ?? (() => {}),
     chatFileGate,
+    // Demo teams do not exist on the server, so demo mode keeps this computer's access.
+    isDemo ? undefined : () => api.getChatToken(),
   );
 
-  const isDemo = getOrgSource(options) === 'demo';
   const updates = new WorkspaceUpdateService({
-    updater: new GitRepoUpdater({ authProvider: new EnvPatAuthProvider(options.env) }),
+    updater: new GitRepoUpdater({ authProvider: api }),
     gate: chatFileGate,
     getTargets: () => (isDemo ? [] : onboarding.listUpdateTargets()),
     log: (message) => console.log(`[apex-desktop] ${message}`),
   });
 
+  let workspaceWork: Promise<void> = Promise.resolve();
+  const applyWorkspace = (event: WorkspaceReadyEvent): void => {
+    // One at a time, so two checks never write the rule files together.
+    workspaceWork = workspaceWork
+      .then(async () => {
+        const rulesChanged = await writeTeamRules(event.workspaceDir, event.teams);
+        const current = await homeChat.getWorkspaceState();
+        if (event.downloaded && current.workspaceDir !== event.workspaceDir) {
+          await homeChat.setWorkspaceDir(event.workspaceDir);
+        }
+        if (rulesChanged) homeChat.reloadRules();
+      })
+      .catch((error: unknown) => {
+        console.log(`[apex-desktop] event=workspace-setup result=failed error=${String(error)}`);
+      });
+    if (event.downloaded) updates.updateNow();
+  };
+
+  const demoDirectory = isDemo ? new DemoOrgDirectory() : null;
+  // Demo data uses its own file and folder, so it never mixes with real files.
   const onboarding: OnboardingService = new OnboardingService({
-    identity: new DemoIdentityProvider(),
-    directory,
-    store: new FileOnboardingStore(path.join(options.userDataDir, 'onboarding.json')),
-    cloner: createRepoCloner(options),
-    defaultCloneParentDir: path.join(os.homedir(), 'ApexRepos'),
+    directory: demoDirectory ?? new ApexOrgDirectory(api),
+    store: new FileOnboardingStore(
+      path.join(options.userDataDir, isDemo ? 'onboarding-demo.json' : 'onboarding.json'),
+    ),
+    cloner: isDemo
+      ? new DemoRepoCloner(DEMO_PROGRESS_STEP_MS)
+      : new BundledGitRepoCloner({ authProvider: api }),
+    defaultCloneParentDir: path.join(os.homedir(), isDemo ? 'ApexReposDemo' : 'ApexRepos'),
     onCloneProgress: options.broadcastCloneProgress,
-    onWorkspaceReady: (workspaceDir) => {
-      void homeChat.setWorkspaceDir(workspaceDir).catch(() => {});
-      updates.updateNow();
+    onWorkspaceReady: applyWorkspace,
+    onWorkspaceCleared: () => {
+      updates.reset();
+      // No user means a full reset. A folder change keeps the user and the teams.
+      if (!onboarding.getState().user) demoDirectory?.reset();
     },
-    onWorkspaceCleared: () => updates.reset(),
-    isPlatformAdmin: options.isPlatformAdmin,
   });
+
+  const teamSyncTimer = setInterval(() => {
+    void onboarding.syncTeams().catch(() => {});
+  }, TEAM_SYNC_INTERVAL_MS);
+  teamSyncTimer.unref();
 
   // A finished onboarding from an earlier launch points the agent at the
   // project folder, so chats run in the cloned repos with no extra setup.
-  const bootState = onboarding.getState();
-  if (bootState.step === 'complete' && bootState.clones.length > 0) {
-    const projectDir = path.dirname(bootState.clones[0].localPath);
+  const savedWorkspaceDir = onboarding.getWorkspaceDir();
+  if (savedWorkspaceDir && fs.existsSync(savedWorkspaceDir)) {
     void (async () => {
       try {
         const workspace = await homeChat.getWorkspaceState();
-        if (workspace.workspaceDir !== projectDir) {
-          await homeChat.setWorkspaceDir(projectDir);
+        if (workspace.workspaceDir !== savedWorkspaceDir) {
+          await homeChat.setWorkspaceDir(savedWorkspaceDir);
         }
       } catch {
         // Scratch workspace stays. The user can pick a folder in the agent bar.
@@ -154,9 +157,9 @@ export function createDesktopServices(options: DesktopServicesOptions): DesktopS
     homeChat,
     updates,
     close: async () => {
+      clearInterval(teamSyncTimer);
       onboarding.close();
       await Promise.all([
-        directory.close().catch(() => {}),
         homeChat.close().catch(() => {}),
         updates.close().catch(() => {}),
       ]);

@@ -887,7 +887,9 @@ function App() {
     const desktopActiveThread =
       activeThread && activeThread.id === activeThreadId ? activeThread : null;
     return (
-      <DesktopOnboardingGate isSuperAdmin={isSuperAdmin}>
+      <DesktopOnboardingGate
+        onStartChat={(initialMessage) => void handleStartPanelChat({ initialMessage })}
+      >
       <ErrorBoundary FallbackComponent={ViewErrorFallback}>
         <NotificationWrapper can={can}>
           <div className="app">

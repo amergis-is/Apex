@@ -200,5 +200,5 @@ export interface DesktopWorkspaceState {
 
 export interface DesktopCursorAuthStatus {
   authenticated: boolean;
-  source: 'api-key' | 'cursor-login' | 'none';
+  source: 'apex' | 'api-key' | 'cursor-login' | 'none';
 }

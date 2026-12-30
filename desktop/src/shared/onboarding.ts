@@ -8,43 +8,33 @@ export interface DesktopUser {
   authMode: DesktopAuthMode;
 }
 
-export interface OrgProject {
-  id: string;
-  name: string;
-  description?: string;
-}
-
-/** A team the user belongs to. Picking a team picks its project and repos. */
-export interface OrgTeam {
-  id: string;
-  name: string;
-  projectId: string;
-  projectName: string;
-  description?: string;
-}
-
-/**
- * A team bundle the Super Admin configured in Apex (Platform Admin ->
- * Desktop Teams). Bundles narrow which ADO teams and repositories the
- * wizard shows. Fetched from GET /api/platform-admin/desktop-teams/mine.
- */
-export interface OrgTeamBundle {
-  id: string;
-  displayName: string;
-  adoOrg: string;
-  adoProject: string;
-  repositories: string[];
-}
-
 export interface OrgRepo {
   id: string;
   name: string;
-  projectId: string;
+  projectName: string;
   defaultBranch?: string;
   remoteUrl?: string;
 }
 
-export type OnboardingStep = 'sign-in' | 'select-team' | 'clone' | 'complete';
+/** The user's place in a team. `none` means the user has not asked to join. */
+export type TeamJoinStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+/** A team that a Super Admin set up in Apex (Platform Admin -> Desktop Teams). */
+export interface OrgTeam {
+  id: string;
+  name: string;
+  status: TeamJoinStatus;
+  /** Shown in the optional details list, also before approval. */
+  repositoryNames: string[];
+  /** Empty until the user is approved. */
+  repos: OrgRepo[];
+  /** Plain-language text that says who the team is for. Can be empty. */
+  description: string;
+  /** Markdown rules for the local agent. Empty until the user is approved. */
+  rules: string;
+}
+
+export type OnboardingStep = 'sign-in' | 'select-team' | 'waiting' | 'clone' | 'complete';
 
 export type RepoCloneStatus = 'cloned' | 'existing' | 'demo';
 
@@ -57,17 +47,23 @@ export interface RepoCloneRecord {
 export interface OnboardingState {
   step: OnboardingStep;
   user: DesktopUser | null;
-  team: OrgTeam | null;
+  /** Every enabled team, with the user's status in each one. */
+  teams: OrgTeam[];
+  /** Repositories of the approved teams, without duplicates. */
   repos: OrgRepo[];
   clones: RepoCloneRecord[];
   /** Effective parent folder. Clones live in `<cloneParentDir>/<project>/<repo>`. */
   cloneParentDir: string;
+  /** True while files download, also after the first setup. */
+  downloading: boolean;
   /**
    * True when a platform admin signed in and chose to skip workspace setup.
    * Step reads `complete` so the app opens with no setup. The admin can
    * start workspace setup later from the Workspace panel.
    */
   skippedForAdmin: boolean;
+  /** True after the user pressed Stop, until a download starts again. */
+  downloadStopped?: boolean;
   /** True when the signed-in web user is a platform (Super) admin. */
   isPlatformAdmin: boolean;
 }
@@ -103,6 +99,8 @@ export interface CloneProgressEvent {
   repoId?: string;
   repoName?: string;
   percent?: number;
+  /** What the download does now, for example the size and speed. */
+  detail?: string;
   localPath?: string;
   status?: RepoCloneStatus;
   error?: string;

@@ -13,7 +13,6 @@ import type {
 import type {
   CloneProgressEvent,
   OnboardingState,
-  OrgTeam,
   WorkspaceUpdateStatus,
 } from './onboarding';
 
@@ -29,9 +28,8 @@ export const IPC_CHANNELS = {
   getInfo: 'desktop:getInfo',
   retryLoad: 'desktop:retryLoad',
   getOnboardingState: 'onboarding:getState',
-  signInDemo: 'onboarding:signInDemo',
-  listTeams: 'onboarding:listTeams',
-  selectTeam: 'onboarding:selectTeam',
+  joinTeams: 'onboarding:joinTeams',
+  cancelTeamRequest: 'onboarding:cancelTeamRequest',
   cloneSelectedRepos: 'onboarding:cloneRepos',
   cancelClone: 'onboarding:cancelClone',
   pickCloneParentDir: 'onboarding:pickParentDir',
@@ -68,9 +66,8 @@ export type IpcChannelMap = {
     response: void;
   };
   [IPC_CHANNELS.getOnboardingState]: { request: void; response: OnboardingState };
-  [IPC_CHANNELS.signInDemo]: { request: void; response: OnboardingState };
-  [IPC_CHANNELS.listTeams]: { request: void; response: OrgTeam[] };
-  [IPC_CHANNELS.selectTeam]: { request: string; response: OnboardingState };
+  [IPC_CHANNELS.joinTeams]: { request: string[]; response: OnboardingState };
+  [IPC_CHANNELS.cancelTeamRequest]: { request: string; response: OnboardingState };
   [IPC_CHANNELS.cloneSelectedRepos]: { request: void; response: OnboardingState };
   [IPC_CHANNELS.cancelClone]: { request: void; response: OnboardingState };
   [IPC_CHANNELS.pickCloneParentDir]: { request: void; response: string | null };
@@ -138,9 +135,8 @@ export interface ApexDesktopBridge {
   getInfo: () => Promise<DesktopInfo>;
   retryLoad: () => Promise<void>;
   getOnboardingState: () => Promise<OnboardingState>;
-  signInDemo: () => Promise<OnboardingState>;
-  listTeams: () => Promise<OrgTeam[]>;
-  selectTeam: (teamId: string) => Promise<OnboardingState>;
+  joinTeams: (teamIds: string[]) => Promise<OnboardingState>;
+  cancelTeamRequest: (teamId: string) => Promise<OnboardingState>;
   cloneSelectedRepos: () => Promise<OnboardingState>;
   cancelClone: () => Promise<OnboardingState>;
   pickCloneParentDir: () => Promise<string | null>;
@@ -185,9 +181,8 @@ export const BRIDGE_METHOD_NAMES = [
   'getInfo',
   'retryLoad',
   'getOnboardingState',
-  'signInDemo',
-  'listTeams',
-  'selectTeam',
+  'joinTeams',
+  'cancelTeamRequest',
   'cloneSelectedRepos',
   'cancelClone',
   'pickCloneParentDir',

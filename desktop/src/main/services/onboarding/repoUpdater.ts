@@ -4,7 +4,6 @@ import {
   defaultGitSpawnRunner,
   plainGitDetail,
   readGitAuth,
-  type GitAuth,
   type GitRunResult,
   type GitSpawnRunner,
 } from './gitRunner';
@@ -12,6 +11,7 @@ import {
   checkTargetDir,
   normalizeRemoteUrl,
   throwIfAborted,
+  type GitAuth,
   type RepoCloneAuthProvider,
 } from './repoCloner';
 
@@ -84,7 +84,11 @@ interface RepoContext {
   target: RepoUpdateTarget;
   auth: GitAuth;
   /** Runs git and returns the result, also for a non-zero exit code. */
-  run: (args: string[], signal?: AbortSignal) => Promise<GitRunResult>;
+  run: (
+    args: string[],
+    signal?: AbortSignal,
+    extraEnv?: Record<string, string>,
+  ) => Promise<GitRunResult>;
   /** Runs git and returns stdout. Throws for a non-zero exit code. */
   read: (args: string[]) => Promise<string>;
 }
@@ -184,10 +188,12 @@ export class GitRepoUpdater implements RepoUpdater {
       GIT_ASKPASS: '',
       // `git status` must not take the index lock from the user's own git commands.
       GIT_OPTIONAL_LOCKS: '0',
+      // Apex forwards no Git LFS files, so LFS must not try to download them.
+      GIT_LFS_SKIP_SMUDGE: '1',
       GIT_CEILING_DIRECTORIES: path.dirname(target.localPath),
     };
-    const run = (args: string[], runSignal = signal): Promise<GitRunResult> =>
-      this.runGit(args, target.localPath, env, runSignal, () => {});
+    const run: RepoContext['run'] = (args, runSignal = signal, extraEnv = {}) =>
+      this.runGit(args, target.localPath, { ...env, ...extraEnv }, runSignal, () => {});
     const read = async (args: string[]): Promise<string> => {
       const result = await run(args);
       throwIfAborted(signal);
@@ -214,7 +220,6 @@ export class GitRepoUpdater implements RepoUpdater {
       (await ctx.read(['rev-parse', '--is-shallow-repository'])).trim() === 'true';
     const result = await ctx.run(
       [
-        ...ctx.auth.args,
         '-c',
         'http.lowSpeedLimit=1000',
         '-c',
@@ -233,6 +238,7 @@ export class GitRepoUpdater implements RepoUpdater {
         `+refs/heads/${branch}:${INCOMING_REF}`,
       ],
       AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]),
+      ctx.auth.env,
     );
     if (result.exitCode === 0) return null;
     return {
@@ -351,8 +357,7 @@ export class GitRepoUpdater implements RepoUpdater {
     }
 
     await ctx.read(['update-ref', MOVING_REF, commit]);
-    // Auth is here for Git LFS, which downloads file contents during this step.
-    const result = await ctx.run([...ctx.auth.args, 'reset', '--quiet', '--keep', commit]);
+    const result = await ctx.run(['reset', '--quiet', '--keep', commit]);
     if (result.exitCode === 0) {
       await this.recordServerCommit(ctx, branch, commit);
       await ctx.read(['update-ref', '-d', MOVING_REF]);

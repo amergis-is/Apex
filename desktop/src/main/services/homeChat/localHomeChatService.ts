@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/homeChat';
 import { ChatFileGate } from '../chatFileGate';
 import type {
+  ChatCredential,
   WorkerInboundMessage,
   WorkerOutboundMessage,
 } from './agentWorkerProtocol';
@@ -188,6 +189,8 @@ export class LocalHomeChatService {
     private readonly worker: AgentWorkerTransport,
     private readonly broadcastFrame: StreamFrameBroadcaster,
     private readonly fileGate: ChatFileGate = new ChatFileGate(),
+    /** Gets the Apex token. Null or absent means this computer's own Cursor access. */
+    private readonly chatToken?: () => Promise<string | null>,
   ) {
     this.unsubscribeWorker = this.worker.onMessage((msg) => {
       void this.handleWorkerMessage(msg);
@@ -217,14 +220,34 @@ export class LocalHomeChatService {
    */
   async prewarm(): Promise<void> {
     const state = await this.store.getWorkspaceState();
+    const credential = await this.chatCredential();
+    if (credential?.error) return;
     this.worker.send({
       type: 'prewarm',
       workspaceDir: state.workspaceDir,
       model: PREWARM_MODEL,
+      credential,
     });
   }
 
+  private async chatCredential(): Promise<ChatCredential | undefined> {
+    if (!this.chatToken) return undefined;
+    try {
+      const apiKey = await this.chatToken();
+      return apiKey ? { apiKey } : undefined;
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : 'Apex could not start your chat.' };
+    }
+  }
+
+  /** Tells running agents to read the team rules again before their next turn. */
+  reloadRules(): void {
+    this.worker.send({ type: 'reload-rules' });
+  }
+
   async getCursorAuthStatus(): Promise<DesktopCursorAuthStatus> {
+    const credential = await this.chatCredential();
+    if (credential) return { authenticated: !credential.error, source: 'apex' };
     const requestId = randomUUID();
     const res = await this.requestWorker(requestId, {
       type: 'check-auth',
@@ -458,6 +481,7 @@ export class LocalHomeChatService {
           workspaceDir: updated.workspaceDir,
           resumeAgentId: updated.cursorAgentId ?? null,
           attachments: body.attachments,
+          credential: await this.chatCredential(),
         });
         return receipt;
       }
@@ -575,6 +599,7 @@ export class LocalHomeChatService {
           model: updated.kickoff.model || 'composer-2.5',
           workspaceDir: updated.workspaceDir,
           resumeAgentId: updated.cursorAgentId ?? null,
+          credential: await this.chatCredential(),
         });
         return receipt;
       }
@@ -620,6 +645,7 @@ export class LocalHomeChatService {
           workspaceDir: updated.workspaceDir,
           resumeAgentId: updated.cursorAgentId ?? null,
           attachments: failed.attachments,
+          credential: await this.chatCredential(),
         });
         return receipt;
       }

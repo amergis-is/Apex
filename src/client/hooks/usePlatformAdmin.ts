@@ -42,6 +42,8 @@ import type {
   DesktopTeamBundle,
   DesktopTeamBundleInput,
   DesktopTeamBundlesResponse,
+  DesktopTeamMember,
+  DesktopTeamMembersResponse,
 } from '../../shared/types/desktopTeams';
 
 export const platformAdminQueryKeys = {
@@ -61,6 +63,7 @@ export const platformAdminQueryKeys = {
   buildAllowlistRepositories: (project: string | null) =>
     ['platform-admin', 'build-allowlist', 'repositories', project] as const,
   desktopTeamBundles: ['platform-admin', 'desktop-teams'] as const,
+  desktopTeamMembers: ['platform-admin', 'desktop-team-members'] as const,
 };
 
 export const projectAccessRequestQueryKeys = {
@@ -491,6 +494,46 @@ export function useDeleteDesktopTeamBundle() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamBundles });
     },
+  });
+}
+
+export function useDesktopTeamMembers() {
+  return useQuery<DesktopTeamMember[]>({
+    queryKey: platformAdminQueryKeys.desktopTeamMembers,
+    queryFn: async () => {
+      const data = await platformAdminFetch<DesktopTeamMembersResponse>(
+        '/api/platform-admin/desktop-teams/members',
+      );
+      return data.members;
+    },
+    refetchInterval: 30_000,
+  });
+}
+
+export function useReviewDesktopTeamRequest() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { id: string; decision: 'approve' | 'reject' }>({
+    mutationFn: ({ id, decision }) =>
+      platformAdminFetch<void>(
+        `/api/platform-admin/desktop-teams/members/${encodeURIComponent(id)}/${decision}`,
+        { method: 'POST' },
+      ),
+    // Also after an error: another admin may have answered the request first.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamMembers }),
+  });
+}
+
+export function useRemoveDesktopTeamMember() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { id: string }>({
+    mutationFn: ({ id }) =>
+      platformAdminFetch<void>(
+        `/api/platform-admin/desktop-teams/members/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: platformAdminQueryKeys.desktopTeamMembers }),
   });
 }
 

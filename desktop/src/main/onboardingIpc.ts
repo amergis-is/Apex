@@ -23,11 +23,19 @@ export function registerOnboardingHandlers(
   };
 
   handle(IPC_CHANNELS.getOnboardingState, async () => onboarding.ensureStarted());
-  handle(IPC_CHANNELS.signInDemo, () => onboarding.signIn());
-  handle(IPC_CHANNELS.listTeams, () => onboarding.listTeams());
-  handle(IPC_CHANNELS.selectTeam, (teamId) => {
+  handle(IPC_CHANNELS.joinTeams, (teamIds) => {
+    if (
+      !Array.isArray(teamIds) ||
+      teamIds.length === 0 ||
+      !teamIds.every((id): id is string => typeof id === 'string' && id.length > 0)
+    ) {
+      throw new Error('Select at least one team');
+    }
+    return onboarding.joinTeams(teamIds);
+  });
+  handle(IPC_CHANNELS.cancelTeamRequest, (teamId) => {
     if (typeof teamId !== 'string' || !teamId) throw new Error('teamId is required');
-    return onboarding.selectTeam(teamId);
+    return onboarding.cancelTeamRequest(teamId);
   });
   handle(IPC_CHANNELS.cloneSelectedRepos, () => onboarding.cloneSelectedRepos());
   handle(IPC_CHANNELS.cancelClone, () => onboarding.cancelClone());
@@ -46,10 +54,17 @@ export function registerOnboardingHandlers(
     onboarding.setCloneParentDir(result.filePaths[0]);
     return onboarding.getState().cloneParentDir;
   });
-  handle(IPC_CHANNELS.resetOnboarding, () => onboarding.reset());
+  handle(IPC_CHANNELS.resetOnboarding, () => {
+    onboarding.reset();
+    return onboarding.ensureStarted();
+  });
   handle(IPC_CHANNELS.startBackgroundClone, () => onboarding.startBackgroundClone());
   handle(IPC_CHANNELS.startWorkspaceSetup, () => onboarding.startWorkspaceSetup());
   handle(IPC_CHANNELS.skipForAdmin, () => onboarding.skipForAdmin());
   handle(IPC_CHANNELS.getWorkspaceUpdateStatus, () => updates.getStatus());
-  handle(IPC_CHANNELS.updateWorkspaceNow, () => updates.updateNow());
+  handle(IPC_CHANNELS.updateWorkspaceNow, () => {
+    // Also looks for repositories that a team added. A failure waits for the next check.
+    void onboarding.syncTeams().catch(() => {});
+    return updates.updateNow();
+  });
 }

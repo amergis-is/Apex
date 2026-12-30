@@ -139,6 +139,29 @@ describe('LocalHomeChatService', () => {
     expect(list[0].title).toBe('Hello local agent');
   });
 
+  it('sends the Apex token with a turn, or the reason there is none', async () => {
+    const chatToken = jest.fn<Promise<string | null>, []>(async () => 'short-token');
+    const withToken = new LocalHomeChatService(store, worker, () => {}, gate, chatToken);
+    const send = async () => {
+      const { threadId } = await withToken.startThread({ kickoff: { project: 'Apex', repo: 'Apex' } });
+      await withToken.handleCommand(threadId, {
+        commandId: '22222222-2222-4222-8222-222222222222',
+        kind: 'send',
+        text: 'Hello',
+      });
+      return worker.sent[worker.sent.length - 1];
+    };
+
+    expect(await send()).toMatchObject({ credential: { apiKey: 'short-token' } });
+    await expect(withToken.getCursorAuthStatus()).resolves.toEqual({
+      authenticated: true,
+      source: 'apex',
+    });
+
+    chatToken.mockRejectedValue(new Error('Join a team to use the chat.'));
+    expect(await send()).toMatchObject({ credential: { error: 'Join a team to use the chat.' } });
+  });
+
   it('keeps project file updates and chat turns apart', async () => {
     const { threadId } = await service.startThread({
       kickoff: { project: 'Apex', repo: 'Apex' },
@@ -206,5 +229,25 @@ describe('LocalHomeChatService', () => {
 
     await service.deleteThread(threadId);
     expect(await service.getThread(threadId)).toBeNull();
+  });
+});
+
+describe('LocalHomeChatStore workspace folder', () => {
+  it('falls back to the scratch folder after the saved folder is deleted', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'apex-desktop-workspace-'));
+    try {
+      const store = new LocalHomeChatStore(path.join(dir, 'threads.json'), path.join(dir, 'scratch'));
+      const picked = path.join(dir, 'picked');
+      await fs.mkdir(picked);
+      expect(await store.setWorkspaceDir(picked)).toEqual({
+        workspaceDir: picked,
+        isDefaultScratch: false,
+      });
+
+      await fs.rm(picked, { recursive: true });
+      expect((await store.getWorkspaceState()).isDefaultScratch).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

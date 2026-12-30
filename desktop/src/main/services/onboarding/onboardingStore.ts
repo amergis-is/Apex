@@ -1,22 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  DesktopUser,
-  OrgProject,
-  OrgRepo,
-  OrgTeam,
-  RepoCloneRecord,
-} from '../../../shared/onboarding';
+import type { DesktopUser, OrgTeam, RepoCloneRecord } from '../../../shared/onboarding';
 
 export interface PersistedOnboarding {
   user: DesktopUser | null;
-  team: OrgTeam | null;
-  repos: OrgRepo[];
+  /** Teams from the last answer of the server. Used when the server is not available. */
+  teams: OrgTeam[];
   clones: RepoCloneRecord[];
   /** User-picked parent folder. Null means use the default (`~/ApexRepos`). */
   cloneParentDir: string | null;
   /** Platform admin signed in. Workspace setup stays skipped until cleared. */
   skippedForAdmin: boolean;
+  /** The first setup finished. Later repositories download without the setup screen. */
+  setupDone: boolean;
+  /** The user pressed Stop. Downloads wait until the user starts one again. */
+  downloadStopped: boolean;
 }
 
 export interface OnboardingStore {
@@ -26,11 +24,12 @@ export interface OnboardingStore {
 
 export const EMPTY_ONBOARDING: PersistedOnboarding = {
   user: null,
-  team: null,
-  repos: [],
+  teams: [],
   clones: [],
   cloneParentDir: null,
   skippedForAdmin: false,
+  setupDone: false,
+  downloadStopped: false,
 };
 
 export class MemoryOnboardingStore implements OnboardingStore {
@@ -43,25 +42,33 @@ export class MemoryOnboardingStore implements OnboardingStore {
   }
 }
 
-/** Remembers the user's choices so the app does not ask again on the next launch. */
+/** Remembers the setup so the app does not ask again on the next launch. */
 export class FileOnboardingStore implements OnboardingStore {
   constructor(private readonly filePath: string) {}
 
   load(): PersistedOnboarding {
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedOnboarding> & {
-        project?: OrgProject | null;
-      };
+      const parsed = JSON.parse(
+        fs.readFileSync(this.filePath, 'utf8'),
+      ) as Partial<PersistedOnboarding>;
+      const cloneParentDir =
+        typeof parsed.cloneParentDir === 'string' && parsed.cloneParentDir.trim()
+          ? parsed.cloneParentDir
+          : null;
+      const skippedForAdmin = parsed.skippedForAdmin === true;
+      // Files from before join requests have no `teams`. Those users ask to join
+      // once, and the cloner then finds their existing folders again.
+      if (!Array.isArray(parsed.teams)) {
+        return { ...EMPTY_ONBOARDING, cloneParentDir, skippedForAdmin };
+      }
       return {
         user: parsed.user ?? null,
-        team: parsed.team ?? legacyTeamFromProject(parsed.project),
-        repos: Array.isArray(parsed.repos) ? parsed.repos : [],
+        teams: parsed.teams,
         clones: Array.isArray(parsed.clones) ? parsed.clones : [],
-        cloneParentDir:
-          typeof parsed.cloneParentDir === 'string' && parsed.cloneParentDir.trim()
-            ? parsed.cloneParentDir
-            : null,
-        skippedForAdmin: parsed.skippedForAdmin === true,
+        cloneParentDir,
+        skippedForAdmin,
+        setupDone: parsed.setupDone === true,
+        downloadStopped: parsed.downloadStopped === true,
       };
     } catch {
       return { ...EMPTY_ONBOARDING }; // Missing or corrupt file: start onboarding again.
@@ -72,16 +79,4 @@ export class FileOnboardingStore implements OnboardingStore {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(value, null, 2), 'utf8');
   }
-}
-
-/** Old saved files held a project. Treat that project as the picked team. */
-function legacyTeamFromProject(project: OrgProject | null | undefined): OrgTeam | null {
-  if (!project) return null;
-  return {
-    id: `legacy-${project.id}`,
-    name: project.name,
-    projectId: project.id,
-    projectName: project.name,
-    description: project.description,
-  };
 }

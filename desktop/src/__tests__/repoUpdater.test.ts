@@ -274,18 +274,24 @@ describe('GitRepoUpdater', () => {
     const runGit: GitSpawnRunner = async (args, cwd, env, signal, onStderrChunk) => {
       expect(env.GIT_TERMINAL_PROMPT).toBe('0');
       if (args.includes('fetch')) {
-        expect(args).toContain('http.extraHeader=Authorization: Basic dGVzdA==');
+        expect(args.join(' ')).not.toContain('dGVzdA');
+        expect(env.GIT_CONFIG_VALUE_0).toBe('Cookie: dGVzdA==');
         return {
           exitCode: 128,
           stdout: '',
-          stderr: 'fatal: Authentication failed. Authorization: Basic dGVzdA==',
+          stderr: 'fatal: unable to access the server. Authorization: Basic dGVzdA==',
         };
       }
       return defaultGitSpawnRunner(args, cwd, env, signal, onStderrChunk);
     };
 
     const outcome = await new GitRepoUpdater({
-      authProvider: { getAuthHeader: async () => 'Basic dGVzdA==' },
+      authProvider: {
+        getGitAuth: async () => ({
+          env: { GIT_CONFIG_VALUE_0: 'Cookie: dGVzdA==' },
+          secrets: ['dGVzdA=='],
+        }),
+      },
       runGit,
     }).updateRepo({
       target: fixture.target,

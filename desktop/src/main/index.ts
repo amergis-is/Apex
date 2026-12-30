@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import { IPC_CHANNELS } from '../shared/bridge';
-import type { OrgTeamBundle } from '../shared/onboarding';
 import { getChannelConfig } from './channel';
 import { HomeChatStreamSubscribers, registerHomeChatHandlers } from './homeChatIpc';
 import { registerIpcHandlers } from './ipc';
@@ -53,51 +52,18 @@ if (!gotSingleInstanceLock) {
 
     const streamSubscribers = new HomeChatStreamSubscribers();
 
-    // One cached read of the signed-in user's bundles and Super Admin
-    // status. Failures (not signed in yet, server down) are not cached, so
-    // the next read retries after the web sign-in finishes.
-    let minePromise: Promise<{ bundles: OrgTeamBundle[]; isSuperAdmin: boolean } | null> | null =
-      null;
-    const fetchMine = (): Promise<{ bundles: OrgTeamBundle[]; isSuperAdmin: boolean } | null> => {
-      minePromise ??= (async () => {
-        try {
-          const cookies = await session
-            .fromPartition(config.partition)
-            .cookies.get({ url: config.origin });
-          const cookieHeader = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
-          if (!cookieHeader) {
-            minePromise = null;
-            return null;
-          }
-          const response = await fetch(`${config.origin}/api/platform-admin/desktop-teams/mine`, {
-            headers: { Cookie: cookieHeader },
-          });
-          if (!response.ok) {
-            minePromise = null;
-            return null;
-          }
-          const body: unknown = await response.json();
-          if (typeof body !== 'object' || body === null || !('bundles' in body)) {
-            minePromise = null;
-            return null;
-          }
-          const parsed = body as { bundles: unknown; isSuperAdmin?: unknown };
-          return {
-            bundles: Array.isArray(parsed.bundles) ? (parsed.bundles as OrgTeamBundle[]) : [],
-            isSuperAdmin: parsed.isSuperAdmin === true,
-          };
-        } catch {
-          minePromise = null;
-          return null;
-        }
-      })();
-      return minePromise;
-    };
-
     desktopServices = createDesktopServices({
       userDataDir: app.getPath('userData'),
       appVersion: app.getVersion(),
       env: process.env,
+      apexOrigin: config.origin,
+      // Session cookies of the signed-in web user in this window's partition.
+      getCookieHeader: async () => {
+        const cookies = await session
+          .fromPartition(config.partition)
+          .cookies.get({ url: config.origin });
+        return cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ');
+      },
       broadcastHomeChatFrame: (threadId, frame) => {
         streamSubscribers.broadcast(threadId, frame);
       },
@@ -111,13 +77,6 @@ if (!gotSingleInstanceLock) {
           void shell.openExternal(url);
         }
       },
-      fetchDesktopTeamBundles: async () => {
-        // Enabled bundles from Apex, authenticated with the signed-in web
-        // session cookies of this partition. Null means "no bundles": the
-        // directory then shows every ADO team and repository.
-        return (await fetchMine())?.bundles ?? null;
-      },
-      isPlatformAdmin: async () => (await fetchMine())?.isSuperAdmin ?? false,
     });
     registerOnboardingHandlers(
       ipcMain,

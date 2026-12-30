@@ -19,7 +19,8 @@ import {
   removeDevEnvAllowlistEntry,
 } from '../services/devEnvAllowlistService';
 import * as desktopTeamBundleService from '../services/desktopTeamBundleService';
-import { isSuperAdminRequest } from '../utils/superAdmin';
+import * as desktopTeamMembershipService from '../services/desktopTeamMembershipService';
+import desktopTeamsRouter from './desktopTeams';
 import type { DesktopTeamBundleInput } from '../../shared/types/desktopTeams';
 import * as buildAccessService from '../services/buildAccessService';
 import type { BuildAllowlistRepositoriesResponse, BuildAllowlistResponse } from '../../shared/types/buildAccess';
@@ -199,18 +200,10 @@ function mapWalkthroughAiError(err: unknown, res: Response): boolean {
   }
 }
 
-// ── Desktop Teams (user read) ─────────────────────────────────────────────────
-// Signed-in desktop users read enabled bundles at sign-in. This route must
-// stay ABOVE router.use(requireSuperAdmin): the mount in index.ts already
-// requires an authenticated session, and any signed-in user may read bundles.
-router.get('/desktop-teams/mine', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const bundles = await desktopTeamBundleService.listEnabledDesktopTeamBundles();
-    res.json({ bundles, isSuperAdmin: isSuperAdminRequest(req) });
-  } catch {
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
+// ── Desktop Teams (signed-in users) ───────────────────────────────────────────
+// Must stay ABOVE router.use(requireSuperAdmin): any signed-in desktop user can
+// list teams, ask to join, and download an approved team's files.
+router.use('/desktop-teams', desktopTeamsRouter);
 
 router.use(requireSuperAdmin);
 router.use('/observability', observabilityQueryRouter);
@@ -690,6 +683,41 @@ router.patch('/desktop-teams/:id', async (req: Request, res: Response): Promise<
 router.delete('/desktop-teams/:id', async (req: Request, res: Response): Promise<void> => {
   try {
     await desktopTeamBundleService.deleteDesktopTeamBundle(req.params.id);
+    res.status(204).send();
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.get('/desktop-teams/members', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    res.json({ members: await desktopTeamMembershipService.listDesktopTeamMembers() });
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.post('/desktop-teams/members/:id/approve', async (req: Request, res: Response): Promise<void> => {
+  try {
+    await desktopTeamMembershipService.reviewJoinRequest(req.params.id, 'approved', getActingUserId(req));
+    res.status(204).send();
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.post('/desktop-teams/members/:id/reject', async (req: Request, res: Response): Promise<void> => {
+  try {
+    await desktopTeamMembershipService.reviewJoinRequest(req.params.id, 'rejected', getActingUserId(req));
+    res.status(204).send();
+  } catch (err) {
+    sendDesktopTeamBundleError(res, err);
+  }
+});
+
+router.delete('/desktop-teams/members/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    await desktopTeamMembershipService.removeDesktopTeamMember(req.params.id);
     res.status(204).send();
   } catch (err) {
     sendDesktopTeamBundleError(res, err);

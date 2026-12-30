@@ -140,6 +140,11 @@ export interface AgentHarnessPanelProps {
   emptyState?: React.ReactNode;
   /** Optional fallback progress label when turn is running without progressLabel. */
   fallbackProgressLabel?: string;
+  /**
+   * Keeps the progress box on screen for the whole turn, also while the agent
+   * writes, and keeps the agent's last line visible while it runs more steps.
+   */
+  followProgress?: boolean;
   /** Optional extra className on root. */
   className?: string;
   /** Optional choice click handler forwarded to AgentMessage. */
@@ -185,6 +190,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   locked = false,
   emptyState,
   fallbackProgressLabel,
+  followProgress = false,
   className,
   onChoiceSelect,
   messageClassName,
@@ -196,6 +202,7 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   const [internalDraft, setInternalDraft] = useState('');
   const [steerPending, setSteerPending] = useState(false);
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
+  const [narration, setNarration] = useState('');
   const awaitingSteerReceiptRef = useRef(false);
   const receiptBeforeSteerRef = useRef<HarnessReceiptView | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
@@ -227,6 +234,10 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
   const isSummarizeSupported = Boolean(
     session.isSummarizeSupported ?? (typeof session.summarize === 'function' || typeof onSummarize === 'function'),
   );
+
+  // A new step clears the streamed text. This keeps the last line until the turn ends.
+  const nextNarration = followProgress && isWorking ? streamingText.trim() || narration : '';
+  if (nextNarration !== narration) setNarration(nextNarration);
 
   const clearDraft = useCallback(() => {
     if (!isControlledDraft) {
@@ -421,7 +432,11 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         (entry.kind === 'tool-group' && entry.tools?.some((tool) => tool.status === 'running')),
     );
 
-  const showLiveWorkBox = (isWorking || Boolean(session.isRetrying)) && (!streamingText || hasRunningTool);
+  const showLiveWorkBox =
+    (isWorking || Boolean(session.isRetrying)) &&
+    (followProgress || !streamingText || hasRunningTool);
+  const isWriting =
+    followProgress && Boolean(streamingText) && !hasRunningTool && !session.isRetrying;
   const showStreamingPreview = Boolean(streamingText);
 
   const liveWorkBox: React.ReactNode = showLiveWorkBox ? (
@@ -430,12 +445,16 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
       progressLabel={
         session.isRetrying && session.retryReason
           ? session.retryReason
-          : (session.progressLabel ?? null)
+          : isWriting
+            ? 'Writing…'
+            : (session.progressLabel ?? null)
       }
-      progressPhase={session.isRetrying ? null : (session.progressPhase ?? null)}
+      progressPhase={session.isRetrying || isWriting ? null : (session.progressPhase ?? null)}
       toolProgress={session.isRetrying ? [] : toolProgress}
       fallbackLabel={fallbackProgressLabel}
       turnStartedAt={turnStartedAt}
+      narration={streamingText ? null : narration}
+      showLongWaitNote={followProgress && !isWriting}
       testIdPrefix={testIdPrefix}
       testIds={{
         root: streamingTestId,

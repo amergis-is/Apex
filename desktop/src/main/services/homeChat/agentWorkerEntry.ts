@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type {
   DesktopAgentActivityItem,
   DesktopChatAttachment,
@@ -41,6 +42,8 @@ interface SdkAgent {
     options?: Record<string, unknown>,
   ): Promise<SdkRun>;
   summarize(): Promise<SdkRun>;
+  /** Reads project rules from disk again. */
+  reload(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -64,11 +67,26 @@ let cachedSdk: CursorSdkModule | null = null;
 
 function loadCursorSdk(): CursorSdkModule {
   if (!cachedSdk) {
-    // Loaded dynamically from the workspace node_modules inside the child Node worker.
+    useUnpackedSdkPrograms();
+    // Loaded dynamically inside the child Node worker.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     cachedSdk = require('@cursor/sdk') as CursorSdkModule;
   }
   return cachedSdk;
+}
+
+/**
+ * In an installed app the SDK finds its programs inside app.asar, where Windows cannot
+ * start them. Point it at the unpacked copies (see asarUnpack in electron-builder.yml).
+ */
+function useUnpackedSdkPrograms(): void {
+  if (!__dirname.includes('app.asar')) return;
+  const bin = path.join(
+    path.dirname(require.resolve('@cursor/sdk-win32-x64/package.json')),
+    'bin',
+  ).replace('app.asar', 'app.asar.unpacked');
+  process.env.CURSOR_RIPGREP_PATH = path.join(bin, 'rg.exe');
+  process.env.CURSOR_SDK_SANDBOX_BINARY = path.join(bin, 'cursorsandbox.exe');
 }
 
 function sendOut(msg: WorkerOutboundMessage): void {
@@ -87,6 +105,10 @@ interface WarmAgentEntry {
   agent: SdkAgent;
   workspaceDir: string;
   model: string;
+  /** The Apex token the agent was made with. A new token needs a new agent. */
+  apiKey?: string;
+  /** Rules changed after this agent loaded them. */
+  rulesStale?: boolean;
 }
 
 const warmAgents = new Map<string, WarmAgentEntry>();
@@ -156,6 +178,7 @@ function extractToolTarget(args: unknown): string | null {
 interface SpareAgent {
   workspaceDir: string;
   model: string;
+  apiKey?: string;
   agent: Promise<SdkAgent>;
 }
 
@@ -163,14 +186,19 @@ interface SpareAgent {
 // the workspace and model match. Avoids the agent setup on the first message.
 let spareAgent: SpareAgent | null = null;
 
-function buildAgentOptions(workspaceDir: string, model: string): Record<string, unknown> {
-  const apiKey = readApiKeyFromEnv();
+function buildAgentOptions(
+  workspaceDir: string,
+  model: string,
+  token?: string,
+): Record<string, unknown> {
+  const apiKey = token ?? readApiKeyFromEnv();
   return {
     model: { id: model || 'composer-2.5' },
     ...(apiKey ? { apiKey } : {}),
     local: {
       cwd: workspaceDir,
-      settingSources: [],
+      // Loads `<workspace>/.cursor/rules`, where Apex writes the team rules.
+      settingSources: ['project'],
     },
   };
 }
@@ -180,6 +208,7 @@ async function acquireAgentForTurn(input: {
   model: string;
   workspaceDir: string;
   resumeAgentId: string | null;
+  apiKey?: string;
 }): Promise<SdkAgent> {
   await fs.mkdir(input.workspaceDir, { recursive: true });
 
@@ -187,8 +216,13 @@ async function acquireAgentForTurn(input: {
   if (
     existing &&
     existing.workspaceDir === input.workspaceDir &&
-    existing.model === input.model
+    existing.model === input.model &&
+    existing.apiKey === input.apiKey
   ) {
+    if (existing.rulesStale) {
+      await existing.agent.reload();
+      existing.rulesStale = false;
+    }
     return existing.agent;
   }
   if (existing) {
@@ -197,7 +231,7 @@ async function acquireAgentForTurn(input: {
   }
 
   const sdk = loadCursorSdk();
-  const agentOptions = buildAgentOptions(input.workspaceDir, input.model);
+  const agentOptions = buildAgentOptions(input.workspaceDir, input.model, input.apiKey);
 
   if (input.resumeAgentId) {
     try {
@@ -206,6 +240,7 @@ async function acquireAgentForTurn(input: {
         agent: resumed,
         workspaceDir: input.workspaceDir,
         model: input.model,
+        apiKey: input.apiKey,
       });
       return resumed;
     } catch {
@@ -217,7 +252,8 @@ async function acquireAgentForTurn(input: {
     !input.resumeAgentId &&
     spareAgent &&
     spareAgent.workspaceDir === input.workspaceDir &&
-    spareAgent.model === input.model
+    spareAgent.model === input.model &&
+    spareAgent.apiKey === input.apiKey
   ) {
     const spare = spareAgent;
     spareAgent = null;
@@ -228,6 +264,7 @@ async function acquireAgentForTurn(input: {
         agent: adopted,
         workspaceDir: input.workspaceDir,
         model: input.model,
+        apiKey: input.apiKey,
       });
       return adopted;
     } catch {
@@ -240,6 +277,7 @@ async function acquireAgentForTurn(input: {
     agent: created,
     workspaceDir: input.workspaceDir,
     model: input.model,
+    apiKey: input.apiKey,
   });
   return created;
 }
@@ -276,8 +314,9 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
   });
 
   try {
-    const auth = await resolveCursorAuthStatus();
-    if (!auth.authenticated) {
+    if (msg.credential?.error) throw new Error(msg.credential.error);
+    const apiKey = msg.credential?.apiKey;
+    if (!apiKey && !(await resolveCursorAuthStatus()).authenticated) {
       throw new Error(
         'Cursor is not signed in on this machine. Click "Sign in to Cursor" or set CURSOR_API_KEY.',
       );
@@ -288,6 +327,7 @@ async function handleRunTurn(msg: Extract<WorkerInboundMessage, { type: 'run-tur
       model,
       workspaceDir,
       resumeAgentId,
+      apiKey,
     });
 
     emitStream(threadId, runId, {
@@ -515,11 +555,13 @@ async function handleSummarize(
 ): Promise<void> {
   const { requestId, threadId, runId, model, workspaceDir, resumeAgentId } = msg;
   try {
+    if (msg.credential?.error) throw new Error(msg.credential.error);
     const agent = await acquireAgentForTurn({
       threadId,
       model,
       workspaceDir,
       resumeAgentId,
+      apiKey: msg.credential?.apiKey,
     });
     emitStream(threadId, runId, { type: 'summary', status: 'running' });
     const run = await agent.summarize();
@@ -649,7 +691,13 @@ async function handleSignIn(
 
 function handlePrewarm(msg: Extract<WorkerInboundMessage, { type: 'prewarm' }>): void {
   const model = msg.model || 'composer-2.5';
-  if (spareAgent && spareAgent.workspaceDir === msg.workspaceDir && spareAgent.model === model) {
+  const apiKey = msg.credential?.apiKey;
+  if (
+    spareAgent &&
+    spareAgent.workspaceDir === msg.workspaceDir &&
+    spareAgent.model === model &&
+    spareAgent.apiKey === apiKey
+  ) {
     return;
   }
   const previous = spareAgent;
@@ -659,19 +707,32 @@ function handlePrewarm(msg: Extract<WorkerInboundMessage, { type: 'prewarm' }>):
   }
 
   const agentPromise: Promise<SdkAgent> = (async () => {
-    const auth = await resolveCursorAuthStatus();
-    if (!auth.authenticated) {
+    if (!apiKey && !(await resolveCursorAuthStatus()).authenticated) {
       throw new Error('Prewarm skipped: Cursor is not signed in.');
     }
     await fs.mkdir(msg.workspaceDir, { recursive: true });
     const sdk = loadCursorSdk();
-    return sdk.Agent.create(buildAgentOptions(msg.workspaceDir, model));
+    return sdk.Agent.create(buildAgentOptions(msg.workspaceDir, model, apiKey));
   })();
   // Failures are handled where the agent is adopted. This stops an unhandled rejection.
   agentPromise.catch(() => {
     if (spareAgent?.agent === agentPromise) spareAgent = null;
   });
-  spareAgent = { workspaceDir: msg.workspaceDir, model, agent: agentPromise };
+  spareAgent = { workspaceDir: msg.workspaceDir, model, apiKey, agent: agentPromise };
+}
+
+function handleReloadRules(): void {
+  for (const entry of warmAgents.values()) entry.rulesStale = true;
+  if (!spareAgent) return;
+  const spare = spareAgent;
+  spareAgent = null;
+  spare.agent.then((agent) => agent[Symbol.asyncDispose]()).catch(() => {});
+  handlePrewarm({
+    type: 'prewarm',
+    workspaceDir: spare.workspaceDir,
+    model: spare.model,
+    credential: { apiKey: spare.apiKey },
+  });
 }
 
 async function handleShutdown(requestId: string): Promise<void> {
@@ -732,6 +793,9 @@ function onInbound(raw: unknown): void {
       break;
     case 'prewarm':
       handlePrewarm(msg);
+      break;
+    case 'reload-rules':
+      handleReloadRules();
       break;
     case 'shutdown':
       void handleShutdown(msg.requestId);

@@ -14,6 +14,8 @@ asar: true
 asarUnpack:
   # Dugite runs git.exe directly from disk, so it must stay outside app.asar.
   - node_modules/dugite/git/**/*
+  # The Cursor SDK starts rg.exe and cursorsandbox.exe from disk too.
+  - node_modules/@cursor/sdk-win32-x64/**/*
 
 protocols:
   - name: Apex Desktop

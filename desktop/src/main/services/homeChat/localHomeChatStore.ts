@@ -24,6 +24,13 @@ interface StoreFileShape {
 const DEFAULT_USER_ID = 'desktop-local-user';
 const PREVIEW_MAX_CHARS = 120;
 
+function isFolder(target: string): Promise<boolean> {
+  return fs.stat(target).then(
+    (stat) => stat.isDirectory(),
+    () => false,
+  );
+}
+
 function deriveThreadTitle(thread: StoredHomeChatThread): string {
   if (thread.kickoff.pillLabel?.trim()) {
     return thread.kickoff.pillLabel.trim();
@@ -119,8 +126,10 @@ export class LocalHomeChatStore {
 
   async getWorkspaceState(): Promise<{ workspaceDir: string; isDefaultScratch: boolean }> {
     await this.ensureLoaded();
-    if (this.state.workspaceDir) {
-      return { workspaceDir: this.state.workspaceDir, isDefaultScratch: false };
+    const saved = this.state.workspaceDir;
+    // A deleted folder is not a workspace. The agent would create it again, empty.
+    if (saved && (await isFolder(saved))) {
+      return { workspaceDir: saved, isDefaultScratch: false };
     }
     return { workspaceDir: this.defaultScratchDir, isDefaultScratch: true };
   }
