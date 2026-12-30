@@ -91,6 +91,8 @@ Playwright Chromium is **not** a Chocolatey package — after `npm install`, run
 
 ## First-run checklist
 
+In Cursor, run [`/apex-local-setup`](./.cursor/skills/apex-local-setup/SKILL.md) to do these steps with the agent.
+
 1. Clone and `npm install`
 2. Place the shared `.env` (and `.env.local` if provided) in the repo root — **do not commit them**
 3. Ensure Postgres is reachable (`DATABASE_URL` in the shared env, or create a local `aipilot` DB)
