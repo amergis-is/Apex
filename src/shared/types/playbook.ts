@@ -429,6 +429,8 @@ export interface PlaybookRunSummary {
   initiatorName?: string | null;
   startedAt: string;
   completedAt: string | null;
+  /** Why the run failed. Null for other statuses and for older failed runs. */
+  failureReason?: string | null;
 }
 
 /**

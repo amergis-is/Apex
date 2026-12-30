@@ -191,12 +191,24 @@ describe('VT-09 — enqueue, correlate, suspend', () => {
   });
 });
 describe('VT-10 — a rejected enqueue leaves nothing dangling', () => {
-  it('writes no correlation row and fails the step', async () => {
+  it('writes no correlation row and lets a read-only agent be retried', async () => {
     enqueue.mockRejectedValue(new Error('admission refused'));
 
-    await expect(executeCursorAgentStep(context())).rejects.toThrow('admission refused');
+    await expect(executeCursorAgentStep(context())).rejects.toMatchObject({
+      name: 'PlaybookStepBlockedError', message: 'admission refused',
+    });
 
     expect(suspendStepRun).not.toHaveBeenCalled();
+    expect(failStepRun).not.toHaveBeenCalled();
+  });
+
+  it('fails the step for an agent that may write outside Apex', async () => {
+    enqueue.mockRejectedValue(new Error('admission refused'));
+    const writing = context();
+    writing.config = { ...writing.config, allowExternalWrites: true };
+
+    await expect(executeCursorAgentStep(writing)).rejects.toThrow('admission refused');
+
     expect(failStepRun).toHaveBeenCalledWith(
       expect.objectContaining({ stepRunId: 'step-run-1', reason: 'admission refused' })
     );

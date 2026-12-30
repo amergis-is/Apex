@@ -13,6 +13,7 @@ import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet'
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { pullRequestCheckStatus } from './pullRequestCheckStatus';
 import { APPROVAL_GATE_DEADLINE_MS } from './registry';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { connectorResponseLinks, type PlaybookStepLink } from './stepLinks';
 import {
   completeStepRun,
@@ -125,10 +126,9 @@ export async function executeConnectorStep(
       if (publishesIssues && error instanceof RetryableIssueSetError) {
         return parkIssuePublish(context.stepRunId, error.message);
       }
-      return failWith(
-        context,
-        `Connector "${context.stepId}" failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const reason = `Connector "${context.stepId}" failed: ${error instanceof Error ? error.message : String(error)}`;
+      if (operation.access === 'read') throw new PlaybookStepBlockedError(reason);
+      return failWith(context, reason);
     }
   }
 

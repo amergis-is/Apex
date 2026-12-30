@@ -145,6 +145,8 @@ import {
   updatePlaybookRunLimits,
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
+import { PlaybookSetupRequiredError } from '../services/playbookSteps/setupChecks';
+import { PlaybookStepBlockedError } from '../services/playbookSteps/stepBlocked';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
 import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
@@ -1765,6 +1767,11 @@ router.post(
         return;
       }
 
+      if (error instanceof PlaybookSetupRequiredError) {
+        res.status(409).json({ error: error.message, code: 'PLAYBOOK_SETUP_REQUIRED', gaps: error.gaps });
+        return;
+      }
+
       if (error instanceof PlaybookVersionPinNotPublishedError) {
         res.status(409).json({ error: error.message });
         return;
@@ -1802,7 +1809,7 @@ function sendRunActionError(error: unknown, res: Response): boolean {
     res.status(404).json({ error: error.message });
     return true;
   }
-  if (error instanceof PlaybookRunActionConflictError) {
+  if (error instanceof PlaybookRunActionConflictError || error instanceof PlaybookStepBlockedError) {
     res.status(409).json({ error: error.message });
     return true;
   }

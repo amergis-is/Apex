@@ -179,6 +179,7 @@ describe('VT-01 — migrations create the documented shape', () => {
       'completed_at',
       'created_at',
       'definition_version_id',
+      'failure_reason',
       'id',
       'initiator_user_id',
       'project',

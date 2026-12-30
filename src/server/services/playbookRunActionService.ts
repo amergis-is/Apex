@@ -6,6 +6,7 @@ import {
   playbookStepRuns,
 } from '../db/schema';
 import { closeInteractiveThreads } from './playbookSteps/agentTaskChat';
+import { applyEngineOutcome } from './playbookAdvanceService';
 import { drainQueuedRunsAfterTerminal } from './playbookRunService';
 import { getUserPermissions } from './rbacService';
 import * as playbookEngine from './playbookEngine';
@@ -67,6 +68,8 @@ interface ActionDependencies {
   prepareRetry(runId: string, stepRunId: string): Promise<boolean>;
   retryEngine(input: PlaybookRetryInput): Promise<playbookEngine.EngineOutcome>;
   restoreRetryable(runId: string, stepRunId: string, reason: string): Promise<void>;
+  /** Records where the run went after the retried step finished. */
+  applyOutcome(runId: string, outcome: playbookEngine.EngineOutcome): Promise<unknown>;
 }
 
 export interface PlaybookRunActionActor {
@@ -244,6 +247,7 @@ const productionDependencies: ActionDependencies = {
   prepareRetry,
   retryEngine: playbookEngine.retry,
   restoreRetryable,
+  applyOutcome: applyEngineOutcome,
 };
 
 export function createPlaybookRunActionService(dependencies: ActionDependencies) {
@@ -345,7 +349,10 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
         await dependencies.restoreRetryable(context.runId, current.id, reason);
         throw error;
       }
-      if (outcome.endedAs === 'failed') {
+      if (outcome.retriedStepCompleted) {
+        // The retry worked. A later failure belongs to a later step, so it ends the run.
+        await dependencies.applyOutcome(context.runId, outcome);
+      } else if (outcome.endedAs === 'failed') {
         const reason =
           outcome.error instanceof Error ? outcome.error.message : 'The retry failed.';
         await dependencies.restoreRetryable(context.runId, current.id, reason);

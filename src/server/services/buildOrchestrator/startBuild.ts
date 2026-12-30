@@ -12,6 +12,7 @@ import { fetchAvailableModels } from '../modelsService';
 import { listSkillConfigsForProject } from '../projectSettingsService';
 import { PlaybookGuardViolationError } from '../playbookGuardService';
 import { PlaybookSpendCapExceededError } from '../playbookSpendPolicyService';
+import { PlaybookSetupRequiredError } from '../playbookSteps/setupChecks';
 import { startRun } from '../playbookRunService';
 import { trackEvent } from '../telemetry';
 import { decideAdmission } from './admission';
@@ -209,6 +210,9 @@ function mapStartFailure(error: unknown): BuildStartError {
   }
   if (error instanceof PlaybookSpendCapExceededError) {
     return new BuildStartError(409, 'PLAYBOOK_SPEND_CAP_EXCEEDED', 'This project has reached its Playbook spend cap.');
+  }
+  if (error instanceof PlaybookSetupRequiredError) {
+    return new BuildStartError(409, 'PLAYBOOK_SETUP_REQUIRED', error.message);
   }
   if (error instanceof BuildStartError) return error;
   return new BuildStartError(500, 'BUILD_START_FAILED', 'The build could not be started.');

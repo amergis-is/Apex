@@ -22,9 +22,12 @@ import { getAreaProfile } from '../chatHarness/areaProfiles';
 import { isFeatureEnabled } from '../featureFlagService';
 import { createInterview } from '../interviewService';
 import { resolveSkillConfig } from '../projectSettingsService';
+import { configHasBindings } from '../playbookBindingResolver';
 import { trackEvent } from '../telemetry';
 import { parseStepInput } from './descriptorValidation';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { resolveDeadlineMs } from './registry';
+import type { PlaybookSetupCheckInput } from './setupChecks';
 import {
   deadlineFromNow,
   suspendStepRun,
@@ -36,14 +39,14 @@ const STEP_TYPE = 'interview';
 const DEFAULT_INTERVIEW_SKILL_PATH = '.cursor/skills/grill-with-docs/SKILL.md';
 const INTERVIEW_ORCHESTRATOR_SKILL_PATH = '.cursor/skills/interview-orchestrator/SKILL.md';
 
-export class PlaybookInterviewProfileError extends Error {
+export class PlaybookInterviewProfileError extends PlaybookStepBlockedError {
   constructor(project: string, profileKey: string) {
     super(`Interview profile "${profileKey}" is missing or disabled for project ${project}.`);
     this.name = 'PlaybookInterviewProfileError';
   }
 }
 
-export class PlaybookInterviewDisabledError extends Error {
+export class PlaybookInterviewDisabledError extends PlaybookStepBlockedError {
   constructor(project: string) {
     super(`The Playbook interview step is disabled for project ${project}.`);
     this.name = 'PlaybookInterviewDisabledError';
@@ -101,6 +104,22 @@ async function startInterview(threadId: string, opening: string, isBuildIntake: 
     turnId: BUILD_INTAKE_SEED_TURN_ID,
   });
   await sendMessage(threadId, opening, undefined, [], { internalContext: prepared.internalContext });
+}
+
+export async function checkInterviewSetup({ project, userId, config }: PlaybookSetupCheckInput): Promise<string | null> {
+  if (!(await isFeatureEnabled('playbook-interview-step', { userId, project }))) {
+    return new PlaybookInterviewDisabledError(project).message;
+  }
+  const { profileKey, skillSettingsId } = config;
+  // A value that comes from the run input is known only when the step runs.
+  if (typeof profileKey !== 'string' || configHasBindings({ profileKey, skillSettingsId })) return null;
+  const settings = await resolveSkillConfig({
+    project,
+    ...(typeof skillSettingsId === 'string' ? { settingsId: skillSettingsId } : {}),
+  });
+  return enabledProfile(settings?.interviewSkillOptions, profileKey)
+    ? null
+    : new PlaybookInterviewProfileError(project, profileKey.trim()).message;
 }
 
 export async function executeInterviewStep(

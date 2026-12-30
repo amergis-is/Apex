@@ -28,7 +28,7 @@ import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecut
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
 import { prefetchPlaybookRepository } from './playbookSteps/repositoryPrefetch';
-import { drainQueuedRunsAfterTerminal } from './playbookRunService';
+import { drainQueuedRunsAfterTerminal, runFailureReason } from './playbookRunService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
@@ -84,10 +84,15 @@ async function markRunCompleted(runId: string): Promise<string | null> {
 }
 
 /** Returns the run's project when this call moved the run to failed, otherwise null. */
-async function markRunFailed(runId: string): Promise<string | null> {
+async function markRunFailed(runId: string, error: unknown): Promise<string | null> {
   const updated = await db
     .update(playbookRuns)
-    .set({ status: 'failed', completedAt: nowIso(), updatedAt: nowIso() })
+    .set({
+      status: 'failed',
+      failureReason: runFailureReason(error),
+      completedAt: nowIso(),
+      updatedAt: nowIso(),
+    })
     .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])))
     .returning({ project: playbookRuns.project });
 
@@ -100,7 +105,7 @@ async function markRunFailed(runId: string): Promise<string | null> {
  * Kept in one place because `start` and `resume` end the same three ways, and two copies of this
  * mapping would drift the moment a fourth outcome appears.
  */
-async function applyEngineOutcome(
+export async function applyEngineOutcome(
   runId: string,
   outcome: playbookEngine.EngineOutcome
 ): Promise<PlaybookAdvanceOutcome> {
@@ -109,7 +114,7 @@ async function applyEngineOutcome(
   }
   if (outcome.endedAs === 'failed') {
     console.error('[playbook] Workflow execution failed:', { runId, error: outcome.error });
-    const project = await markRunFailed(runId);
+    const project = await markRunFailed(runId, outcome.error);
     if (project) {
       drainQueuedRunsAfterTerminal(project);
       await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId });

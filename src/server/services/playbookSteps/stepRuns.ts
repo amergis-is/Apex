@@ -504,7 +504,7 @@ export async function failStepRunForHuman(input: {
   stepRunId: string;
   reason: string;
 }): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  const runId = await db.transaction(async (tx) => {
     const parked = await tx
       .update(playbookStepRuns)
       .set({
@@ -524,7 +524,7 @@ export async function failStepRunForHuman(input: {
 
     // Absent or already terminal: the run is not the caller's to move on the strength of a step
     // this call did not park.
-    if (parked.length === 0) return false;
+    if (parked.length === 0) return null;
 
     await tx
       .update(playbookRuns)
@@ -536,8 +536,10 @@ export async function failStepRunForHuman(input: {
         )
       );
 
-    return true;
+    return parked[0].runId;
   });
+  if (runId) signalRunChanged(runId);
+  return runId !== null;
 }
 
 export async function getStepRun(stepRunId: string): Promise<PlaybookStepRun | null> {

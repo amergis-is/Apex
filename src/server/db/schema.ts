@@ -3818,6 +3818,8 @@ export const playbookRuns = pgTable('playbook_runs', {
   versionPinReason: text('version_pin_reason'),
   // Canonical Playbook start bindings. Null for Phase 0/1 runs that had no bound artifact.
   runInput: jsonb('run_input').$type<Record<string, unknown>>(),
+  // Why the run failed. Null for every other status and for runs that failed before this column.
+  failureReason: text('failure_reason'),
   // Incremented by the runtime, never computed on read — the structural guards that read them are
   // synchronous, and an aggregate scan in an admission check is how guards get disabled.
   stepCount: integer('step_count').notNull().default(0),

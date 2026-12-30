@@ -56,6 +56,7 @@ function toSummary(run: RunRow): PlaybookRunSummary {
     initiatorUserId: run.initiatorUserId,
     startedAt: run.startedAt,
     completedAt: run.completedAt,
+    failureReason: run.failureReason ?? null,
   };
 }
 

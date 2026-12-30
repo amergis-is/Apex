@@ -27,7 +27,8 @@ import {
   prepareStepRun,
 } from './stepRuns';
 import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
-import { snapshotGateAtSuspend } from '../playbookGateService';
+import { PlaybookGateEmptyPoolError, snapshotGateAtSuspend } from '../playbookGateService';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { createNotification } from '../notificationService';
 import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
 import { resolveRunStepConfig } from '../playbookStepBindings';
@@ -106,17 +107,24 @@ export async function executeApprovalGateStep(
     if (!gatedNode) {
       throw new Error(`Approval gate references missing gated step "${config.gatedStepId}".`);
     }
+    // The approver check comes before the gated step's row is written. Retry acts on the newest row,
+    // so a gate with no approvers must still be that row.
+    try {
+      ({ approverUserIds } = await snapshotGateAtSuspend({
+        project: context.project,
+        stepRunId: context.stepRunId,
+        config,
+      }));
+    } catch (error) {
+      if (error instanceof PlaybookGateEmptyPoolError) throw new PlaybookStepBlockedError(error.message);
+      throw error;
+    }
     await prepareStepRun({
       runId: context.runId,
       stepId: gatedNode.id,
       stepType: gatedNode.stepType,
       inputInline: await resolveRunStepConfig(context.runId, gatedNode.config ?? {}),
     });
-    ({ approverUserIds } = await snapshotGateAtSuspend({
-      project: context.project,
-      stepRunId: context.stepRunId,
-      config,
-    }));
   }
 
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });

@@ -59,6 +59,7 @@ import {
   PlaybookStepExecutionContext,
   PlaybookStepOutcome,
 } from './stepRuns';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { workItemPromptSection } from './workItemContext';
 import type { CursorAgentStepConfig } from '../../../shared/types/playbook';
 import type { ExecutionSnapshot } from '../../../shared/types/agentRunLifecycle';
@@ -194,6 +195,19 @@ async function withWorkItemSection(
     console.warn(`[playbook] cursor-agent step ${context.stepId} could not read its work item: ${reason}`);
     return `${prompt}\n\n## Azure DevOps work item\n\nApex could not read the work item for this run: ${reason}`;
   }
+}
+
+/** A read-only agent can start again. One that may write outside Apex cannot, because it may be running. */
+async function failAgentStart(
+  context: PlaybookStepExecutionContext,
+  config: CursorAgentStepConfig,
+  error: unknown,
+  fallback: string,
+): Promise<never> {
+  const reason = error instanceof Error ? error.message : fallback;
+  if (!config.allowExternalWrites) throw new PlaybookStepBlockedError(reason);
+  await failStepRun({ stepRunId: context.stepRunId, reason });
+  throw error;
 }
 
 export async function executeCursorAgentStep(
@@ -340,11 +354,7 @@ export async function executeCursorAgentStep(
           : {}),
       });
     } catch (error) {
-      await failStepRun({
-        stepRunId: context.stepRunId,
-        reason: error instanceof Error ? error.message : 'Failed to admit the V2 agent run',
-      });
-      throw error;
+      return failAgentStart(context, config, error, 'Failed to admit the V2 agent run');
     }
     if ('failure' in routed) {
       // Same end state as an agent run that failed: parked, retryable by a person.
@@ -376,12 +386,7 @@ export async function executeCursorAgentStep(
       lane: 'background',
     }));
   } catch (error) {
-    // Nothing to correlate to, so nothing is written. The step fails through the ordinary path.
-    await failStepRun({
-      stepRunId: context.stepRunId,
-      reason: error instanceof Error ? error.message : 'Failed to enqueue the agent run',
-    });
-    throw error;
+    return failAgentStart(context, config, error, 'Failed to enqueue the agent run');
   }
 
   await suspendStepRun({

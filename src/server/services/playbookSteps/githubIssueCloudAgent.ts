@@ -19,7 +19,7 @@ export async function executeGitHubIssueCloudAgent(
   const { project, initiatorUserId: userId } = context;
   const issue = config.issueNumber;
   if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue < 1) {
-    throw new CloudAgentEligibilityError('The GitHub issue number must resolve to a positive integer.');
+    throw new Error('The GitHub issue number must resolve to a positive integer.');
   }
   const documents = parseApprovedDeliveryDocuments(config.specification, config.implementationPlan);
   const enabled = await isFeatureEnabled(MY_WORK_CLOUD_AGENT_FLAG, { project, userId });
@@ -33,7 +33,10 @@ export async function executeGitHubIssueCloudAgent(
       if (target.error) throw new CloudAgentEligibilityError(target.error);
       const { repository, targetBranch, requiredReviewers, development } = target;
       if (config.issueUrl && config.issueUrl.toLowerCase() !== `https://github.com/${repository}/issues/${issue}`.toLowerCase()) {
-        throw new CloudAgentEligibilityError('The approved GitHub issue does not match the delivery repository and issue number. Start a new run for the intended issue.');
+        const reason = 'The approved GitHub issue does not match the delivery repository and issue number.';
+        // The run's own issue number and address are fixed. Only the repository is a project setting.
+        if (!config.issueUrl.endsWith(`/issues/${issue}`)) throw new Error(`${reason} Start a new run for the intended issue.`);
+        throw new CloudAgentEligibilityError(`${reason} Set the delivery repository of the issue in Project Settings and retry, or start a new run.`);
       }
       const sessionId = randomUUID();
       const runId = randomUUID();

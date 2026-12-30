@@ -70,6 +70,7 @@ import {
   type InteractiveStepDraft,
 } from './interactiveProposal';
 import { assertSkillAllowed, resolveDeadlineMs } from './registry';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { workItemPromptSection } from './workItemContext';
 import {
   deadlineFromNow,
@@ -126,7 +127,7 @@ async function resolveAssigneeUserId(config: CursorAgentStepConfig): Promise<str
   }
   const userId = await apexUserIdForEmail(email);
   if (!userId) {
-    throw new AgentTaskChatError(
+    throw new PlaybookStepBlockedError(
       `${email} has not signed in to Apex yet. They need to sign in once before this step can start.`,
     );
   }
@@ -375,7 +376,7 @@ export async function startAgentTaskChat(input: {
   const assigneeUserId = config.handoffToGate || config.reviewByInitiator
     ? context.initiatorUserId : await resolveAssigneeUserId(config);
   if (!(await assigneeCanRun(assigneeUserId, context.project))) {
-    throw new AgentTaskChatError(
+    throw new PlaybookStepBlockedError(
       `${config.assigneeEmail ?? `Assignee ${assigneeUserId}`} cannot run Playbooks in ${context.project}.`,
     );
   }
@@ -542,7 +543,12 @@ export async function sendInteractiveTurn(input: {
       reason: 'The assignee can no longer run Playbooks in this project.',
     });
     await db.update(playbookRuns)
-      .set({ status: 'failed', completedAt: nowIso(), updatedAt: nowIso() })
+      .set({
+        status: 'failed',
+        failureReason: 'The assignee can no longer run Playbooks in this project.',
+        completedAt: nowIso(),
+        updatedAt: nowIso(),
+      })
       .where(and(eq(playbookRuns.id, row.runId), eq(playbookRuns.status, 'suspended')));
     throw new AgentTaskChatError('The assignee can no longer run Playbooks in this project.', 'read-only');
   }
