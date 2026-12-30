@@ -10,14 +10,14 @@ Status: proposed
 
 This work extends the shipped Playbook **runs list** from Epic 1 Phase 0. It does not replace the epic plan.
 
-| Document | Role |
-| --- | --- |
-| `design-docs/playbook-epic-1-phase-0.plan.md` | Original status-view intent: projection-only reads, durable run status |
-| `design-docs/playbooks-part-4.md` | Route split: flat list at `/playbooks?view=runs` vs run console |
-| `src/client/components/PlaybookStatusView.tsx` | Runs list shell (loading, empty, assigned-to-me mode) |
-| `src/client/components/PlaybookRunList.tsx` | Expandable rows; detail fetched on expand |
-| `src/server/services/playbookRunProjectionService.ts` | `listRuns` / `getRun`; newest-first sort |
-| `src/server/routes/playbooks.ts` | `GET /api/playbooks/runs` |
+| Document                                              | Role                                                                   |
+| ----------------------------------------------------- | ---------------------------------------------------------------------- |
+| `design-docs/playbook-epic-1-phase-0.plan.md`         | Original status-view intent: projection-only reads, durable run status |
+| `design-docs/playbooks-part-4.md`                     | Route split: flat list at `/playbooks?view=runs` vs run console        |
+| `src/client/components/PlaybookStatusView.tsx`        | Runs list shell (loading, empty, assigned-to-me mode)                  |
+| `src/client/components/PlaybookRunList.tsx`           | Expandable rows; detail fetched on expand                              |
+| `src/server/services/playbookRunProjectionService.ts` | `listRuns` / `getRun`; newest-first sort                               |
+| `src/server/routes/playbooks.ts`                      | `GET /api/playbooks/runs`                                              |
 
 ### Unchanged behavior
 
@@ -97,15 +97,15 @@ Manual: `npm run dev` → sign in as a user with `playbooks:view` → `/playbook
 
 ## Project structure (touch points)
 
-| Area | Files (expected) |
-| --- | --- |
-| Shared types | `src/shared/types/playbook.ts` |
-| Projection | `src/server/services/playbookRunProjectionService.ts` |
-| API | `src/server/routes/playbooks.ts` |
-| Hook | `src/client/hooks/usePlaybookRuns.ts` |
-| View | `src/client/components/PlaybookStatusView.tsx` |
-| Rows | `src/client/components/PlaybookRunList.tsx` |
-| Tests | `src/server/__tests__/playbookStatusRoutes.test.ts`, `src/client/components/__tests__/PlaybookStatusView.test.tsx`, `PlaybookRunList` tests if added, projection unit/integration tests |
+| Area         | Files (expected)                                                                                                                                                                        |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shared types | `src/shared/types/playbook.ts`                                                                                                                                                          |
+| Projection   | `src/server/services/playbookRunProjectionService.ts`                                                                                                                                   |
+| API          | `src/server/routes/playbooks.ts`                                                                                                                                                        |
+| Hook         | `src/client/hooks/usePlaybookRuns.ts`                                                                                                                                                   |
+| View         | `src/client/components/PlaybookStatusView.tsx`                                                                                                                                          |
+| Rows         | `src/client/components/PlaybookRunList.tsx`                                                                                                                                             |
+| Tests        | `src/server/__tests__/playbookStatusRoutes.test.ts`, `src/client/components/__tests__/PlaybookStatusView.test.tsx`, `PlaybookRunList` tests if added, projection unit/integration tests |
 
 ## Code style
 
@@ -113,11 +113,11 @@ Match surrounding Playbook UI: `data-testid` on new controls (`playbook-runs-sco
 
 ## Testing strategy
 
-| Level | What to cover |
-| --- | --- |
+| Level           | What to cover                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Unit (Jest)** | Route: `filter=initiated-by-me` calls projection with initiator id; rejects unknown filters; `assigned-to-me` unchanged; 401 without user. Projection: initiator filter restricts rows and total; display names on summaries; sort still `desc(startedAt)`. Client: initial **Everyone** when initiator total is 0; initial **My runs** when total > 0; manual toggle; no toggle when URL has `assigned-to-me`; row shows display name. |
-| **Integration** | Optional: seed two users’ runs; list with `initiated-by-me` returns only initiator’s runs. |
-| **E2E** | Extend `tests/e2e/specs/playbooks-status.spec.ts` when Playwright seed is available; not blocking for V1 if Jest coverage is strong. |
+| **Integration** | Optional: seed two users’ runs; list with `initiated-by-me` returns only initiator’s runs.                                                                                                                                                                                                                                                                                                                                              |
+| **E2E**         | Extend `tests/e2e/specs/playbooks-status.spec.ts` when Playwright seed is available; not blocking for V1 if Jest coverage is strong.                                                                                                                                                                                                                                                                                                    |
 
 Regression: existing `PlaybookStatusView` and `playbookStatusRoutes` tests for unfiltered list and assigned-to-me must stay green.
 

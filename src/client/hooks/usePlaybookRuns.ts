@@ -66,7 +66,8 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new PlaybookRunApiError(
-      (body as { error?: string }).error ?? `Request failed: ${response.status}`,
+      (body as { error?: string }).error ??
+        `Request failed: ${response.status}`,
       response.status
     );
   }
@@ -81,14 +82,21 @@ export function hasLiveStep(run: PlaybookRunDetail | undefined): boolean {
   if (!run) return false;
   // The run's own status is not enough: a run can read `running` while its steps are all done, in
   // the moment between the last step finishing and the run being closed out.
-  return isRunLive(run.status) || run.steps.some((s) => OPEN_STEP_STATUSES.has(s.status));
+  return (
+    isRunLive(run.status) ||
+    run.steps.some((s) => OPEN_STEP_STATUSES.has(s.status))
+  );
 }
 
 interface UsePlaybookRunsOptions {
   enabled?: boolean;
 }
 
-function runsListUrl(project: string, filter?: PlaybookRunFilter, limit?: number): string {
+function runsListUrl(
+  project: string,
+  filter?: PlaybookRunFilter,
+  limit?: number
+): string {
   const params = new URLSearchParams({ project });
   if (filter) params.set('filter', filter);
   if (limit !== undefined) params.set('limit', String(limit));
@@ -99,20 +107,26 @@ function runsListUrl(project: string, filter?: PlaybookRunFilter, limit?: number
 export function usePlaybookRuns(
   project: string | undefined,
   filter?: PlaybookRunFilter,
-  options?: UsePlaybookRunsOptions,
+  options?: UsePlaybookRunsOptions
 ) {
   return useQuery<PlaybookRunListResult>({
     queryKey: ['playbook-runs', project, filter],
-    queryFn: () => apiFetch<PlaybookRunListResult>(runsListUrl(project!, filter)),
+    queryFn: () =>
+      apiFetch<PlaybookRunListResult>(runsListUrl(project!, filter)),
     enabled: !!project && (options?.enabled ?? true),
     staleTime: 0,
     refetchInterval: (result) =>
-      result.state.data?.runs.some((run) => isRunLive(run.status)) ? POLL_INTERVAL_MS : false,
+      result.state.data?.runs.some((run) => isRunLive(run.status))
+        ? POLL_INTERVAL_MS
+        : false,
   });
 }
 
 /** Lightweight probe for whether the signed-in user has initiated any runs in the project. */
-export function usePlaybookInitiatorRunProbe(project: string | undefined, enabled: boolean) {
+export function usePlaybookInitiatorRunProbe(
+  project: string | undefined,
+  enabled: boolean
+) {
   return useQuery<PlaybookRunListResult>({
     queryKey: ['playbook-runs-initiator-probe', project],
     queryFn: () =>
@@ -127,14 +141,15 @@ export function usePlaybookInitiatorRunProbe(project: string | undefined, enable
 export function usePlaybookGate(
   project: string | undefined,
   runId: string | null,
-  stepRunId: string | null,
+  stepRunId: string | null
 ) {
   return useQuery<PlaybookGateDetail>({
     queryKey: ['playbook-gate', project, runId, stepRunId],
-    queryFn: () => apiFetch(
-      `/api/playbooks/runs/${encodeURIComponent(runId!)}/steps/${encodeURIComponent(stepRunId!)}`
-        + `/gate?project=${encodeURIComponent(project!)}`,
-    ),
+    queryFn: () =>
+      apiFetch(
+        `/api/playbooks/runs/${encodeURIComponent(runId!)}/steps/${encodeURIComponent(stepRunId!)}` +
+          `/gate?project=${encodeURIComponent(project!)}`
+      ),
     enabled: Boolean(project && runId && stepRunId),
     retry: false,
   });
@@ -147,36 +162,49 @@ export interface InteractiveAgentTurnInput {
   model?: string;
 }
 
-export function useInteractiveAgentTurn(project: string, runId: string, stepRunId: string) {
+export function useInteractiveAgentTurn(
+  project: string,
+  runId: string,
+  stepRunId: string
+) {
   const queryClient = useQueryClient();
   return useMutation<unknown, PlaybookRunApiError, InteractiveAgentTurnInput>({
-    mutationFn: ({ message, attachments, model }) => apiFetch(
-      `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-turn?project=${encodeURIComponent(project)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message,
-          ...(attachments?.length ? { attachments } : {}),
-          ...(model ? { model } : {}),
-        }),
-      },
-    ),
+    mutationFn: ({ message, attachments, model }) =>
+      apiFetch(
+        `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-turn?project=${encodeURIComponent(project)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message,
+            ...(attachments?.length ? { attachments } : {}),
+            ...(model ? { model } : {}),
+          }),
+        }
+      ),
     onSuccess: async () => {
       await Promise.all([
         invalidateRunQueries(queryClient, project, runId),
-        queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] }),
+        queryClient.invalidateQueries({
+          queryKey: ['playbook-step-activity', project, runId, stepRunId],
+        }),
       ]);
     },
   });
 }
 
 /** Reads the run and one step's activity again now, instead of at the next poll. */
-export function useRefreshPlaybookStep(project: string, runId: string, stepRunId: string): () => void {
+export function useRefreshPlaybookStep(
+  project: string,
+  runId: string,
+  stepRunId: string
+): () => void {
   const queryClient = useQueryClient();
   return useCallback(() => {
     void invalidateRunQueries(queryClient, project, runId);
-    void queryClient.invalidateQueries({ queryKey: ['playbook-step-activity', project, runId, stepRunId] });
+    void queryClient.invalidateQueries({
+      queryKey: ['playbook-step-activity', project, runId, stepRunId],
+    });
   }, [queryClient, project, runId, stepRunId]);
 }
 
@@ -188,52 +216,77 @@ export interface InteractiveAgentDecisionInput {
   model?: string;
 }
 
-export function useInteractiveAgentDecision(project: string, runId: string, stepRunId: string) {
+export function useInteractiveAgentDecision(
+  project: string,
+  runId: string,
+  stepRunId: string
+) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, InteractiveAgentDecisionInput>({
-    mutationFn: ({ decision, feedback, attachments, model }) => apiFetch(
-      `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-decision?project=${encodeURIComponent(project)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          decision,
-          ...(feedback !== undefined ? { feedback } : {}),
-          ...(attachments?.length ? { attachments } : {}),
-          ...(model ? { model } : {}),
-        }),
-      },
-    ),
+  return useMutation<
+    unknown,
+    PlaybookRunApiError,
+    InteractiveAgentDecisionInput
+  >({
+    mutationFn: ({ decision, feedback, attachments, model }) =>
+      apiFetch(
+        `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/interactive-decision?project=${encodeURIComponent(project)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            decision,
+            ...(feedback !== undefined ? { feedback } : {}),
+            ...(attachments?.length ? { attachments } : {}),
+            ...(model ? { model } : {}),
+          }),
+        }
+      ),
     onSuccess: () => invalidateRunQueries(queryClient, project, runId),
   });
 }
 
-export function usePlaybookGateDecision(project: string, runId: string, stepRunId: string) {
+export function usePlaybookGateDecision(
+  project: string,
+  runId: string,
+  stepRunId: string
+) {
   const queryClient = useQueryClient();
-  return useMutation<unknown, PlaybookRunApiError, {
-    decision: 'approved' | 'rejected';
-    comment?: string;
-  }>({
-    mutationFn: (decision) => apiFetch(
-      `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/decision`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project, ...decision }),
-      },
-    ),
+  return useMutation<
+    unknown,
+    PlaybookRunApiError,
+    {
+      decision: 'approved' | 'rejected';
+      comment?: string;
+    }
+  >({
+    mutationFn: (decision) =>
+      apiFetch(
+        `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/decision`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, ...decision }),
+        }
+      ),
     onSuccess: async () => {
       await Promise.all([
         invalidateRunQueries(queryClient, project, runId),
-        queryClient.invalidateQueries({ queryKey: ['playbook-gate', project, runId, stepRunId] }),
-        queryClient.invalidateQueries({ queryKey: ['home-dashboard', project] }),
+        queryClient.invalidateQueries({
+          queryKey: ['playbook-gate', project, runId, stepRunId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['home-dashboard', project],
+        }),
       ]);
     },
   });
 }
 
 /** One run with its steps. Polls while any step is non-terminal, then stops. */
-export function usePlaybookRun(project: string | undefined, runId: string | null) {
+export function usePlaybookRun(
+  project: string | undefined,
+  runId: string | null
+) {
   return useQuery<PlaybookRunDetail>({
     queryKey: ['playbook-run', project, runId],
     queryFn: () =>
@@ -242,7 +295,8 @@ export function usePlaybookRun(project: string | undefined, runId: string | null
       ),
     enabled: !!project && !!runId,
     staleTime: 0,
-    refetchInterval: (result) => (hasLiveStep(result.state.data) ? POLL_INTERVAL_MS : false),
+    refetchInterval: (result) =>
+      hasLiveStep(result.state.data) ? POLL_INTERVAL_MS : false,
   });
 }
 
@@ -256,9 +310,9 @@ export function usePlaybookStepOutput(
     queryKey: ['playbook-step-output', project, runId, stepRunId],
     queryFn: () =>
       apiFetch<Record<string, unknown>>(
-        `/api/playbooks/runs/${encodeURIComponent(runId!)}`
-          + `/steps/${encodeURIComponent(stepRunId!)}`
-          + `/output?project=${encodeURIComponent(project!)}&part=full`
+        `/api/playbooks/runs/${encodeURIComponent(runId!)}` +
+          `/steps/${encodeURIComponent(stepRunId!)}` +
+          `/output?project=${encodeURIComponent(project!)}&part=full`
       ),
     enabled: Boolean(project && runId && stepRunId && enabled),
     retry: false,
@@ -270,15 +324,15 @@ export function usePlaybookStepActivity(
   project: string | undefined,
   runId: string | null,
   stepRunId: string | null,
-  live: boolean,
+  live: boolean
 ) {
   return useQuery<PlaybookStepActivity>({
     queryKey: ['playbook-step-activity', project, runId, stepRunId],
     queryFn: () =>
       apiFetch<PlaybookStepActivity>(
-        `/api/playbooks/runs/${encodeURIComponent(runId!)}`
-          + `/steps/${encodeURIComponent(stepRunId!)}`
-          + `/activity?project=${encodeURIComponent(project!)}`
+        `/api/playbooks/runs/${encodeURIComponent(runId!)}` +
+          `/steps/${encodeURIComponent(stepRunId!)}` +
+          `/activity?project=${encodeURIComponent(project!)}`
       ),
     enabled: Boolean(project && runId && stepRunId),
     refetchInterval: live ? 3000 : false,
@@ -293,7 +347,9 @@ async function invalidateRunQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['playbook-runs', project] }),
-    queryClient.invalidateQueries({ queryKey: ['playbook-run', project, runId] }),
+    queryClient.invalidateQueries({
+      queryKey: ['playbook-run', project, runId],
+    }),
   ]);
 }
 
@@ -307,7 +363,8 @@ export function useStartPlaybookRun(project: string, definitionId: string) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ project, definitionId }),
       }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['playbook-runs', project] }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ['playbook-runs', project] }),
   });
 }
 
@@ -326,7 +383,8 @@ export function useCancelPlaybookRun(project: string, runId: string) {
       }),
     onSuccess: () => invalidateRunQueries(queryClient, project, runId),
     onError: (error) => {
-      if (error.status === 403) void invalidateRunQueries(queryClient, project, runId);
+      if (error.status === 403)
+        void invalidateRunQueries(queryClient, project, runId);
     },
   });
 }
@@ -349,7 +407,8 @@ export function useRetryPlaybookStep(project: string, runId: string) {
       ),
     onSuccess: () => invalidateRunQueries(queryClient, project, runId),
     onError: (error) => {
-      if (error.status === 403) void invalidateRunQueries(queryClient, project, runId);
+      if (error.status === 403)
+        void invalidateRunQueries(queryClient, project, runId);
     },
   });
 }
