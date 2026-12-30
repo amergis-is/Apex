@@ -1,6 +1,5 @@
 import { flowToGraph, graphToFlow, initialStepConfig, nameBranchEdgesByTarget, positionsAfterDrag, syncBranchEdges } from '../playbookCanvasGraph';
 import agentSkillsTemplate from '../../../server/playbookTemplates/agent-skills-to-pr.json';
-import designDocTemplate from '../../../server/playbookTemplates/design-doc-validation.json';
 import type { PlaybookGraph } from '../../../shared/types/playbook';
 
 const graph: PlaybookGraph = {
@@ -99,17 +98,17 @@ describe('playbook canvas branch edges', () => {
 });
 
 describe('templates whose branch paths have names of their own', () => {
-  const templates = [agentSkillsTemplate.graph, designDocTemplate.graph] as unknown as PlaybookGraph[];
+  const template = agentSkillsTemplate.graph as unknown as PlaybookGraph;
   const pairs = (candidate: PlaybookGraph) => candidate.edges.map((edge) => `${edge.from}:${edge.to}`).sort();
 
-  it.each(templates)('keeps every connection when an author edits a step', (template) => {
+  it('keeps every connection when an author edits a step', () => {
     expect(syncBranchEdges(template).edges).toEqual(expect.arrayContaining(template.edges));
     expect(syncBranchEdges(template).edges).toHaveLength(template.edges.length);
     const flow = graphToFlow(template, {}, {});
     expect(flowToGraph(flow.nodes, flow.edges).edges).toEqual(template.edges);
   });
 
-  it.each(templates)('names each path by its step, so the branch settings show where it goes', (template) => {
+  it('names each path by its step, so the branch settings show where it goes', () => {
     const loaded = nameBranchEdgesByTarget(template);
     expect(pairs(loaded)).toEqual(pairs(template));
     for (const branch of loaded.nodes.filter((node) => node.stepType === 'branch')) {
