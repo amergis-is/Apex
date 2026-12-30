@@ -83,13 +83,13 @@ function stubFetch(list: PlaybookRunListResult, detail?: PlaybookRunDetail): jes
   return mock;
 }
 
-function renderView() {
+function renderView(initialEntry = '/playbooks?view=runs') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <PlaybookStatusView selectedProject={PROJECT} />
       </MemoryRouter>
     </QueryClientProvider>
@@ -386,5 +386,101 @@ describe('run volume above the display cap', () => {
 
     await screen.findByTestId('playbook-run-row');
     expect(screen.queryByTestId('playbook-runs-total')).not.toBeInTheDocument();
+  });
+});
+
+describe('#360 — My runs default and scope toggle', () => {
+  it('loads with filter=initiated-by-me on first fetch', async () => {
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 });
+
+    renderView();
+
+    await screen.findByTestId('playbook-run-row');
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('filter=initiated-by-me'))).toBe(true);
+  });
+
+  it('switches to Everyone without an initiator filter', async () => {
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 });
+
+    renderView();
+    await screen.findByTestId('playbook-run-row');
+    fetchMock.mockClear();
+
+    await userEvent.click(screen.getByTestId('playbook-runs-scope-everyone'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
+    const url = String(lastCall?.[0]);
+    expect(url).not.toContain('filter=initiated-by-me');
+    expect(url).not.toContain('filter=');
+  });
+
+  it('refetches with initiated-by-me when returning to My runs', async () => {
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 });
+
+    renderView();
+    await userEvent.click(await screen.findByTestId('playbook-runs-scope-everyone'));
+    await screen.findByTestId('playbook-run-row');
+    fetchMock.mockClear();
+
+    await userEvent.click(screen.getByTestId('playbook-runs-scope-my'));
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('filter=initiated-by-me'))).toBe(true)
+    );
+  });
+
+  it('hides the scope toggle and uses assigned-to-me on the deep link', async () => {
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 });
+
+    renderView('/playbooks?view=runs&filter=assigned-to-me');
+
+    await screen.findByTestId('playbook-run-row');
+    expect(screen.queryByTestId('playbook-runs-scope-my')).not.toBeInTheDocument();
+    expect(screen.getByTestId('playbook-clear-assigned-filter')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('filter=assigned-to-me'))).toBe(true);
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('filter=initiated-by-me'))).toBe(false);
+  });
+
+  it('shows Everyone totals when the stub reports a capped page', async () => {
+    stubFetch({ runs: [SUMMARY, { ...SUMMARY, runId: 'run-2' }, { ...SUMMARY, runId: 'run-3' }], total: 10 });
+
+    renderView();
+    await userEvent.click(await screen.findByTestId('playbook-runs-scope-everyone'));
+
+    expect(await screen.findByTestId('playbook-runs-total')).toHaveTextContent('Showing 3 of 10');
+  });
+
+  it('exposes accessible scope tabs', async () => {
+    stubFetch({ runs: [SUMMARY], total: 1 });
+
+    renderView();
+
+    expect(await screen.findByRole('tab', { name: /my runs/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /everyone/i })).toBeInTheDocument();
+  });
+
+  it('shows another user’s run in Everyone with a display name', async () => {
+    stubFetch({
+      runs: [
+        { ...SUMMARY, runId: 'mine', initiatorName: 'Me Person' },
+        {
+          ...SUMMARY,
+          runId: 'theirs',
+          definitionName: 'Other user run',
+          initiatorUserId: 'other-oid',
+          initiatorName: 'Other User',
+        },
+      ],
+      total: 2,
+    });
+
+    renderView();
+    await userEvent.click(await screen.findByTestId('playbook-runs-scope-everyone'));
+
+    expect(await screen.findByText('Other user run')).toBeInTheDocument();
+    const initiators = screen.getAllByTestId('playbook-run-initiator');
+    expect(initiators.some((el) => el.textContent?.includes('Other User'))).toBe(true);
+    expect(initiators.every((el) => !el.textContent?.includes('other-oid'))).toBe(true);
   });
 });

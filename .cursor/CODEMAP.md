@@ -17,6 +17,8 @@ Jest + Testing Library, Playwright E2E, Terraform on Azure.
 - `foundation-skills/`: packaged skills library (`foundation-skills/catalog.json`, `foundation-skills/foundation/`, `foundation-skills/adapters/`); published by `.github/workflows/publish-apex-skills.yml`. `foundation-skills/starters/react-mui-express/` = build starter templates, copied by hand.
 - `foundation-skills/foundation/`: Skills an Agent task can run. The picker reads this folder; deploy copies it with the server build.
 - `agent-skills/`: pinned engineering kit in `agent-skills/skills/`, Apex intake in `agent-skills/apex/requirement-issue-intake/SKILL.md`, and requirement-to-PR instructions in `agent-skills/README.md`.
+- `spec/`: agent-delivery spec deltas, e.g. `spec/SPEC-playbook-runs-list-my-everyone.md`.
+- `tasks/`: implementation plans for agent-driven work, e.g. `tasks/feature-plan.md`, `tasks/feature-todo.md`.
 - `templates/full-stack-express/`: isolated pnpm workspace starter (own lockfile and toolchain; not part of the Apex root workspace).
 - `desktop/`: isolated Windows x64 Electron shell package (own `package.json`, `tsconfig.json`, and `jest.config.js`; not part of the root workspace).
 - `desktop/src/main/services/`: desktop main-process services (demo sign-in, org directory via Azure DevOps MCP, onboarding flow state, and local Home chat agent worker in `desktop/src/main/services/homeChat/`).

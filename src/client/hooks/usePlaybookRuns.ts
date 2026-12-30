@@ -91,7 +91,7 @@ export function usePlaybookRuns(
   filter?: PlaybookRunFilter,
 ) {
   return useQuery<PlaybookRunListResult>({
-    queryKey: ['playbook-runs', project, filter],
+    queryKey: ['playbook-runs', project, filter ?? 'everyone'],
     queryFn: () =>
       apiFetch<PlaybookRunListResult>(
         `/api/playbooks/runs?project=${encodeURIComponent(project!)}${filter ? `&filter=${filter}` : ''}`

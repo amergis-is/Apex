@@ -262,6 +262,84 @@ describe('listRuns — the status view list', () => {
   });
 });
 
+describe('listRuns — initiator scope and display names (#360)', () => {
+  const INIT_PROJECT = 'InitiatorFilterProject';
+
+  beforeAll(async () => {
+    await seedRun({ project: INIT_PROJECT, name: 'user-a-1', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'user-a-2', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'other-1', initiator: OTHER_USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'user-a-3', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'other-2', initiator: OTHER_USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'user-a-4', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'user-a-5', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'other-3', initiator: OTHER_USER_OID });
+  });
+
+  it('listRuns with initiatorUserId returns only that user’s runs', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50, { initiatorUserId: USER_OID });
+
+    expect(result.runs.length).toBe(5);
+    expect(result.runs.every((run) => run.initiatorUserId === USER_OID)).toBe(true);
+  });
+
+  it('initiator filter total matches count not page length', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 3, { initiatorUserId: USER_OID });
+
+    expect(result.runs).toHaveLength(3);
+    expect(result.total).toBe(5);
+  });
+
+  it('initiator filter preserves newest-first order', async () => {
+    const soloProject = 'InitiatorSortProject';
+    for (let i = 0; i < 3; i++) {
+      const { runId } = await seedRun({
+        project: soloProject,
+        name: `sort-${i}`,
+        initiator: USER_OID,
+      });
+      await client.query(
+        `UPDATE playbook_runs SET started_at = $2 WHERE id = $1`,
+        [runId, `2026-01-0${i + 1}T12:00:00.000Z`],
+      );
+    }
+
+    const result = await projection.listRuns(soloProject, 10, { initiatorUserId: USER_OID });
+    const started = result.runs.map((run) => Date.parse(run.startedAt));
+
+    expect([...started].sort((a, b) => b - a)).toEqual(started);
+  });
+
+  it('omitting filter still returns all project runs', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50);
+
+    expect(result.total).toBe(8);
+  });
+
+  it('list rows include initiatorName from app_users', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50);
+    const named = result.runs.find((run) => run.initiatorUserId === USER_OID);
+
+    expect(named?.initiatorName).toBe('Projection User');
+  });
+
+  it('null display_name in app_users yields null initiatorName', async () => {
+    const unnamedOid = 'feat003-unnamed-initiator';
+    const project = 'UnknownInitiatorProject';
+    await query(
+      `INSERT INTO app_users (oid, display_name) VALUES ($1, NULL) ON CONFLICT (oid) DO NOTHING`,
+      [unnamedOid],
+    );
+    await seedRun({ project, name: 'ghost-run', initiator: unnamedOid });
+
+    const result = await projection.listRuns(project, 10);
+    const row = result.runs.find((run) => run.initiatorUserId === unnamedOid);
+
+    expect(row).toBeDefined();
+    expect(row!.initiatorName).toBeNull();
+  });
+});
+
 describe('VT-15 — exit criterion E4: the engine tables are disposable', () => {
   /*
    * The engine's store is a cache. If Apex owns run truth, then deleting the cache mid-run must
