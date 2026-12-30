@@ -483,6 +483,8 @@ export const AgentHarnessPanel: React.FC<AgentHarnessPanelProps> = ({
         thinking: thinkingTestId,
         steps: stepsTestId,
         toolGroup: toolGroupTestId,
+        thoughtProcess: thoughtProcessTestId,
+        thoughtProcessToggle: thoughtProcessToggleTestId,
       }}
     />
   ) : null;

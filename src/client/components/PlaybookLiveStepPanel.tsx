@@ -150,7 +150,7 @@ export const PlaybookLiveStepPanel: React.FC<PlaybookLiveStepPanelProps> = ({
           ) : isCloudAgent && step.agentRunId ? (
             <div className={styles.log}>
               <PlaybookStepLinks output={step.outputInline} />
-              <StepLog project={project} runId={runId} step={step} suspension={suspension} />
+              <StepLog project={project} runId={runId} step={step} suspension={suspension} repliesFirst />
             </div>
           ) : (
             <PlaybookStepSummary step={step} suspension={suspension} report={report} />

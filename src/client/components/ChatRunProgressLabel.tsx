@@ -4,9 +4,9 @@ import { friendlyChatProgressLabel, friendlyToolActivityLabel } from '../../shar
 import { activityStatusLine } from '../../shared/utils/agentActivity';
 import { cleanTargetLabel } from './agentChat/AgentToolGroup';
 import type { ToolProgress } from '../hooks/useChatStream';
+import { useSteadyText } from '../hooks/useSteadyText';
 
 const SHOW_ELAPSED_AFTER_SECONDS = 3;
-const TOOL_LABEL_HOLD_MS = 600;
 
 function toolTarget(args: unknown): string | null {
   const summary = args as { target?: unknown; args?: { target?: unknown } } | null | undefined;
@@ -38,7 +38,6 @@ export const ChatRunProgressLabel: React.FC<ChatRunProgressLabelProps> = ({
   const [startedAt, setStartedAt] = useState(() => turnStartedAt ?? Date.now());
   const [now, setNow] = useState(() => Date.now());
   const [wasWaiting, setWasWaiting] = useState(waiting);
-  const [heldToolLabel, setHeldToolLabel] = useState<string | null>(null);
 
   if (wasWaiting !== waiting) {
     setWasWaiting(waiting);
@@ -55,24 +54,13 @@ export const ChatRunProgressLabel: React.FC<ChatRunProgressLabelProps> = ({
     ? activityStatusLine(friendlyToolActivityLabel(running.toolName, running.args), toolTarget(running.args))
     : null;
 
-  useEffect(() => {
-    if (activeToolLabel) {
-      setHeldToolLabel(activeToolLabel);
-      return;
-    }
-    if (!heldToolLabel) return;
-    const timer = window.setTimeout(() => setHeldToolLabel(null), TOOL_LABEL_HOLD_MS);
-    return () => window.clearTimeout(timer);
-  }, [activeToolLabel, heldToolLabel]);
+  const currentLabel = activeToolLabel ?? friendlyChatProgressLabel(fallbackLabel, progressPhase);
+  const label = useSteadyText(waiting ? null : currentLabel) ?? currentLabel;
 
   if (waiting) {
     return <>{friendlyChatProgressLabel(fallbackLabel, progressPhase)}</>;
   }
 
-  const label =
-    activeToolLabel ??
-    heldToolLabel ??
-    friendlyChatProgressLabel(fallbackLabel, progressPhase);
   const parts = [label];
   const seconds = Math.floor((now - startedAt) / 1_000);
   if (seconds >= SHOW_ELAPSED_AFTER_SECONDS) parts.push(`${seconds}s`);

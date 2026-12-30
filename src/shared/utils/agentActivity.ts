@@ -50,11 +50,37 @@ export function toolActivity(toolName: string): string | null {
   return ACTIVITY_RULES.find(([pattern]) => pattern.test(words))?.[1] ?? null;
 }
 
+const PATH_START = String.raw`(^|[\s"'\`=(])(?:[A-Za-z]:)?`;
+/** Captures the separator only when more of the path follows. */
+const PATH_END = String.raw`(?:([\\/]+)(?=[^\s"'\`)])|[\\/]*(?=$|[\s"'\`)]))`;
+const UUID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+/** Folders that hold a run's copy of the repository. They mean nothing to a person. */
+const WORKSPACE_ROOTS = [
+  new RegExp(`${PATH_START}(?:[\\\\/][\\w.@~-]+)*[\\\\/]${UUID}${PATH_END}`, 'gi'),
+  new RegExp(`${PATH_START}[\\\\/]agent[\\\\/]repos[\\\\/][\\w.@~-]+${PATH_END}`, 'g'),
+];
+
+/** Makes the paths in a tool target relative to the repository. Null when nothing is left to show. */
+export function withoutWorkspaceRoot(target: string | null | undefined): string | null {
+  if (!target) return null;
+  const text = WORKSPACE_ROOTS.reduce((current, root) => current.replace(
+    root,
+    (_match, before: string, separator?: string) => (separator ? before : `${before}.`),
+  ), target).trim();
+  return text === '.' ? null : text || null;
+}
+
 const MAX_TARGET_CHARS = 80;
 
 /** One live status line: the kind of work, and the file, command or search when it is known. */
 export function activityStatusLine(label: string, target: string | null | undefined): string {
-  const text = target?.replace(/\s+/g, ' ').trim();
-  if (!text) return label;
-  return `${label}: ${text.length > MAX_TARGET_CHARS ? `${text.slice(0, MAX_TARGET_CHARS - 1)}…` : text}`;
+  const text = withoutWorkspaceRoot(target)?.replace(/\s+/g, ' ');
+  const isPath = Boolean(text && /[\\/]/.test(text) && !text.includes(' '));
+  // A file pattern such as `**/*.{ts,tsx}` does not help a person who reads the status.
+  if (!text || (text.includes('*') && !text.includes(' '))) return label;
+  if (text.length <= MAX_TARGET_CHARS) return `${label}: ${text}`;
+  // The end of a path has the file name. The start of a command has its name.
+  return isPath
+    ? `${label}: …${text.slice(-(MAX_TARGET_CHARS - 1))}`
+    : `${label}: ${text.slice(0, MAX_TARGET_CHARS - 1)}…`;
 }
