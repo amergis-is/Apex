@@ -20,6 +20,7 @@ const run: PlaybookRunDetail = {
   versionNumber: 1,
   status: 'suspended',
   initiatorUserId: 'owner',
+  initiatorDisplayName: null,
   startedAt: '2026-09-22T12:00:00.000Z',
   completedAt: null,
   currentStepId: 'gate',

@@ -73,7 +73,7 @@ const PlaybookRunRow: React.FC<PlaybookRunRowProps> = ({ run, project }) => {
         </span>
 
         <span className={styles.runMeta}>
-          started {absoluteTime(run.startedAt)} by {run.initiatorUserId}
+          started {absoluteTime(run.startedAt)} by {run.initiatorDisplayName ?? run.initiatorUserId}
         </span>
         <Link
           className={styles.runMeta}

@@ -84,21 +84,43 @@ export function hasLiveStep(run: PlaybookRunDetail | undefined): boolean {
   return isRunLive(run.status) || run.steps.some((s) => OPEN_STEP_STATUSES.has(s.status));
 }
 
+interface UsePlaybookRunsOptions {
+  enabled?: boolean;
+}
+
+function runsListUrl(project: string, filter?: PlaybookRunFilter, limit?: number): string {
+  const params = new URLSearchParams({ project });
+  if (filter) params.set('filter', filter);
+  if (limit !== undefined) params.set('limit', String(limit));
+  return `/api/playbooks/runs?${params.toString()}`;
+}
+
 /** Runs in a project, most recent first. Polls while any of them is still going. */
 export function usePlaybookRuns(
   project: string | undefined,
   filter?: PlaybookRunFilter,
+  options?: UsePlaybookRunsOptions,
 ) {
   return useQuery<PlaybookRunListResult>({
     queryKey: ['playbook-runs', project, filter],
-    queryFn: () =>
-      apiFetch<PlaybookRunListResult>(
-        `/api/playbooks/runs?project=${encodeURIComponent(project!)}${filter ? `&filter=${filter}` : ''}`
-      ),
-    enabled: !!project,
+    queryFn: () => apiFetch<PlaybookRunListResult>(runsListUrl(project!, filter)),
+    enabled: !!project && (options?.enabled ?? true),
     staleTime: 0,
     refetchInterval: (result) =>
       result.state.data?.runs.some((run) => isRunLive(run.status)) ? POLL_INTERVAL_MS : false,
+  });
+}
+
+/** Lightweight probe for whether the signed-in user has initiated any runs in the project. */
+export function usePlaybookInitiatorRunProbe(project: string | undefined, enabled: boolean) {
+  return useQuery<PlaybookRunListResult>({
+    queryKey: ['playbook-runs-initiator-probe', project],
+    queryFn: () =>
+      apiFetch<PlaybookRunListResult>(
+        runsListUrl(project!, 'initiated-by-me', 1)
+      ),
+    enabled: !!project && enabled,
+    staleTime: Infinity,
   });
 }
 

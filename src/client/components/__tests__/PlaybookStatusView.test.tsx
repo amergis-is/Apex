@@ -56,6 +56,7 @@ const SUMMARY = {
   versionNumber: 3,
   status: 'running' as const,
   initiatorUserId: 'someone',
+  initiatorDisplayName: null as string | null,
   startedAt: '2026-09-20T10:00:00.000Z',
   completedAt: null,
 };
@@ -66,13 +67,25 @@ const SUMMARY = {
  * Routed by URL rather than by call order so a test that expands a row is not coupled to how many
  * times the hook happened to poll.
  */
-function stubFetch(list: PlaybookRunListResult, detail?: PlaybookRunDetail): jest.Mock {
+interface StubFetchOptions {
+  /** Total returned by the initiator probe (`limit=1`). Defaults to `list.total`. */
+  initiatorProbeTotal?: number;
+}
+
+function stubFetch(
+  list: PlaybookRunListResult,
+  detail?: PlaybookRunDetail,
+  options?: StubFetchOptions,
+): jest.Mock {
+  const probeTotal = options?.initiatorProbeTotal ?? list.total;
   const mock = jest.fn(async (url: string) => {
     const body = url.includes('/definitions')
       ? { definitions: [] }
-      : url.includes('/runs/')
-        ? detail
-        : list;
+      : url.includes('filter=initiated-by-me') && url.includes('limit=1')
+        ? { runs: [], total: probeTotal }
+        : url.includes('/runs/')
+          ? detail
+          : list;
     return {
       ok: true,
       status: 200,
@@ -83,13 +96,13 @@ function stubFetch(list: PlaybookRunListResult, detail?: PlaybookRunDetail): jes
   return mock;
 }
 
-function renderView() {
+function renderView(initialEntry = '/') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <PlaybookStatusView selectedProject={PROJECT} />
       </MemoryRouter>
     </QueryClientProvider>
@@ -367,6 +380,118 @@ describe('VT-12 — accessibility: text statuses and keyboard-navigable rows', (
     await userEvent.keyboard('{Enter}');
 
     expect(await screen.findByTestId('playbook-step-list')).toBeInTheDocument();
+  });
+});
+
+describe('My runs / Everyone scope (#363)', () => {
+  it('defaults to My runs when the initiator probe reports runs', async () => {
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 }, undefined, { initiatorProbeTotal: 1 });
+
+    renderView();
+
+    expect(await screen.findByTestId('playbook-runs-scope-my')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('playbook-runs-scope-everyone')).toHaveAttribute('aria-pressed', 'false');
+
+    const listUrl = fetchMock.mock.calls.find((call) => {
+      const url = String(call[0]);
+      return url.includes('/api/playbooks/runs') && !url.includes('limit=1');
+    })?.[0];
+    expect(String(listUrl)).toContain('filter=initiated-by-me');
+  });
+
+  it('defaults to Everyone when the initiator probe is empty', async () => {
+    const otherRun = { ...SUMMARY, runId: 'run-other', initiatorUserId: 'other-user' };
+    stubFetch({ runs: [otherRun], total: 1 }, undefined, { initiatorProbeTotal: 0 });
+
+    renderView();
+
+    expect(await screen.findByTestId('playbook-runs-scope-everyone')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('playbook-runs-scope-my')).toHaveAttribute('aria-pressed', 'false');
+    expect(await screen.findByTestId('playbook-run-row')).toBeInTheDocument();
+    expect(screen.queryByTestId('playbook-runs-empty-state')).not.toBeInTheDocument();
+  });
+
+  it('switches fetch URLs when toggling scope', async () => {
+    const fetchMock = stubFetch(
+      { runs: [SUMMARY], total: 1 },
+      { ...SUMMARY, steps: [step({ stepId: 'ask' })], currentStepId: null, suspension: null },
+      { initiatorProbeTotal: 1 },
+    );
+
+    renderView();
+    await screen.findByTestId('playbook-runs-scope-my');
+
+    await userEvent.click(screen.getByTestId('playbook-runs-scope-everyone'));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((call) => {
+          const url = String(call[0]);
+          return url.includes('/api/playbooks/runs') && !url.includes('filter=');
+        }),
+      ).toBe(true);
+    });
+
+    await userEvent.click(screen.getByTestId('playbook-runs-scope-my'));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.filter((call) => String(call[0]).includes('filter=initiated-by-me')).length,
+      ).toBeGreaterThan(1);
+    });
+  });
+
+  it('shows starter display name on the row when present', async () => {
+    stubFetch(
+      { runs: [{ ...SUMMARY, initiatorDisplayName: 'Alex Starter' }], total: 1 },
+      undefined,
+      { initiatorProbeTotal: 1 },
+    );
+
+    renderView();
+
+    expect(await screen.findByTestId('playbook-run-row')).toHaveTextContent('Alex Starter');
+  });
+
+  it('falls back to initiator id when display name is missing', async () => {
+    stubFetch(
+      { runs: [{ ...SUMMARY, initiatorUserId: 'oid-fallback', initiatorDisplayName: null }], total: 1 },
+      undefined,
+      { initiatorProbeTotal: 1 },
+    );
+
+    renderView();
+
+    expect(await screen.findByTestId('playbook-run-row')).toHaveTextContent('oid-fallback');
+  });
+
+  it('hides scope controls on assigned-to-me deep links', async () => {
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, search: '?filter=assigned-to-me' },
+    });
+
+    const fetchMock = stubFetch({ runs: [SUMMARY], total: 1 });
+    renderView('/playbooks?filter=assigned-to-me');
+
+    await screen.findByTestId('playbook-run-row');
+    expect(screen.queryByTestId('playbook-runs-scope-my')).not.toBeInTheDocument();
+    expect(screen.getByText(/pending playbook gates assigned to you/i)).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some((call) => String(call[0]).includes('filter=assigned-to-me')),
+    ).toBe(true);
+
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  });
+
+  it('activates scope segments from the keyboard', async () => {
+    stubFetch({ runs: [SUMMARY], total: 1 }, undefined, { initiatorProbeTotal: 1 });
+
+    renderView();
+    const everyone = await screen.findByTestId('playbook-runs-scope-everyone');
+    everyone.focus();
+    await userEvent.keyboard('{Enter}');
+
+    await waitFor(() => expect(everyone).toHaveAttribute('aria-pressed', 'true'));
   });
 });
 

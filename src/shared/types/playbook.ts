@@ -425,6 +425,8 @@ export interface PlaybookRunSummary {
   versionNumber: number;
   status: PlaybookRunStatus;
   initiatorUserId: string;
+  /** Resolved from `app_users.display_name` on list reads; null when unknown. */
+  initiatorDisplayName: string | null;
   startedAt: string;
   completedAt: string | null;
 }
@@ -818,7 +820,7 @@ export interface PlaybookGateDetail {
   canDecide: boolean;
 }
 
-export type PlaybookRunFilter = 'assigned-to-me';
+export type PlaybookRunFilter = 'assigned-to-me' | 'initiated-by-me';
 
 export const playbookAssignedToMeHref = (runId?: string): string =>
   `/playbooks?filter=assigned-to-me${runId ? `&run=${encodeURIComponent(runId)}` : ''}`;

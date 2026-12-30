@@ -44,7 +44,13 @@ type RunRow = typeof playbookRuns.$inferSelect & {
   steps?: Array<Record<string, unknown>>;
 };
 
-function toSummary(run: RunRow): PlaybookRunSummary {
+/** Mutually exclusive list filters — gate assignment vs run initiator. */
+export interface ListRunsOptions {
+  assignedToUserId?: string;
+  initiatorUserId?: string;
+}
+
+function toSummary(run: RunRow, initiatorDisplayName: string | null = null): PlaybookRunSummary {
   return {
     runId: run.id,
     project: run.project,
@@ -54,6 +60,7 @@ function toSummary(run: RunRow): PlaybookRunSummary {
     versionNumber: run.definitionVersion.versionNumber,
     status: run.status,
     initiatorUserId: run.initiatorUserId,
+    initiatorDisplayName,
     startedAt: run.startedAt,
     completedAt: run.completedAt,
   };
@@ -132,16 +139,22 @@ function suspensionOf(steps: PlaybookStepRun[]): PlaybookSuspensionDetail | null
 export async function listRuns(
   project: string,
   limit: number,
-  assignedToUserId?: string,
+  options?: ListRunsOptions,
 ): Promise<PlaybookRunListResult> {
-  const assigned = assignedToUserId
-    ? await listPendingGateRows({ project, userId: assignedToUserId, limit: 10_000 })
+  if (options?.assignedToUserId && options?.initiatorUserId) {
+    throw new Error('listRuns: assignedToUserId and initiatorUserId are mutually exclusive.');
+  }
+
+  const assigned = options?.assignedToUserId
+    ? await listPendingGateRows({ project, userId: options.assignedToUserId, limit: 10_000 })
     : null;
   if (assigned && assigned.total === 0) return { runs: [], total: 0 };
   const runIds = assigned ? [...new Set(assigned.rows.map((row) => row.runId))] : [];
   const where = assigned
     ? and(eq(playbookRuns.project, project), inArray(playbookRuns.id, runIds))
-    : eq(playbookRuns.project, project);
+    : options?.initiatorUserId
+      ? and(eq(playbookRuns.project, project), eq(playbookRuns.initiatorUserId, options.initiatorUserId))
+      : eq(playbookRuns.project, project);
   const rows = await db.query.playbookRuns.findMany({
     where,
     orderBy: [desc(playbookRuns.startedAt)],
@@ -159,8 +172,14 @@ export async function listRuns(
     .from(playbookRuns)
     .where(where);
 
+  const typedRows = rows as unknown as RunRow[];
+  const initiatorIds = [...new Set(typedRows.map((row) => row.initiatorUserId))];
+  const names = initiatorIds.length > 0 ? await getDisplayNamesByIds(initiatorIds) : new Map<string, string | null>();
+
   return {
-    runs: (rows as unknown as RunRow[]).map(toSummary),
+    runs: typedRows.map((row) =>
+      toSummary(row, names.get(row.initiatorUserId)?.trim() || null)
+    ),
     total: totals?.total ?? 0,
   };
 }
@@ -203,14 +222,15 @@ export async function getRun(project: string, runId: string): Promise<PlaybookRu
       return title ? { ...step, title } : step;
     })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const summary = toSummary(run);
   const names = await getDisplayNamesByIds([
-    ...new Set([summary.initiatorUserId, ...steps.flatMap(peopleIdsOf)]),
+    ...new Set([run.initiatorUserId, ...steps.flatMap(peopleIdsOf)]),
   ]);
+  const initiatorName = names.get(run.initiatorUserId) ?? null;
+  const summary = toSummary(run, initiatorName?.trim() || null);
 
   return {
     ...summary,
-    initiatorName: names.get(summary.initiatorUserId) ?? null,
+    initiatorName,
     steps: steps.map((step) => withPeople(step, names)),
     currentStepId: currentStep(steps)?.stepId ?? null,
     suspension: suspensionOf(steps),

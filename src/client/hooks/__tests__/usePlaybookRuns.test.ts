@@ -49,6 +49,7 @@ function run(
     versionNumber: 1,
     status,
     initiatorUserId: 'someone',
+    initiatorDisplayName: null,
     startedAt: '2026-09-20T10:00:00.000Z',
     completedAt: null,
     steps,

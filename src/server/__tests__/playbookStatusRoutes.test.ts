@@ -73,6 +73,7 @@ const PROJECTION_RESULT = {
       versionNumber: 3,
       status: 'running',
       initiatorUserId: USER_OID,
+      initiatorDisplayName: 'Viewer',
       startedAt: '2026-09-20T10:00:00.000Z',
       completedAt: null,
     },
@@ -176,6 +177,57 @@ describe('VT-10 — the response is the projection, unreshaped', () => {
 
     await request(app).get('/api/playbooks/runs').query({ project: PROJECT, limit: '10' });
     expect(listRuns).toHaveBeenLastCalledWith(PROJECT, 10);
+  });
+});
+
+describe('initiated-by-me and assigned-to-me run list filters', () => {
+  it('passes the initiator user id to the projection for initiated-by-me', async () => {
+    const res = await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'initiated-by-me' });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(PROJECTION_RESULT);
+    expect(listRuns).toHaveBeenCalledWith(PROJECT, 50, { initiatorUserId: USER_OID });
+  });
+
+  it('returns 401 for initiated-by-me without a signed-in user', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/playbooks', playbooksRouter);
+
+    const res = await request(app)
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'initiated-by-me' });
+
+    expect(res.status).toBe(401);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 for an unknown filter', async () => {
+    const res = await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'foo' });
+
+    expect(res.status).toBe(400);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
+  it('still uses gate assignment for assigned-to-me', async () => {
+    const res = await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'assigned-to-me' });
+
+    expect(res.status).toBe(200);
+    expect(listRuns).toHaveBeenCalledWith(PROJECT, 50, { assignedToUserId: USER_OID });
+  });
+
+  it('does not treat initiated-by-me as assigned-to-me', async () => {
+    await request(buildApp())
+      .get('/api/playbooks/runs')
+      .query({ project: PROJECT, filter: 'initiated-by-me' });
+
+    expect(listRuns).not.toHaveBeenCalledWith(PROJECT, 50, { assignedToUserId: USER_OID });
   });
 });
 

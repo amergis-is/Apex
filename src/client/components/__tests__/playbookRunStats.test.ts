@@ -24,6 +24,7 @@ function run(
     versionNumber: 1,
     status,
     initiatorUserId: 'someone',
+    initiatorDisplayName: null,
     startedAt,
     completedAt,
   };

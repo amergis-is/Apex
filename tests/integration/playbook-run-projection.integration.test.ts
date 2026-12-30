@@ -262,6 +262,44 @@ describe('listRuns — the status view list', () => {
   });
 });
 
+describe('listRuns — initiator filter and display names (#363)', () => {
+  const INIT_PROJECT = 'InitiatorFilterProject';
+
+  beforeAll(async () => {
+    await seedRun({ project: INIT_PROJECT, name: 'mine-recent', initiator: USER_OID });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await seedRun({ project: INIT_PROJECT, name: 'mine-older', initiator: USER_OID });
+    await seedRun({ project: INIT_PROJECT, name: 'theirs', initiator: OTHER_USER_OID });
+  });
+
+  it('returns only runs for the requested initiator', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50, { initiatorUserId: USER_OID });
+
+    expect(result.total).toBe(2);
+    expect(result.runs).toHaveLength(2);
+    expect(result.runs.every((r) => r.initiatorUserId === USER_OID)).toBe(true);
+    expect(result.runs.map((r) => r.definitionName).sort()).toEqual(['mine-older', 'mine-recent']);
+  });
+
+  it('keeps newest-first order under an initiator filter', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50, { initiatorUserId: USER_OID });
+    const started = result.runs.map((r) => Date.parse(r.startedAt));
+
+    expect([...started].sort((a, b) => b - a)).toEqual(started);
+  });
+
+  it('includes initiator display names when resolvable', async () => {
+    const result = await projection.listRuns(INIT_PROJECT, 50, { initiatorUserId: USER_OID });
+
+    expect(result.runs[0]?.initiatorDisplayName).toBe('Projection User');
+  });
+
+  it('does not return runs from another project under initiator filter', async () => {
+    const result = await projection.listRuns('Apex', 50, { initiatorUserId: USER_OID });
+    expect(result.runs.every((r) => r.project === 'Apex')).toBe(true);
+  });
+});
+
 describe('VT-15 — exit criterion E4: the engine tables are disposable', () => {
   /*
    * The engine's store is a cache. If Apex owns run truth, then deleting the cache mid-run must

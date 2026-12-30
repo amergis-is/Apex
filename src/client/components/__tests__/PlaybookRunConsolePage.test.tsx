@@ -101,6 +101,7 @@ function parkedRun(): PlaybookRunDetail {
     versionNumber: 2,
     status: 'suspended',
     initiatorUserId: 'user-1',
+    initiatorDisplayName: null,
     startedAt: '2026-12-07T10:00:00.000Z',
     completedAt: null,
     steps: [
