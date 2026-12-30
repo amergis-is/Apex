@@ -52,7 +52,7 @@ jest.mock('../../hooks/usePlaybookRuns', () => ({
 }));
 
 jest.mock('../../hooks/useDevWorkbench', () => ({
-  useCloudAgentActivityStream: () => mockCloudStream,
+  usePlaybookCloudAgentActivityStream: () => mockCloudStream,
 }));
 
 jest.mock('../MarkdownWithMermaid', () => ({
@@ -969,6 +969,20 @@ describe('PlaybookLiveStepPanel', () => {
       renderPanel(build);
       expect(screen.getByTestId('playbook-cloud-agent-now')).toHaveTextContent('Setting up the agent workspace…');
       mockCloudStream = { events: [], isConnected: false, error: null };
+    });
+
+    it('shows a working build agent as Working before it sends any event', () => {
+      const build = agentStep({
+        stepType: 'cloud-agent', status: 'suspended', outputInline: null, agentRunId: 'agent-run-8', resumeToken: 'session-8',
+      });
+      const active = () => screen.getByRole('list', { name: 'Progress' }).querySelector('[data-state="active"]');
+      mockAgentRun = { status: 'queued', label: 'Queued' };
+      const { unmount } = renderPanel(build);
+      expect(active()).toHaveTextContent('Queued');
+      unmount();
+      mockAgentRun = { status: 'running', label: 'Working' };
+      renderPanel(build);
+      expect(active()).toHaveTextContent('Working');
     });
 
     it('opens a build step on the replies, with the reasoning behind its filter', () => {

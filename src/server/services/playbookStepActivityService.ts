@@ -232,6 +232,34 @@ function finishedChatThreadId(step: PlaybookStepRun): string | null {
   return (typeof saved === 'string' && saved) || step.resumeToken || null;
 }
 
+async function readAgentRun(runId: string) {
+  const [row] = await db.select({
+    status: agentRuns.status,
+    threadId: agentRuns.threadId,
+    progressPhase: agentRuns.progressPhase,
+    progressLabel: agentRuns.progressLabel,
+    queuedAt: agentRuns.queuedAt,
+    startedAt: agentRuns.startedAt,
+    progressAt: agentRuns.progressAt,
+    lastError: agentRuns.lastError,
+  }).from(agentRuns).where(eq(agentRuns.id, runId)).limit(1);
+  return row;
+}
+
+function agentRunState(
+  row: NonNullable<Awaited<ReturnType<typeof readAgentRun>>>,
+): NonNullable<PlaybookStepActivity['agentRun']> {
+  return {
+    status: row.status,
+    phase: row.progressPhase ?? null,
+    label: row.progressLabel ?? null,
+    queuedAt: row.queuedAt ?? null,
+    startedAt: row.startedAt ?? null,
+    progressAt: row.progressAt ?? null,
+    lastError: row.lastError ?? null,
+  };
+}
+
 export async function getPlaybookStepActivity(input: {
   project: string;
   runId: string;
@@ -248,6 +276,12 @@ export async function getPlaybookStepActivity(input: {
     agentRun: null,
     entries: [],
   };
+  if (step.stepType === 'cloud-agent' && step.agentRunId) {
+    // The log itself comes from the agent service as a stream. Only the saved status is read here.
+    const cloudRun = await readAgentRun(step.agentRunId);
+    if (cloudRun) activity.agentRun = agentRunState(cloudRun);
+    return activity;
+  }
   if (step.stepType !== 'cursor-agent' && step.stepType !== 'interactive-agent') return activity;
 
   // An interactive Agent task keeps one thread across turns and clears agentRunId between them,
@@ -285,30 +319,13 @@ export async function getPlaybookStepActivity(input: {
   }
   if (!turnRunIds.includes(step.agentRunId)) turnRunIds.push(step.agentRunId);
 
-  const [agentRun] = await db.select({
-    status: agentRuns.status,
-    threadId: agentRuns.threadId,
-    progressPhase: agentRuns.progressPhase,
-    progressLabel: agentRuns.progressLabel,
-    queuedAt: agentRuns.queuedAt,
-    startedAt: agentRuns.startedAt,
-    progressAt: agentRuns.progressAt,
-    lastError: agentRuns.lastError,
-  }).from(agentRuns).where(eq(agentRuns.id, step.agentRunId)).limit(1);
+  const agentRun = await readAgentRun(step.agentRunId);
   if (!agentRun) return activity;
   if (!activity.threadId && agentRun.threadId) {
     activity.threadId = agentRun.threadId;
   }
 
-  activity.agentRun = {
-    status: agentRun.status,
-    phase: agentRun.progressPhase ?? null,
-    label: agentRun.progressLabel ?? null,
-    queuedAt: agentRun.queuedAt ?? null,
-    startedAt: agentRun.startedAt ?? null,
-    progressAt: agentRun.progressAt ?? null,
-    lastError: agentRun.lastError ?? null,
-  };
+  activity.agentRun = agentRunState(agentRun);
   const thread = chatThread && agentRun.threadId === chatThreadId
     ? chatThread
     : await getThread(agentRun.threadId);

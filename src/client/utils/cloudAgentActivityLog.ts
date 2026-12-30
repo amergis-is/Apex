@@ -104,9 +104,3 @@ export function cloudAgentActivityLabel(
   }
   return null;
 }
-
-/** Queued until the first event, Working while the step is still live, Finished once it leaves. */
-export function cloudAgentPhaseIndex(eventCount: number, live: boolean): number {
-  if (!live) return 2;
-  return eventCount === 0 ? 0 : 1;
-}

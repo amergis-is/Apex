@@ -63,7 +63,7 @@ jest.mock('../PlaybookRunActions', () => ({
 }));
 
 jest.mock('../../hooks/useDevWorkbench', () => ({
-  useCloudAgentActivityStream: () => ({ events: [], error: null }),
+  usePlaybookCloudAgentActivityStream: () => ({ events: [], error: null }),
 }));
 
 jest.mock('../MarkdownWithMermaid', () => ({

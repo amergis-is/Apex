@@ -3330,9 +3330,25 @@ export async function getCloudAgentActivityStream(
     throw Object.assign(new Error('Cloud Agent run changed'), { status: 409 });
   }
 
-  const run = await db.query.agentRuns.findFirst({
-    where: eq(agentRuns.id, session.currentRunId),
+  const source = await streamCloudAgentRunActivity(session.currentRunId, session.project, deps);
+  return openPullRequestWhenAgentCompletes(source, async () => {
+    await getCloudAgentRunStatus(sessionId, userId, deps, adoUserToken);
   });
+}
+
+/**
+ * Follows one cloud agent run, read only. The caller decides who may read it: this checks only that
+ * the run belongs to `project`.
+ */
+export async function streamCloudAgentRunActivity(
+  runId: string,
+  project: string,
+  deps: CloudAgentServiceDeps = defaultDeps,
+): Promise<AsyncIterable<CloudAgentActivityEvent>> {
+  const run = await db.query.agentRuns.findFirst({ where: eq(agentRuns.id, runId) });
+  if (run?.projectId && run.projectId !== project) {
+    throw Object.assign(new Error('Cloud Agent run not found'), { status: 404 });
+  }
   if (
     !run
     || run.lane !== 'cloud-agent'
@@ -3341,15 +3357,11 @@ export async function getCloudAgentActivityStream(
   ) {
     throw Object.assign(new Error('Cloud Agent run is not ready to stream'), { status: 409 });
   }
-
-  const source = deps.streamCloudAgentRun({
-    project: session.project,
+  return deps.streamCloudAgentRun({
+    project,
     cloudAgentId: run.cloudAgentIdentity,
     cursorRunId: run.dispatchMessageId,
     ...cursorCloudCredentials(run.executionSnapshot),
-  });
-  return openPullRequestWhenAgentCompletes(source, async () => {
-    await getCloudAgentRunStatus(sessionId, userId, deps, adoUserToken);
   });
 }
 

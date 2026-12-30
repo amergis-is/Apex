@@ -82,6 +82,8 @@ import {
 import type { SkillBundleCompanion } from '../services/playbookSkillBundle';
 import { saveRequestAdoRefreshToken } from '../services/adoStoredUserToken';
 import { validateHarnessAttachments } from '../services/chatHarness/toolGrantResolver';
+import { getPlaybookCloudAgentActivityStream } from '../services/playbookCloudAgentActivityService';
+import { sendCloudAgentActivity } from '../utils/sseActivityStream';
 import { getPlaybookStepActivity } from '../services/playbookStepActivityService';
 import {
   PlaybookRecommendationError,
@@ -1648,6 +1650,18 @@ router.get(
     }
     res.json(activity);
   }
+);
+
+// The log of the cloud agent a step started, for anyone who may view the run.
+router.get(
+  '/runs/:runId/steps/:stepRunId/cloud-agent/stream',
+  requirePermission('playbooks:view'),
+  (req: Request, res: Response): Promise<void> =>
+    sendCloudAgentActivity(req, res, () => getPlaybookCloudAgentActivityStream({
+      project: resolveRequestProject(req)!,
+      runId: req.params.runId,
+      stepRunId: req.params.stepRunId,
+    }))
 );
 
 router.get(
