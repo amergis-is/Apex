@@ -1106,7 +1106,7 @@ function App() {
     );
   }
 
-  if ((currentView === 'playbooks' || currentView === 'skill-library') && (homeFlagsLoading || !menuConfigReady)) {
+  if ((currentView === 'playbooks' || currentView === 'skill-library') && (homeFlagsLoading || !menuConfigReady || !permissionsLoaded)) {
     return <ViewSkeleton />;
   }
 
