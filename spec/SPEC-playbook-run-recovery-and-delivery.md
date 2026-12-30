@@ -88,6 +88,7 @@ Pull request CI runs the full lint, build, and test suites. Do not run them in t
 | `src/server/services/playbookEngine/` | The only code that touches the workflow engine |
 | `src/server/services/playbookSteps/` | Step types and their adapters |
 | `src/server/services/playbookRunContext*.ts` | Shared run context (Part 5) |
+| `src/server/services/playbookRunCostWarningService.ts` | Cost warning (Part 5) |
 | `src/server/playbookTemplates/` | Shipped templates. Workflow content belongs here, not in platform code |
 | `src/shared/types/playbook*.ts` | Types that the client and server share |
 | `migrations/` | SQL migrations. New files sort after `20261230220000` |
@@ -206,7 +207,7 @@ The run context is a feature of the Playbook engine. It works for every Playbook
 
 1. **Start.** When the flag is on for the initiator and project, Apex creates one `playbook_run_contexts` row as the run starts. It pins one commit for each repository configured for the project. With no repository, the pin list is empty.
 2. **Before an agent step.** For `cursor-agent` and `interactive-agent`, the engine builds the context while it prepares the step. Authors do not connect anything.
-3. **Brief or Fresh.** The author sets `runContext` on the step. Brief gives the agent the shared notes. Fresh gives only the prompt and the note sections that `runContextInputs` names, by default none. Both read the pinned commit, unless the step sets `repositoryRef`.
+3. **Brief or Fresh.** The author sets `runContext` on the step. Brief gives the agent the shared notes. Fresh gives only the prompt and the note sections that `runContextInputs` names, by default none. Both read the pinned commit, unless the step sets `repositoryRef`. An agent that runs without the V2 worker has tools that read the project branch, not the pin. Its prompt says so.
 4. **After an agent step.** Apex adds the step's facts with sources, decisions, test commands, open questions, and the files it read. The agent reports the first four in a `<run-context>` block at the end of its reply. Apex removes the block before any person, output, or later prompt sees it. Apex takes the files from the recorded tool calls.
 5. **Size.** The notes in a prompt hold at most 12,000 characters. Decisions and open questions go in first, files last. The prompt says what was left out, and `playbook_step_metrics.context_omitted` stores it. The full notes stay in the database.
 6. **Permission.** The engine checks the run initiator before it builds the context, and an interactive step checks its assignee before it opens a chat or starts a turn. Pins and files of a repository that the project no longer uses are not shown.
@@ -214,7 +215,7 @@ The run context is a feature of the Playbook engine. It works for every Playbook
 
 A step with no `runContext` value behaves as it did before, also when the flag is on. Turning the flag off affects new runs only.
 
-`agent-task` is not a step type in this code. A new agent step type joins when it is added to `RUN_CONTEXT_STEP_TYPES`.
+`agent-task` is not a step type in this code. A new agent step type joins when its entry in `playbookSteps/registry.ts` sets `takesRunContext`.
 
 ### Choices made for the user
 
@@ -227,7 +228,7 @@ A step with no `runContext` value behaves as it did before, also when the flag i
 | 12,000 characters, about 3,000 tokens | A larger limit carries more but adds cost to each step |
 | Each turn of a chat gets the notes again | Only the first turn. A new worker would not have them |
 | A repository listed on two branches uses the branch of the default project setting | One pin for each branch. This breaks "one commit per repository" |
-| A pin that fails at the start is tried again before the first step that needs it. A second failure stops that step, and Retry works | Refuse to start the run |
+| A pin that fails at the start is tried again before the first step that needs it. A second failure, or a chat that cannot store its pin, stops that step, and Retry works | Refuse to start the run |
 | Cloud agents get no context | Add them later. Delivery receives approved documents already |
 | New agent steps on the canvas start as Brief | Leave them empty. Authors would then miss the feature |
 
@@ -235,14 +236,14 @@ A step with no `runContext` value behaves as it did before, also when the flag i
 
 Confirmed in code:
 
-1. Delivery cost is not known when the SDK reports no usage. Apex guessed the tokens from the prompt and the result. The run page now shows such a cost as unknown and the total as "at least".
+1. Delivery cost is not known when the SDK reports no usage. Apex guessed the tokens from the prompt and the result. The run page now shows such a cost as unknown. The total leaves it out and says "at least". A cost that comes from exact tokens but not from a price row, or from the hourly allocation, shows as estimated.
 2. The run total took the best label of any step, so one computed cost hid an estimated one. It now takes the weakest label.
 3. The token total left out cache writes, the most expensive cache class. Two steps could show the same tokens and different costs. The total now includes them.
 4. `aiCostAllocationService` replaces each cost with a share of the hour's bill, by input and output tokens only. Work of another step in the same hour can move cost to `qa`. This is the likely cause of the `qa` price, but it is inferred. It is not changed here.
 
 ### Cost warning
 
-An author sets a warning value in US dollars for a Playbook. The reconciliation sweep compares it with the recorded cost and tells the initiator once per run. The run page shows the warning. It never stops a run. No value is set by default.
+An author sets a warning value in US dollars for a Playbook. The reconciliation sweep adds the costs that are not unknown, compares the sum with the value, and tells the initiator once per run. The sweep also checks runs that ended in the last two hours. The run page shows the warning after the sweep records it. It never stops a run. No value is set by default.
 
 **Open decision: hard limit.** A limit could refuse the next agent step once the recorded cost passes a value. The user must decide who may raise it, whether an unknown delivery cost counts, and what happens to approved work.
 
@@ -282,6 +283,8 @@ Not implemented. A branch ends the main path: its arms cannot join again (`chain
 8. Permission removed during a run: the step stops, and no context reaches an agent.
 9. Two runs, or two projects, never share notes.
 10. A run over its warning value sends one warning and continues.
+
+Tests: `tests/integration/playbook-run-context.integration.test.ts`, `src/server/__tests__/playbookRunContextNotes.test.ts`, `playbookRunUsageService.test.ts`, `playbookAgentTaskDispatch.test.ts`, and `src/client/components/__tests__/PlaybookRunContextField.test.tsx`.
 
 ### Flag cleanup
 
