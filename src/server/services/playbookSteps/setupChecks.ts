@@ -5,7 +5,7 @@
  * nothing has no entry. The adapter still checks again when the step runs, because settings can
  * change while a run waits.
  */
-import type { PlaybookGraph } from '../../../shared/types/playbook';
+import type { PlaybookGraph, PlaybookSetupGap } from '../../../shared/types/playbook';
 import { checkBuildSetup } from './buildAdapter';
 import { checkCloudAgentSetup } from './cloudAgentAdapter';
 import { checkInterviewSetup } from './interviewAdapter';
@@ -25,12 +25,6 @@ const SETUP_CHECKS: Readonly<Record<string, PlaybookSetupCheck>> = {
   'cloud-agent': checkCloudAgentSetup,
   interview: checkInterviewSetup,
 };
-
-export interface PlaybookSetupGap {
-  stepId: string;
-  stepTitle: string;
-  message: string;
-}
 
 export class PlaybookSetupRequiredError extends Error {
   constructor(readonly gaps: readonly PlaybookSetupGap[]) {

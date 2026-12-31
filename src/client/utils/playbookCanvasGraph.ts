@@ -49,7 +49,6 @@ export function flowNodeType(stepType: string): string {
 
 export function initialStepConfig(stepType: string): Record<string, unknown> {
   if (stepType === 'connector') return defaultPlaybookConnectorConfig();
-  // Without the run-context flag the server ignores the value.
   return startsWithRunNotes(stepType) ? { runContext: 'brief' } : {};
 }
 

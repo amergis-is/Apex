@@ -274,8 +274,9 @@ export function newGraphIssues(
   candidate: PlaybookGraph
 ): PlaybookDryRunIssue[] {
   const existing = new Set(collectGraphIssues(base).map(issueKey));
+  // The author can add a plan with no step selected, and connect it on the canvas afterwards.
   return collectGraphIssues(candidate).filter(
-    (issue) => !existing.has(issueKey(issue))
+    (issue) => issue.kind !== 'unconnected' && !existing.has(issueKey(issue))
   );
 }
 

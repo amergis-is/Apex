@@ -35,6 +35,18 @@ it('counts the problems and lists each, including those that belong to the whole
   expect(list).toHaveTextContent('references a step that is not on the canvas');
 });
 
+it('lists project setup apart from the problems in the graph', () => {
+  const onSelectNode = jest.fn();
+  const setup = [{ stepId: 'ship', stepTitle: 'Build the change', message: 'Set the merge branch in Project Settings.' }];
+  render(<PlaybookIssueSummary issues={[]} setup={setup} onSelectNode={onSelectNode} />);
+
+  expect(screen.queryByTestId('playbook-issue-summary-toggle')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('playbook-setup-summary-toggle'));
+  expect(screen.getByTestId('playbook-setup-summary-list')).toHaveTextContent('Set the merge branch in Project Settings.');
+  fireEvent.click(screen.getByTestId('playbook-setup-summary-node-ship'));
+  expect(onSelectNode).toHaveBeenCalledWith('ship');
+});
+
 it('selects the step a problem is on', () => {
   const onSelectNode = jest.fn();
   render(<PlaybookIssueSummary issues={ISSUES} onSelectNode={onSelectNode} />);

@@ -8,6 +8,7 @@ import type {
   PlaybookNotificationRuleInput,
   PlaybookRunLimits,
   PlaybookRunLimitsView,
+  PlaybookSetupGap,
   PlaybookSkillOption,
   PlaybookSubscriptionMode,
   PlaybookStepTypePaletteItem,
@@ -41,7 +42,7 @@ export function usePlaybookGraphIssues(
   enabled: boolean,
 ) {
   const settled = useDebouncedValue(graph, 400);
-  return useQuery<{ issues: PlaybookDryRunIssue[] }>({
+  return useQuery<{ issues: PlaybookDryRunIssue[]; setup?: PlaybookSetupGap[] }>({
     queryKey: ['playbook-graph-issues', project, JSON.stringify(settled)],
     queryFn: () =>
       apiRequest('/api/playbooks/graph/validate', {

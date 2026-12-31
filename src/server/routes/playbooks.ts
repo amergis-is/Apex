@@ -32,7 +32,8 @@ import {
 } from '../services/playbookGuardService';
 import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilityService';
 import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionCapabilityService';
-import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph } from '../../shared/types/playbook';
+import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph, type PlaybookSetupGap } from '../../shared/types/playbook';
+import { findPublishSetupGaps, PlaybookPublishSetupError } from '../services/playbookPublishSetup';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
 import {
   getVersionOverview,
@@ -147,7 +148,7 @@ import {
   updatePlaybookRunLimits,
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
-import { PlaybookSetupRequiredError } from '../services/playbookSteps/setupChecks';
+import { findPlaybookSetupGaps, PlaybookSetupRequiredError } from '../services/playbookSteps/setupChecks';
 import { PlaybookStepBlockedError } from '../services/playbookSteps/stepBlocked';
 import { getPlaybookRunMeasurements } from '../services/playbookRunContextService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
@@ -286,6 +287,11 @@ function sendDefinitionError(error: unknown, res: Response): boolean {
     || error instanceof PlaybookTemplateConfirmationRequiredError
   ) {
     res.status(400).json({ error: error.message });
+    return true;
+  }
+
+  if (error instanceof PlaybookPublishSetupError) {
+    res.status(409).json({ error: error.message, code: 'PLAYBOOK_SETUP_REQUIRED', gaps: error.gaps, ...scope });
     return true;
   }
 
@@ -1194,6 +1200,22 @@ router.post(
   },
 );
 
+/** Setup that the project must complete before this draft can be published or run. */
+async function findDraftSetupGaps(project: string, graph: PlaybookGraph, userId: string | undefined): Promise<PlaybookSetupGap[]> {
+  try {
+    const gaps = [
+      ...(await findPublishSetupGaps(project, graph)),
+      ...(userId ? await findPlaybookSetupGaps({ graph, project, userId }) : []),
+    ];
+    // Both checks can report one step. The first message is enough to act on.
+    return gaps.filter((gap, index) => gaps.findIndex(({ stepId }) => stepId === gap.stepId) === index);
+  } catch (error) {
+    // Publish and run start check again, so a failed read here must not hide the graph problems.
+    console.warn('[playbooks] could not check the project setup:', error instanceof Error ? error.message : String(error));
+    return [];
+  }
+}
+
 /**
  * Every problem in a graph, for the canvas to mark on the steps and connections they are on.
  * Takes the graph in the body, so it also checks edits that are not saved yet.
@@ -1211,7 +1233,7 @@ router.post(
       res.status(400).json({ error: 'graph must contain valid nodes and edges arrays' });
       return;
     }
-    res.json({ issues: collectGraphIssues(graph) });
+    res.json({ issues: collectGraphIssues(graph), setup: await findDraftSetupGaps(project, graph, getUserId(req)) });
   },
 );
 

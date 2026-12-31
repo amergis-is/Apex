@@ -12,7 +12,7 @@ jest.mock('../../src/server/services/featureFlagService', () => ({
 import express from 'express';
 import pg from 'pg';
 import request from 'supertest';
-import { nameBranchEdgesByTarget, syncBranchEdges } from '../../src/client/utils/playbookCanvasGraph';
+import { flowToGraph, graphToFlow, nameBranchEdgesByTarget, syncBranchEdges } from '../../src/client/utils/playbookCanvasGraph';
 import type { PlaybookGraph, PlaybookGraphNode } from '../../src/shared/types/playbook';
 import { getSuperAdminEmails } from '../../src/server/utils/superAdmin';
 import { createScratchDatabase, type ScratchDatabase } from './support/scratch-db';
@@ -101,8 +101,9 @@ function graphProblems(graph: PlaybookGraph): string[] {
 async function newProject(name: string) {
   await client.query(`INSERT INTO project_menu_settings (project,enabled_views) VALUES ($1,'["playbooks"]')`, [name]);
   const { rows } = await client.query(`INSERT INTO project_skill_settings
-    (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default)
-    VALUES ($1,'github',$2,'main','Repository',true) RETURNING id`, [name, REPO]);
+    (project,skill_provider,skill_repo,skill_branch,friendly_name,is_default,interview_skill_options)
+    VALUES ($1,'github',$2,'main','Repository',true,$3) RETURNING id`,
+  [name, REPO, JSON.stringify([{ key: 'build-intake', friendlyName: 'Build intake', path: '.cursor/skills/build-intake/SKILL.md' }])]);
   await client.query(`INSERT INTO project_cloud_agent_delivery (settings_id,target_branch) VALUES ($1,'main')`, [rows[0].id]);
 }
 
@@ -131,25 +132,103 @@ it('installs every shipped template into a new project with working connections 
   }
 });
 
-it('publishes the agent skills template after an edit on the canvas', async () => {
-  const project = 'New agent-skills-to-pr';
-  const { rows: [definition] } = await client.query('SELECT id FROM playbook_definitions WHERE project=$1', [project]);
-  const { body: detail } = await request(app).get(`/definitions/${definition.id}`).query({ project });
-  const opened = nameBranchEdgesByTarget(detail.draft.graph);
-  const graph = syncBranchEdges({
+/** The author opens the stored draft on the canvas and edits the last step. */
+function editOnCanvas(draft: PlaybookGraph): PlaybookGraph {
+  const flow = graphToFlow(nameBranchEdgesByTarget(draft), {}, {});
+  const opened = flowToGraph(flow.nodes, flow.edges);
+  return syncBranchEdges({
     ...opened,
-    nodes: opened.nodes.map((node) => (node.id === 'report' ? { ...node, title: 'Tell me the result' } : node)),
+    nodes: opened.nodes.map((node, index) => (index === opened.nodes.length - 1 ? { ...node, title: 'Edited on the canvas' } : node)),
   });
+}
+
+const arrows = (graph: PlaybookGraph) => graph.edges.map((edge) => `${edge.from} -> ${edge.to}`).sort();
+
+it('saves, checks and publishes every shipped template after an edit on the canvas', async () => {
+  for (const template of catalog.loadPlaybookTemplateCatalog()) {
+    const key = template.templateKey;
+    const project = `New ${key}`;
+    const { rows: [definition] } = await client.query('SELECT id FROM playbook_definitions WHERE project=$1', [project]);
+    const { body: detail } = await request(app).get(`/definitions/${definition.id}`).query({ project });
+    const graph = editOnCanvas(detail.draft.graph);
+
+    const checked = await request(app).post('/graph/validate').send({ project, graph });
+    expect([key, checked.status, checked.body]).toEqual([key, 200, { issues: [], setup: [] }]);
+
+    const saved = await request(app).put(`/definitions/${definition.id}/draft`).send({
+      project, name: detail.definition.name, description: detail.definition.description, graph,
+      expectedDraftUpdatedAt: detail.draft.updatedAt,
+    });
+    expect([key, saved.status, saved.body.error]).toEqual([key, 200, undefined]);
+
+    const published = await request(app).post(`/definitions/${definition.id}/publish`).send({
+      project, expectedDraftUpdatedAt: saved.body.draft.updatedAt,
+    });
+    expect([key, published.status, published.body.error]).toEqual([key, 201, undefined]);
+
+    const { rows: [version] } = await client.query(
+      `SELECT graph FROM playbook_definition_versions WHERE definition_id=$1 AND status='published'`, [definition.id]);
+    expect([key, graphProblems(version.graph)]).toEqual([key, []]);
+    expect([key, arrows(version.graph)]).toEqual([key, arrows(template.graph)]);
+    expect(byId(version.graph).map(({ id, config }) => ({ id, config }))).toEqual(byId(graph).map(({ id, config }) => ({ id, config })));
+  }
+});
+
+it('uses only step types that an author can add, apart from the two templates Apex starts itself', async () => {
+  const { body } = await request(app).get('/step-types').query({ project: 'New agent-skills-to-pr' });
+  const addable = new Set(body.items.filter((item: { addable: boolean }) => item.addable).map((item: { stepType: string }) => item.stepType));
+  // Another part of Apex starts these runs and supplies what the step needs. No other template may
+  // use a step that the palette does not offer, and a connector step is retired everywhere.
+  const startedByApex: Record<string, string[]> = { 'core-interview': ['interview'], 'build-from-prompt': ['interview', 'build'] };
+  for (const template of catalog.loadPlaybookTemplateCatalog()) {
+    const notAddable = [...new Set(template.graph.nodes.map(({ stepType }) => stepType))].filter((type) => !addable.has(type));
+    expect([template.templateKey, notAddable]).toEqual([template.templateKey, startedByApex[template.templateKey] ?? []]);
+    expect(notAddable).not.toContain('connector');
+  }
+});
+
+it('shows missing project setup as setup to complete, and still saves the draft', async () => {
+  const project = 'Project without setup';
+  await client.query(`INSERT INTO project_menu_settings (project,enabled_views) VALUES ($1,'["playbooks"]')`, [project]);
+  const installed = await request(app).post('/templates/agent-skills-to-pr/install').send({ project });
+  expect(installed.status).toBe(201);
+  const graph = editOnCanvas(installed.body.draft.graph);
+  const checked = await request(app).post('/graph/validate').send({ project, graph });
+  expect(checked.body).toEqual({
+    issues: [],
+    setup: [{ stepId: 'deliver', stepTitle: expect.any(String), message: expect.stringContaining('Project Settings') }],
+  });
+  const saved = await request(app).put(`/definitions/${installed.body.definition.id}/draft`).send({
+    project, name: installed.body.definition.name, graph, expectedDraftUpdatedAt: installed.body.draft.updatedAt,
+  });
+  expect(saved.status).toBe(200);
+  const published = await request(app).post(`/definitions/${installed.body.definition.id}/publish`)
+    .send({ project, expectedDraftUpdatedAt: saved.body.draft.updatedAt });
+  expect(published.status).toBe(409);
+  expect(published.body).toMatchObject({ code: 'PLAYBOOK_SETUP_REQUIRED', nodeId: 'deliver', gaps: checked.body.setup });
+});
+
+it('shows an interview profile that the project does not offer as setup', async () => {
+  const project = 'Project without setup';
+  const { graph } = catalog.loadPlaybookTemplateCatalog().find(({ templateKey }) => templateKey === 'build-from-prompt')!;
+  const checked = await request(app).post('/graph/validate').send({ project, graph });
+  expect(checked.body.issues).toEqual([]);
+  expect(checked.body.setup).toContainEqual({
+    stepId: 'intake', stepTitle: expect.any(String), message: expect.stringContaining('interview profile "build-intake"'),
+  });
+});
+
+it('saves a draft that has structure problems, and refuses to publish it', async () => {
+  const project = 'New agent-skills-to-pr';
+  const { rows: [definition] } = await client.query('SELECT id, name FROM playbook_definitions WHERE project=$1', [project]);
+  const { body: detail } = await request(app).get(`/definitions/${definition.id}`).query({ project });
+  const graph = { ...detail.draft.graph, nodes: [...detail.draft.graph.nodes, { id: 'loose', stepType: 'notify', title: 'Loose', config: { title: 'x' } }] };
   const saved = await request(app).put(`/definitions/${definition.id}/draft`).send({
-    project, name: detail.definition.name, description: detail.definition.description, graph,
-    expectedDraftUpdatedAt: detail.draft.updatedAt,
+    project, name: definition.name, graph, expectedDraftUpdatedAt: detail.draft.updatedAt,
   });
-  expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+  expect(saved.status).toBe(200);
   const published = await request(app).post(`/definitions/${definition.id}/publish`)
     .send({ project, expectedDraftUpdatedAt: saved.body.draft.updatedAt });
-  expect([published.status, published.body.error]).toEqual([201, undefined]);
-  const { rows: [version] } = await client.query(
-    `SELECT graph FROM playbook_definition_versions WHERE definition_id=$1 AND status='published'`, [definition.id]);
-  expect(graphProblems(version.graph)).toEqual([]);
-  expect(byId(version.graph).map(({ id, config }) => ({ id, config }))).toEqual(byId(graph).map(({ id, config }) => ({ id, config })));
+  expect(published.status).toBe(400);
+  expect(published.body).toMatchObject({ nodeId: 'loose', error: expect.stringContaining('"loose" is not connected') });
 });

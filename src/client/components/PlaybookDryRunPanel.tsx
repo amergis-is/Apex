@@ -22,6 +22,7 @@ const ISSUE_KIND_LABELS: Record<string, string> = {
   stub: 'Stub output',
   branch: 'Branch',
   capability: 'Capability',
+  unconnected: 'Not connected',
 };
 
 export const PlaybookDryRunPanel: React.FC<PlaybookDryRunPanelProps> = ({

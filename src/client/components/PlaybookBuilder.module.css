@@ -900,6 +900,10 @@
   cursor: pointer;
 }
 
+.issueSummaryToggle[data-kind='setup'] {
+  color: var(--text-primary);
+}
+
 .issueSummaryToggle svg:last-child {
   margin-left: auto;
 }

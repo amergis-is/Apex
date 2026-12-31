@@ -14,6 +14,7 @@ import {
   useNodesState,
   useEdgesState,
   useReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
   type Node,
@@ -257,6 +258,17 @@ function PlaybookCanvasInner({
     edgesRef.current = edges;
   }, [nodes, edges]);
 
+  // Rebuilt nodes have no measured size, and React Flow hides them until it measures them. If a
+  // measurement of the old nodes arrives just before the rebuild, React Flow drops it and does not
+  // measure again, so the steps or their arrows stay hidden. Ask for one after each rebuild.
+  const rebuilt = useRef(false);
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (!rebuilt.current) return;
+    rebuilt.current = false;
+    updateNodeInternals(nodes.map((node) => node.id));
+  }, [nodes, updateNodeInternals]);
+
   useEffect(() => {
     const revision = JSON.stringify({ graph, positions, selectedNodeId });
     const overlay = JSON.stringify({
@@ -290,6 +302,7 @@ function PlaybookCanvasInner({
     graphRevision.current = revision;
     overlayRevision.current = overlay;
     const next = graphToFlow(graph, positions, stepLabels);
+    rebuilt.current = true;
     setNodes(
       next.nodes.map((node) => ({
         ...node,

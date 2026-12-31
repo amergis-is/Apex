@@ -675,6 +675,7 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
           {canAuthor ? (
             <PlaybookIssueSummary
               issues={issues}
+              setup={graphIssues.data?.setup}
               onSelectNode={(nodeId) => {
                 setDryRunOpen(false);
                 setTriggersOpen(false);

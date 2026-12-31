@@ -223,7 +223,14 @@ export interface PlaybookSkillOption {
   unavailableReason?: string;
 }
 
-export type PlaybookDryRunIssueKind = 'graph' | 'stub' | 'branch' | 'capability';
+export type PlaybookDryRunIssueKind = 'graph' | 'stub' | 'branch' | 'capability' | 'unconnected';
+
+/** A project setting or feature flag that a step needs before it can run. */
+export interface PlaybookSetupGap {
+  stepId: string;
+  stepTitle: string;
+  message: string;
+}
 
 export interface PlaybookDryRunIssue {
   /** The step or connector the problem is on. Empty when it belongs to the whole graph. */
