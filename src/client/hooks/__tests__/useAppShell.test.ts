@@ -179,3 +179,51 @@ describe('useAppShell – work-board flag', () => {
     expect(result.current.usesBoardWorkItems).toBe(false);
   });
 });
+
+describe('useAppShell – theme', () => {
+  beforeEach(() => {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ authenticated: true, user: { name: 'Test' } }) })
+      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(mockPermissionsResponse()) });
+  });
+
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  async function renderShell() {
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useAppShell(), { wrapper });
+    await waitFor(() => expect(result.current.permissionsLoaded).toBe(true));
+    return result;
+  }
+
+  it('restores a stored Blossom theme', async () => {
+    localStorage.setItem('theme', 'blossom');
+    const result = await renderShell();
+
+    expect(result.current.theme).toBe('blossom');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'blossom');
+  });
+
+  it('applies and stores Blossom when the user selects it', async () => {
+    const result = await renderShell();
+
+    act(() => { result.current.setThemeMode('blossom'); });
+
+    expect(result.current.theme).toBe('blossom');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'blossom');
+    expect(localStorage.getItem('theme')).toBe('blossom');
+  });
+
+  it.each([
+    ['nothing is stored', null],
+    ['the stored value is not a theme', 'not-a-theme'],
+  ])('uses Amergis when %s', async (_case, stored) => {
+    if (stored) localStorage.setItem('theme', stored);
+    const result = await renderShell();
+
+    expect(result.current.theme).toBe('amergis');
+    expect(document.documentElement).toHaveAttribute('data-theme', 'amergis');
+  });
+});
