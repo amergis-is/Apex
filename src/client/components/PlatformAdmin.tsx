@@ -3,6 +3,8 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { OBSERVABILITY_VIEWER_FLAG } from '../../shared/types/observability';
+import { USER_FEEDBACK_FLAG } from '../../shared/types/featureFlags';
+import { PlatformAdminUserFeedback } from './PlatformAdminUserFeedback';
 import { useAppShell } from '../hooks/useAppShell';
 import { sortByLabel } from '../utils/sortByLabel';
 import { useFeatureFlag } from '../hooks/useFeatureFlags';
@@ -81,7 +83,7 @@ const userAccessSchema = z.object({
 
 type UserAccessFormValues = z.infer<typeof userAccessSchema>;
 
-type PlatformAdminTab = 'access' | 'menu' | 'user-access' | 'dev-access' | 'builds' | 'flags' | 'skills' | 'skill-health' | 'walkthroughs' | 'observability';
+type PlatformAdminTab = 'access' | 'menu' | 'user-access' | 'dev-access' | 'builds' | 'flags' | 'skills' | 'skill-health' | 'walkthroughs' | 'observability' | 'user-feedback';
 
 function resolveGroundingRolloutStage(
   flags: FeatureFlagWithRules[],
@@ -227,6 +229,7 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
   const [menuSavedProject, setMenuSavedProject] = useState<string | null>(null);
   const { selectedProject, isSuperAdmin } = useAppShell();
   const observabilityViewerEnabled = useFeatureFlag(OBSERVABILITY_VIEWER_FLAG, selectedProject);
+  const userFeedbackEnabled = useFeatureFlag(USER_FEEDBACK_FLAG, selectedProject);
 
   const {
     data: projects = [],
@@ -500,6 +503,31 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
               // @feature-flag:observability-viewer enabled-end
               // @feature-flag:observability-viewer end
             })()}
+            {(() => {
+              // @feature-flag:user-feedback start winner=enabled
+              if (!(isSuperAdmin && userFeedbackEnabled)) {
+                // @feature-flag:user-feedback disabled-start
+                return null;
+                // @feature-flag:user-feedback disabled-end
+              }
+              // @feature-flag:user-feedback enabled-start
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  id="platform-admin-tab-user-feedback"
+                  aria-selected={activeTab === 'user-feedback'}
+                  aria-controls="platform-admin-panel-user-feedback"
+                  className={`${styles.tabButton} ${activeTab === 'user-feedback' ? styles.tabButtonActive : ''}`}
+                  onClick={() => setActiveTab('user-feedback')}
+                  {...{ 'data-testid': 'platform-admin-tab-user-feedback' }}
+                >
+                  User Feedback
+                </button>
+              );
+              // @feature-flag:user-feedback enabled-end
+              // @feature-flag:user-feedback end
+            })()}
           </div>
 
           {activeTab === 'access' && (
@@ -660,6 +688,28 @@ export const PlatformAdmin: React.FC<PlatformAdminProps> = ({
             );
             // @feature-flag:observability-viewer enabled-end
             // @feature-flag:observability-viewer end
+          })()}
+          {(() => {
+            // @feature-flag:user-feedback start winner=enabled
+            if (!(isSuperAdmin && userFeedbackEnabled && activeTab === 'user-feedback')) {
+              // @feature-flag:user-feedback disabled-start
+              return null;
+              // @feature-flag:user-feedback disabled-end
+            }
+            // @feature-flag:user-feedback enabled-start
+            return (
+              <div
+                id="platform-admin-panel-user-feedback"
+                role="tabpanel"
+                aria-labelledby="platform-admin-tab-user-feedback"
+                className={styles.tabPanel}
+                {...{ 'data-testid': 'platform-admin-panel-user-feedback' }}
+              >
+                <PlatformAdminUserFeedback />
+              </div>
+            );
+            // @feature-flag:user-feedback enabled-end
+            // @feature-flag:user-feedback end
           })()}
         </main>
       )}
