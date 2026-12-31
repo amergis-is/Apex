@@ -153,3 +153,13 @@ docker stop apex-redis apex-dapr-sidecar apex-dapr-placement apex-dapr-scheduler
 | Sign-in goes to the Dev site | `AZURE_REDIRECT_URL` has the Dev value. Run step 4. |
 | A background job must run for a test | Use `local`, remove `BACKGROUND_JOBS_MODE`, and tell the user that some jobs change real Azure DevOps items. |
 | `[mcp/maxview] Mounted at /mcp/maxview (configured=false)` | `app-scrum-dev` does not have `MAXVIEW_MCP_*`. Add `MAXVIEW_MCP_BASE_URL` and `MAXVIEW_MCP_USERNAME`/`MAXVIEW_MCP_PASSWORD` (or `MAXVIEW_MCP_TOKEN`) to `.env`, then restart Apex. |
+
+## Maintenance
+
+Update this skill in the same PR when the PR changes any of these:
+
+- A required local env key in `.env.example`, especially a key that `app-scrum-dev` does not have.
+- A `package.json` script this skill calls, the Node version, ports 3000, 3001, 5432 or 8080, or a Docker service in `scripts/dev/`.
+- A background job that acts on shared data, or the `BACKGROUND_JOBS_MODE` rule.
+
+Then re-run the local verify steps in Step 7. Do not claim a new local path works from health checks alone.
