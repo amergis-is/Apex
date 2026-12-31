@@ -28,6 +28,13 @@ export interface PlaybookConnectorOperation {
   /** No handler yet. Flip `access` to its real effect when the handler is added. */
   recordsOnly?: boolean;
   /**
+   * A write whose handler keeps a stored key for each record, so running it again for the same step
+   * finds the record instead of creating a second one. Only such a write can run in an agent step.
+   */
+  repeatable?: boolean;
+  /** The response names a commit in `headSha`, so an agent step can read the code at it. */
+  returnsHeadCommit?: boolean;
+  /**
    * Name of the link to the record in the response, for example `Release {tagName}`. `{field}` reads
    * a response field. Leave it out when the web address already tells what the record is.
    */
@@ -40,6 +47,19 @@ export interface PlaybookConnectorDefinition {
   label: string;
   description: string;
   operations: readonly PlaybookConnectorOperation[];
+}
+
+/** The parts of an operation response that a step output keeps. */
+export interface PlaybookConnectorResult {
+  issueNumber?: number;
+  issueUrl?: string;
+  issueLinks?: string;
+  links?: Array<{ label: string; url: string }>;
+  headSha?: string;
+  statusNote?: string;
+  statusAttention?: boolean;
+  result?: string;
+  truncated?: boolean;
 }
 
 export const PLAYBOOK_CONNECTOR_IDS = ['teams', 'azure-devops', 'github', 'azure'] as const;
@@ -306,6 +326,7 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         label: 'Get pull request review input',
         description: 'The description, diff, and available checks for a GitHub pull request revision. Verifies approved documents when provided.',
         access: 'read',
+        returnsHeadCommit: true,
         fields: [
           { key: 'pullRequestUrl', label: 'Pull request URL', required: true, hint: 'https://github.com/owner/repo/pull/123' },
           { key: 'specification', label: 'Approved specification', hint: 'Bind the approved specification document package.' },
@@ -418,6 +439,7 @@ export const PLAYBOOK_CONNECTORS: readonly PlaybookConnectorDefinition[] = [
         label: 'Publish an issue proposal',
         description: 'Create a primary issue and any related issues in the project’s default GitHub repository.',
         access: 'write',
+        repeatable: true,
         fields: [{
           key: 'proposal', label: 'Issue proposal', required: true, multiline: true,
           hint: 'JSON: {"title":"…","body":"…","children":[{"title":"…","body":"…"}]}. Omit children for a single issue; at most five.',
@@ -536,6 +558,18 @@ export function connectorConfigWrites(
     .find((connector) => connector.id === integration)
     ?.operations.find((item) => item.id === operation);
   return found?.access === 'write';
+}
+
+/** Whether an agent step can have Apex run this operation before its agent starts. */
+export function agentStepMayRun(operation: PlaybookConnectorOperation | undefined): boolean {
+  return Boolean(operation && !operation.recordsOnly && (operation.access === 'read' || operation.repeatable));
+}
+
+/** The connectors and operations an agent step can use. */
+export function agentStepConnectors(): PlaybookConnectorDefinition[] {
+  return PLAYBOOK_CONNECTORS
+    .map((connector) => ({ ...connector, operations: connector.operations.filter(agentStepMayRun) }))
+    .filter((connector) => connector.operations.length > 0);
 }
 
 export function defaultPlaybookConnectorConfig(): Record<string, unknown> {

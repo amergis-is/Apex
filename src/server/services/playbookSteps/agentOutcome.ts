@@ -3,6 +3,8 @@
  * The completion reads that line back into the step's `outcome` field, which a branch can test.
  */
 
+import { stripRunContextBlock } from '../../../shared/utils/playbookRunContextBlock';
+
 const OUTCOME_LINE = /^[ \t>*_`]*OUTCOME[ \t*_`]*:[ \t]*(.+?)[ \t]*$/gim;
 const OUTCOME_INSTRUCTION =
   'When you finish, end your reply with one line in exactly this form, choosing the result that fits best:';
@@ -33,8 +35,12 @@ function normaliseOutcome(raw: string): string {
     .replace(/\s+/g, ' ');
 }
 
-/** Splits the last `OUTCOME:` line off a reply. The reply comes back without it. */
-export function extractOutcome(reply: string): { outcome?: string; text: string } {
+/**
+ * Splits the last `OUTCOME:` line off a reply. The reply comes back without it, and without the
+ * `<run-context>` block, so no output, proposal, or conversation carries that block.
+ */
+export function extractOutcome(rawReply: string): { outcome?: string; text: string } {
+  const reply = stripRunContextBlock(rawReply);
   let last: RegExpExecArray | null = null;
   for (const match of reply.matchAll(OUTCOME_LINE)) last = match as RegExpExecArray;
   if (!last) return { text: reply };

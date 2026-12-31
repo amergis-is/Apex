@@ -28,7 +28,9 @@ import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecut
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
 import { prefetchPlaybookRepository } from './playbookSteps/repositoryPrefetch';
-import { drainQueuedRunsAfterTerminal } from './playbookRunService';
+import { actingUserId } from './playbookActingUser';
+import { collectRunContext, startRunContext } from './playbookRunContextService';
+import { drainQueuedRunsAfterTerminal, runFailureReason } from './playbookRunService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
 import {
   PLAYBOOK_STEP_RUN_OPEN_STATUSES,
@@ -84,10 +86,15 @@ async function markRunCompleted(runId: string): Promise<string | null> {
 }
 
 /** Returns the run's project when this call moved the run to failed, otherwise null. */
-async function markRunFailed(runId: string): Promise<string | null> {
+async function markRunFailed(runId: string, error: unknown): Promise<string | null> {
   const updated = await db
     .update(playbookRuns)
-    .set({ status: 'failed', completedAt: nowIso(), updatedAt: nowIso() })
+    .set({
+      status: 'failed',
+      failureReason: runFailureReason(error),
+      completedAt: nowIso(),
+      updatedAt: nowIso(),
+    })
     .where(and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended'])))
     .returning({ project: playbookRuns.project });
 
@@ -100,7 +107,7 @@ async function markRunFailed(runId: string): Promise<string | null> {
  * Kept in one place because `start` and `resume` end the same three ways, and two copies of this
  * mapping would drift the moment a fourth outcome appears.
  */
-async function applyEngineOutcome(
+export async function applyEngineOutcome(
   runId: string,
   outcome: playbookEngine.EngineOutcome
 ): Promise<PlaybookAdvanceOutcome> {
@@ -109,7 +116,7 @@ async function applyEngineOutcome(
   }
   if (outcome.endedAs === 'failed') {
     console.error('[playbook] Workflow execution failed:', { runId, error: outcome.error });
-    const project = await markRunFailed(runId);
+    const project = await markRunFailed(runId, outcome.error);
     if (project) {
       drainQueuedRunsAfterTerminal(project);
       await dispatchPlaybookLifecycleNotifications({ eventKind: 'run_failed', runId });
@@ -131,6 +138,7 @@ async function applyEngineOutcome(
 interface RunRow {
   status: string;
   project: string;
+  /** The person the run acts as now. */
   initiatorUserId: string;
   graph: PlaybookGraph;
 }
@@ -140,7 +148,7 @@ async function loadRun(runId: string): Promise<RunRow | undefined> {
     .select({
       status: playbookRuns.status,
       project: playbookRuns.project,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
       graph: playbookDefinitionVersions.graph,
     })
     .from(playbookRuns)
@@ -169,6 +177,7 @@ export async function beginRun(input: {
 }): Promise<PlaybookAdvanceOutcome & { error?: unknown }> {
   // Not awaited: the first step starts at once, and the prefetch reports its own errors.
   void prefetchPlaybookRepository({ project: input.project, graph: input.graph });
+  await startRunContext(input);
   const outcome = await playbookEngine.start({
     runId: input.runId,
     graph: input.graph,
@@ -238,6 +247,10 @@ export async function advanceRun(runId: string, stepId?: string): Promise<Playbo
   const from = abandoned?.stepId ?? stepId ?? preparedGate?.id ?? steps[0]?.stepId;
   if (!from) return { advanced: false, reason: 'no-resume-point' };
 
+  // The notes and the measurement never hold a run back.
+  await collectRunContext(runId).catch((error: unknown) => {
+    console.warn(`[playbook] could not collect the agent notes of run ${runId}:`, error);
+  });
   const outcome = await playbookEngine.resume({
     runId,
     graph: row.graph,

@@ -4,6 +4,7 @@ import { PlaybookStepInspector } from '../PlaybookStepInspector';
 jest.mock('../../hooks/useProjectSkillConfig', () => ({
   useAvailableModels: () => ({ data: [], isPending: false }),
 }));
+jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: () => false }));
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
   ...jest.requireActual('../../hooks/usePlaybookCanvas'),
   usePlaybookSkills: () => ({ data: { skills: [] }, isPending: false }),

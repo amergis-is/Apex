@@ -2,7 +2,6 @@ import type { CloudAgentActivityEvent } from '../../../shared/types/devWorkbench
 import {
   appendCloudActivityEvent,
   cloudAgentActivityLabel,
-  cloudAgentPhaseIndex,
 } from '../cloudAgentActivityLog';
 
 function event(
@@ -83,11 +82,5 @@ describe('cloud agent activity log', () => {
       event({ id: 's1', kind: 'status', title: 'FINISHED', status: 'completed' }),
       event({ id: 't1', kind: 'tool', title: 'edit', status: 'running' }),
     ])).toBe('Editing files');
-  });
-
-  it('stays on Queued until the first event, then Working while the step is live', () => {
-    expect(cloudAgentPhaseIndex(0, true)).toBe(0);
-    expect(cloudAgentPhaseIndex(4, true)).toBe(1);
-    expect(cloudAgentPhaseIndex(4, false)).toBe(2);
   });
 });

@@ -23,6 +23,7 @@ import {
 } from '../playbookNotificationRecipients';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
 import { completeStepRun, PlaybookStepExecutionContext, PlaybookStepOutcome } from './stepRuns';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import type {
   NotifyChannel,
   NotifyStepConfig,
@@ -72,8 +73,8 @@ async function resolveRecipientUserIds(
 
   const userIds = await listProjectGroupMemberIds(context.project, config.groupName);
   if (userIds.length === 0) {
-    // An empty group is a configuration problem, so the step fails and names the group.
-    throw new Error(`Notify group "${config.groupName}" has no members in ${context.project}.`);
+    // An empty group is a configuration problem. No one was told yet, so the step can run again.
+    throw new PlaybookStepBlockedError(`Notify group "${config.groupName}" has no members in ${context.project}.`);
   }
   return userIds;
 }

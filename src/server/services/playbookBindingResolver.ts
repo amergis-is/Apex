@@ -38,6 +38,28 @@ const INPUT_PATH = /^[A-Za-z][A-Za-z0-9_]*$/;
 const STEP_PATH = /^[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_]*$/;
 const ARM_PATH = /^([A-Za-z][A-Za-z0-9_-]*)\.arms\.([A-Za-z][A-Za-z0-9_-]*)\.([A-Za-z][A-Za-z0-9_]*)$/;
 
+/**
+ * Every `${...}` in a config that was meant as a binding but does not have a documented form. A field
+ * that is only a placeholder must be a binding. Inside longer text, `${HOME}` and code samples are
+ * plain text, so only a path that starts like a binding counts.
+ */
+export function collectMalformedBindings(config: unknown): string[] {
+  const malformed: string[] = [];
+  const documented = new RegExp(`^${DOCUMENTED_PLACEHOLDER.source}$`);
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      for (const [placeholder] of value.matchAll(/\$\{[^}\s]*(?:[^}\n]*\})?/g)) {
+        if (documented.test(placeholder)) continue;
+        if (placeholder === value.trim() || /^\$\{\s*(?:steps?|inputs?)\b/i.test(placeholder)) malformed.push(placeholder);
+      }
+    } else if (value && typeof value === 'object') {
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(config);
+  return malformed;
+}
+
 export function configHasBindings(config: unknown): boolean {
   return DOCUMENTED_PLACEHOLDER.test(JSON.stringify(config));
 }

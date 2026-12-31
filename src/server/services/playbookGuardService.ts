@@ -19,7 +19,7 @@ import { and, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z, type ZodError } from 'zod';
 import { db } from '../db/drizzle';
 import { playbookRuns, playbookStepRuns, projectPlaybookLimits } from '../db/schema';
-import { collectStepBindingReferences } from './playbookBindingResolver';
+import { collectMalformedBindings, collectStepBindingReferences } from './playbookBindingResolver';
 import { PlaybookStepSchemaError } from './playbookSteps/descriptorValidation';
 import {
   PlaybookStepTypeError,
@@ -291,7 +291,12 @@ function canReach(graph: PlaybookGraph, from: string, to: string): boolean {
   return false;
 }
 
-function outputHasField(descriptor: PlaybookStepTypeDescriptor, field: string): boolean {
+function outputHasField(
+  descriptor: PlaybookStepTypeDescriptor,
+  field: string,
+  node: PlaybookGraphNode
+): boolean {
+  if (descriptor.operationOutputFields?.includes(field) && !node.config?.connectorOperation) return false;
   let schema: z.ZodTypeAny = descriptor.outputSchema;
   while (
     schema instanceof z.ZodOptional ||
@@ -355,7 +360,7 @@ export function assertBindingsResolvable(
           );
         }
         const armDescriptor = lookup(arm.stepType);
-        if (!armDescriptor || !outputHasField(armDescriptor, binding.field)) {
+        if (!armDescriptor || !outputHasField(armDescriptor, binding.field, arm)) {
           throw new PlaybookGraphBindingError(
             target.id,
             binding.placeholder,
@@ -365,7 +370,7 @@ export function assertBindingsResolvable(
         continue;
       }
       const descriptor = lookup(source.stepType);
-      if (!descriptor || !outputHasField(descriptor, binding.field)) {
+      if (!descriptor || !outputHasField(descriptor, binding.field, source)) {
         throw new PlaybookGraphBindingError(
           target.id,
           binding.placeholder,
@@ -798,6 +803,45 @@ export function assertLoopRegionsValid(graph: PlaybookGraph): void {
   }
 }
 
+/** Publish checks one graph as a whole. The issue list uses the same functions one step at a time. */
+function assertUniqueStepIds(graph: PlaybookGraph): void {
+  const seen = new Set<string>();
+  for (const { id } of graph.nodes) {
+    if (seen.has(id)) {
+      throw new PlaybookGraphNodeRuleError(id, `More than one step has the id "${id}". Give each step its own id.`);
+    }
+    seen.add(id);
+  }
+}
+
+/**
+ * Steps that no run can reach. A run starts at the first step with nothing before it, so any other
+ * step with nothing before it, and all that follows only from it, never runs.
+ */
+function findUnconnectedSteps(graph: PlaybookGraph): PlaybookGraphNodeRuleError[] {
+  const inbound = new Set(graph.edges.map((edge) => edge.to));
+  return graph.nodes
+    .filter((node) => !inbound.has(node.id))
+    .slice(1)
+    .map((node) => new PlaybookGraphNodeRuleError(
+      node.id,
+      `Step "${node.id}" is not connected. Connect a step to it, or delete it.`
+    ));
+}
+
+function assertBindingsWellFormed(nodes: readonly PlaybookGraphNode[]): void {
+  for (const node of nodes) {
+    const [placeholder] = collectMalformedBindings(node.config ?? {});
+    if (placeholder) {
+      throw new PlaybookGraphBindingError(
+        node.id,
+        placeholder,
+        'write it as ${input.<field>} or ${steps.<step id>.<field>}'
+      );
+    }
+  }
+}
+
 export function assertGraphWithinGuards(graph: PlaybookGraph): void {
   const { maxStepsPerRun, maxAgentStepsPerRun } = PLAYBOOK_GUARD_LIMITS;
 
@@ -816,15 +860,20 @@ export function assertGraphWithinGuards(graph: PlaybookGraph): void {
     );
   }
 
+  assertUniqueStepIds(graph);
   assertEdgesReferenceSteps(graph);
   assertGraphTopologyGuards(graph);
   assertLoopRegionsValid(graph);
 
   assertGraphStepsResolvable(graph);
+  assertBindingsWellFormed(graph.nodes);
   assertBindingsResolvable(graph);
 
   const ungated = findUngatedLeavesApexSteps(graph);
   if (ungated.length > 0) throw ungatedViolation(ungated);
+
+  const [unconnected] = findUnconnectedSteps(graph);
+  if (unconnected) throw unconnected;
 }
 
 function issueFromError(error: unknown, fallbackNodeId: string): PlaybookDryRunIssue {
@@ -882,6 +931,9 @@ export function collectGraphIssues(
     }
   });
 
+  attempt(() => assertUniqueStepIds(graph));
+  for (const error of findUnconnectedSteps(graph)) issues.push({ ...issueFromError(error, ''), kind: 'unconnected' });
+
   const nodeIds = new Set(graph.nodes.map((node) => node.id));
   for (const edge of graph.edges) {
     attempt(() => {
@@ -894,6 +946,7 @@ export function collectGraphIssues(
 
   for (const node of graph.nodes) {
     attempt(() => assertGraphStepsResolvable(graph, lookup, [node]), node.id);
+    attempt(() => assertBindingsWellFormed([node]), node.id);
     attempt(() => assertBindingsResolvable(graph, lookup, [node]), node.id);
     attempt(() => assertCursorAgentsUseReadOnlyMcp({ nodes: [node], edges: [] }), node.id);
     attempt(() => assertStepTitles(graph, [node]), node.id);

@@ -6,7 +6,7 @@
  * `EntityUsageRollup` shape rendered by `ArtifactUsageStrip`.
  */
 import { and, eq, inArray, or } from 'drizzle-orm';
-import type { EntityUsageRollup } from '../../shared/types/aiCostAnalytics';
+import type { AiCostSource, AiCostStatus, AiTokenSource, EntityUsageRollup } from '../../shared/types/aiCostAnalytics';
 import { db } from '../db/drizzle';
 import {
   agentRuns,
@@ -17,21 +17,18 @@ import {
 } from '../db/schema';
 import { isAgentStepType } from './playbookSteps/registry';
 
-const COST_SOURCE_RANK: Record<string, number> = {
-  estimated: 0,
-  computed: 1,
-  reconciled: 2,
-  actual: 3,
-};
+/** Weakest first. One guessed cost makes the total a guess, so a total takes the weakest label. */
+const COST_SOURCES: readonly AiCostSource[] = ['estimated', 'allocated', 'computed'];
+const COST_STATUSES: readonly AiCostStatus[] = ['unknown', 'estimated', 'known'];
 
-function bestCostSource(sources: readonly string[]): EntityUsageRollup['costSource'] {
-  let best: EntityUsageRollup['costSource'] = 'estimated';
-  for (const source of sources) {
-    if ((COST_SOURCE_RANK[source] ?? 0) > (COST_SOURCE_RANK[best] ?? 0)) {
-      best = source as EntityUsageRollup['costSource'];
-    }
-  }
-  return best;
+function weakest<T>(order: readonly T[], values: readonly T[]): T {
+  return order.find((value) => values.includes(value)) ?? order[0];
+}
+
+function costStatusOf(row: Pick<PlaybookUsageEventRow, 'costSource' | 'tokenSource'>): AiCostStatus {
+  // The runtime can report a cost and no tokens.
+  if (row.costSource === 'computed') return 'known';
+  return row.tokenSource === 'exact' ? 'estimated' : 'unknown';
 }
 
 export interface PlaybookUsageStepRow {
@@ -55,7 +52,9 @@ export interface PlaybookUsageEventRow {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   costUsd: string | null;
-  costSource: string;
+  cacheWriteTokens: number | null;
+  costSource: AiCostSource;
+  tokenSource: AiTokenSource;
   durationMs: number | null;
   createdAt: string;
 }
@@ -97,7 +96,9 @@ export function buildPlaybookRunUsageRollup(input: {
   const inputTokens = events.reduce((sum, row) => sum + (row.inputTokens ?? 0), 0);
   const outputTokens = events.reduce((sum, row) => sum + (row.outputTokens ?? 0), 0);
   const cacheReadTokens = events.reduce((sum, row) => sum + (row.cacheReadTokens ?? 0), 0);
-  const costUsd = events.reduce((sum, row) => sum + (parseFloat(row.costUsd ?? '0') || 0), 0);
+  const cacheWriteTokens = events.reduce((sum, row) => sum + (row.cacheWriteTokens ?? 0), 0);
+  const knownEvents = events.filter((row) => costStatusOf(row) !== 'unknown');
+  const costUsd = knownEvents.reduce((sum, row) => sum + (parseFloat(row.costUsd ?? '0') || 0), 0);
   const recordedDuration = events.reduce((sum, row) => sum + (row.durationMs ?? 0), 0);
   const createdTimes = events
     .map((row) => Date.parse(row.createdAt))
@@ -113,13 +114,14 @@ export function buildPlaybookRunUsageRollup(input: {
     inputTokens,
     outputTokens,
     cacheReadTokens,
-    totalTokens: inputTokens + outputTokens + cacheReadTokens,
+    totalTokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
     costUsd,
-    costSource: bestCostSource(events.map((row) => row.costSource)),
+    costSource: weakest(COST_SOURCES, events.map((row) => row.costSource)),
+    costStatus: weakest(COST_STATUSES, events.map(costStatusOf)),
     durationMs,
     interactions: events.length,
     models,
-    incomplete: costUsd === 0 && onlyEstimatedCost && inputTokens + outputTokens + cacheReadTokens > 0,
+    incomplete: costUsd === 0 && knownEvents.length === events.length && onlyEstimatedCost && inputTokens + outputTokens + cacheReadTokens > 0,
     pendingSteps: input.pendingSteps,
     runs: ordered.map((row) => {
       const label =
@@ -133,6 +135,8 @@ export function buildPlaybookRunUsageRollup(input: {
         inputTokens: row.inputTokens ?? 0,
         outputTokens: row.outputTokens ?? 0,
         cacheReadTokens: row.cacheReadTokens ?? 0,
+        cacheWriteTokens: row.cacheWriteTokens ?? 0,
+        costStatus: costStatusOf(row),
         durationMs: row.durationMs ?? null,
         costUsd: parseFloat(row.costUsd ?? '0') || 0,
         createdAt: row.createdAt,
@@ -242,6 +246,8 @@ export async function getPlaybookRunUsageRollup(
       inputTokens: aiUsageEvents.inputTokens,
       outputTokens: aiUsageEvents.outputTokens,
       cacheReadTokens: aiUsageEvents.cacheReadTokens,
+      cacheWriteTokens: aiUsageEvents.cacheWriteTokens,
+      tokenSource: aiUsageEvents.tokenSource,
       costUsd: aiUsageEvents.costUsd,
       costSource: aiUsageEvents.costSource,
       durationMs: aiUsageEvents.durationMs,

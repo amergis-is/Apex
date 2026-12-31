@@ -59,7 +59,9 @@ import {
   PlaybookStepExecutionContext,
   PlaybookStepOutcome,
 } from './stepRuns';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { workItemPromptSection } from './workItemContext';
+import { operationPromptSection, runAgentStepOperation } from './agentConnectorOperation';
 import type { CursorAgentStepConfig } from '../../../shared/types/playbook';
 import type { ExecutionSnapshot } from '../../../shared/types/agentRunLifecycle';
 import type { PlaybookAgentRunPolicy } from '../../../shared/types/playbookExecutionCapability';
@@ -196,6 +198,19 @@ async function withWorkItemSection(
   }
 }
 
+/** A read-only agent can start again. One that may write outside Apex cannot, because it may be running. */
+async function failAgentStart(
+  context: PlaybookStepExecutionContext,
+  config: CursorAgentStepConfig,
+  error: unknown,
+  fallback: string,
+): Promise<never> {
+  const reason = error instanceof Error ? error.message : fallback;
+  if (!config.allowExternalWrites) throw new PlaybookStepBlockedError(reason);
+  await failStepRun({ stepRunId: context.stepRunId, reason });
+  throw error;
+}
+
 export async function executeCursorAgentStep(
   context: PlaybookStepExecutionContext
 ): Promise<PlaybookStepOutcome> {
@@ -260,19 +275,6 @@ export async function executeCursorAgentStep(
     ? { ...frozenPolicy, enforcement: 'enforce' as const }
     : resolvedPolicy;
 
-  const viaV2 = await isV2TransportEnabled(context.initiatorUserId, context.project);
-  const basePrompt = await withWorkItemSection(stepPrompt, context);
-  // Only the V2 worker can read a named commit. The agent must know when its tools do not.
-  const prompt = !viaV2 && config.repositoryRef?.trim()
-    ? `${basePrompt}\n\n## Repository commit\n\nThis step asks for the code at ${config.repositoryRef.trim()}, but the repository tools read the project branch. Do not report a change as missing because the tools do not show it.`
-    : basePrompt;
-
-  const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
-  const agentTimeoutAt = deadlineFromNow(
-    Math.max(1, deadlineMs - Math.min(TERMINAL_EVENT_GRACE_MS, deadlineMs / 2))
-  );
-  const stepExpiresAt = deadlineFromNow(deadlineMs);
-
   // The SDK rejects a blank model id outright, so a step in a project with no configured default
   // cannot fall through to the empty string. This is the resolution the interactive lane already
   // applies, which is why the gap only ever showed up on the Playbook path.
@@ -283,6 +285,34 @@ export async function executeCursorAgentStep(
   if (config.threadId && !existingThread) {
     throw new Error(`Validation thread "${config.threadId}" was not found.`);
   }
+
+  // After every check above, so a step that cannot start its agent writes nothing outside Apex.
+  const operationResult = config.connectorOperation
+    ? await runAgentStepOperation(context, config.connectorOperation)
+    : undefined;
+
+  const viaV2 = await isV2TransportEnabled(context.initiatorUserId, context.project);
+  const workItemPrompt = await withWorkItemSection(stepPrompt, context);
+  const basePrompt = [
+    workItemPrompt,
+    operationResult && config.connectorOperation
+      ? operationPromptSection(config.connectorOperation, operationResult)
+      : undefined,
+    context.runContext?.promptSection,
+  ].filter(Boolean).join('\n\n');
+  const repositoryRef = config.connectorOperation?.readHeadCommit
+    ? operationResult?.headSha
+    : config.repositoryRef?.trim() || context.runContext?.pin?.sha;
+  // Only the V2 worker can read a named commit. The agent must know when its tools do not.
+  const prompt = !viaV2 && repositoryRef
+    ? `${basePrompt}\n\n## Repository commit\n\nThis step asks for the code at ${repositoryRef}, but the repository tools read the project branch. Do not report a change as missing because the tools do not show it.`
+    : basePrompt;
+
+  const deadlineMs = resolveDeadlineMs(STEP_TYPE, config.deadlineMs);
+  const agentTimeoutAt = deadlineFromNow(
+    Math.max(1, deadlineMs - Math.min(TERMINAL_EVENT_GRACE_MS, deadlineMs / 2))
+  );
+  const stepExpiresAt = deadlineFromNow(deadlineMs);
 
   const thread = existingThread ?? await createThread(
     // Every step executes as the run's initiator, never a service principal and never the approver
@@ -300,7 +330,7 @@ export async function executeCursorAgentStep(
     },
     // The adapter owns the enqueue, so the thread must not start a turn of its own.
     { skipAutoKickoff: true }
-  );
+  ).catch((error: unknown) => failAgentStart(context, config, error, 'Failed to create the agent thread'));
 
   const snapshot: ExecutionSnapshot = {
     prompt,
@@ -327,7 +357,7 @@ export async function executeCursorAgentStep(
         skillContent,
         skillCompanions,
         policy,
-        repositoryRef: config.repositoryRef,
+        repositoryRef,
         ...(skillConfig?.skillRepo
           ? {
               repository: {
@@ -340,11 +370,7 @@ export async function executeCursorAgentStep(
           : {}),
       });
     } catch (error) {
-      await failStepRun({
-        stepRunId: context.stepRunId,
-        reason: error instanceof Error ? error.message : 'Failed to admit the V2 agent run',
-      });
-      throw error;
+      return failAgentStart(context, config, error, 'Failed to admit the V2 agent run');
     }
     if ('failure' in routed) {
       // Same end state as an agent run that failed: parked, retryable by a person.
@@ -376,12 +402,7 @@ export async function executeCursorAgentStep(
       lane: 'background',
     }));
   } catch (error) {
-    // Nothing to correlate to, so nothing is written. The step fails through the ordinary path.
-    await failStepRun({
-      stepRunId: context.stepRunId,
-      reason: error instanceof Error ? error.message : 'Failed to enqueue the agent run',
-    });
-    throw error;
+    return failAgentStart(context, config, error, 'Failed to enqueue the agent run');
   }
 
   await suspendStepRun({

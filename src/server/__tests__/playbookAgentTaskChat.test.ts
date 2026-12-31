@@ -1300,6 +1300,17 @@ describe('the assignee decides', () => {
     await expect(decide('approved')).rejects.toThrow(/needs a final json block/);
   });
 
+  it('approves the exact issues json, and only after the current turn ends', async () => {
+    const issues = '{"title":"Export releases","body":"Only matching releases.","children":[]}';
+    const open = openRow(blankDraft({ proposalText: `Summary.\n\`\`\`json\n${issues}\n\`\`\``, proposalOk: true, kind: 'github-issues@1' }));
+    selectRows.mockResolvedValue([{ ...open, agentRunId: 'turn-run-1' }]);
+    await expect(decide('approved')).rejects.toThrow(/Wait for the current turn/);
+
+    selectRows.mockResolvedValue([open]);
+    await expect(decide('approved')).resolves.toMatchObject({ outcome: 'recorded' });
+    expect(resumeStepRun).toHaveBeenCalledWith(expect.objectContaining({ output: expect.objectContaining({ output: issues }) }));
+  });
+
   it('approves a scorecard whose final json block parses', async () => {
     selectRows.mockResolvedValue([
       openRow(blankDraft({ proposalText: 'Score:\n```json\n{"ok":true}\n```', kind: 'scorecard@1' })),

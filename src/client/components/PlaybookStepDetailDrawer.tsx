@@ -30,9 +30,9 @@ import type {
 } from '../../shared/types/playbook';
 import type { CloudAgentActivityKind } from '../../shared/types/devWorkbench';
 import { usePlaybookStepActivity, usePlaybookStepOutput } from '../hooks/usePlaybookRuns';
-import { useCloudAgentActivityStream } from '../hooks/useDevWorkbench';
+import { usePlaybookCloudAgentActivityStream } from '../hooks/useDevWorkbench';
 import { useSteadyText } from '../hooks/useSteadyText';
-import { cloudActivityTitle, cloudAgentActivityLabel, cloudAgentPhaseIndex } from '../utils/cloudAgentActivityLog';
+import { cloudActivityTitle, cloudAgentActivityLabel } from '../utils/cloudAgentActivityLog';
 import { withoutWorkspaceRoot } from '../../shared/utils/agentActivity';
 import { toolLogTitle } from '../../shared/utils/chatProgressCopy';
 import { isInteractiveTaskDraft } from '../../shared/utils/playbookAgentTask';
@@ -338,13 +338,8 @@ export const StepLog: React.FC<{
   const live = LIVE_STATUSES.includes(step.status);
   const isAgent = step.stepType === 'cursor-agent' || step.stepType === 'interactive-agent';
   const isCloud = step.stepType === 'cloud-agent' && Boolean(step.agentRunId);
-  const activity = usePlaybookStepActivity(project, runId, isAgent ? step.id : null, live);
-  const cloud = useCloudAgentActivityStream(
-    isCloud ? step.resumeToken : null,
-    isCloud ? step.agentRunId : null,
-    isCloud,
-    { live },
-  );
+  const activity = usePlaybookStepActivity(project, runId, isAgent || isCloud ? step.id : null, live);
+  const cloud = usePlaybookCloudAgentActivityStream(project, runId, isCloud ? step.id : null, { live });
 
   const entries = useMemo<PlaybookStepActivityEntry[]>(() => {
     if (isAgent) {
@@ -389,11 +384,10 @@ export const StepLog: React.FC<{
   const agentRun = activity.data?.agentRun;
   const cloudLabel = useSteadyText(isCloud && live
     ? (cloudAgentActivityLabel(cloud.events)
-      ?? (cloud.isLoading && cloud.isConnected ? 'Loading the log…' : cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
+      ?? (agentRun?.status === 'running' ? 'Agent is working'
+        : cloud.isLoading && cloud.isConnected ? 'Loading the log…' : cloud.isConnected ? 'Setting up the agent workspace…' : 'Starting the agent…'))
     : null);
-  const phase = isCloud
-    ? cloudAgentPhaseIndex(cloud.events.length, live)
-    : agentPhaseIndex(agentRun?.status, step.status);
+  const phase = agentPhaseIndex(agentRun?.status, step.status);
   const failure = stepFailureReason(step);
 
   return (

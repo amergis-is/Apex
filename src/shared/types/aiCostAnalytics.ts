@@ -260,9 +260,20 @@ export interface EntityUsageRun {
   durationMs: number | null;
   costUsd: number;
   createdAt: string;
+  /** Set by rollups that keep it apart. Others leave it out. */
+  cacheWriteTokens?: number;
+  costStatus?: AiCostStatus;
 }
 
+/**
+ * How far a cost can be trusted. `unknown` means Apex guessed the tokens because the runtime reported
+ * none. `estimated` means real tokens with a guessed price or a share of a bill.
+ */
+export type AiCostStatus = 'known' | 'estimated' | 'unknown';
+
 export interface EntityUsageRollup {
+  /** The weakest status of any run. When `unknown`, `costUsd` leaves the unknown runs out. */
+  costStatus?: AiCostStatus;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;

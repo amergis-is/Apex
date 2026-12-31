@@ -27,9 +27,13 @@ import {
   prepareStepRun,
 } from './stepRuns';
 import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
-import { snapshotGateAtSuspend } from '../playbookGateService';
+import { PlaybookGateEmptyPoolError, snapshotGateAtSuspend } from '../playbookGateService';
+import { PlaybookStepBlockedError } from './stepBlocked';
+import { actingUserId } from '../playbookActingUser';
 import { createNotification } from '../notificationService';
 import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
+import { initiatorReviewedStepBefore } from '../playbookAgentTaskMode';
+import { iterationIndex } from '../playbookLoopCursor';
 import { resolveRunStepConfig } from '../playbookStepBindings';
 import { buildGateCardTokens } from '../playbookGateCardToken';
 import { summarizeStepOutput } from '../playbookGateSummary';
@@ -93,6 +97,18 @@ export async function executeApprovalGateStep(
 ): Promise<PlaybookStepOutcome> {
   const config = parseStepInput<ApprovalGateStepConfig>('approval-gate', context.config);
 
+  if (config.acceptInitiatorReview && !config.approverPool) {
+    const reviewedStep = await initiatorApprovedStepBefore(context);
+    if (reviewedStep) {
+      return {
+        kind: 'completed',
+        output: parseStepOutput(STEP_TYPE, {
+          decision: 'approved', decidedBy: context.initiatorUserId, acceptedReviewOf: reviewedStep,
+        }),
+      };
+    }
+  }
+
   // The registry owns both the 48-hour default and whether a definition may override it, so an
   // out-of-range or disallowed override is refused there rather than quietly clamped here.
   const expiresAt = deadlineFromNow(resolveDeadlineMs(STEP_TYPE, config.deadlineMs));
@@ -106,17 +122,24 @@ export async function executeApprovalGateStep(
     if (!gatedNode) {
       throw new Error(`Approval gate references missing gated step "${config.gatedStepId}".`);
     }
+    // The approver check comes before the gated step's row is written. Retry acts on the newest row,
+    // so a gate with no approvers must still be that row.
+    try {
+      ({ approverUserIds } = await snapshotGateAtSuspend({
+        project: context.project,
+        stepRunId: context.stepRunId,
+        config,
+      }));
+    } catch (error) {
+      if (error instanceof PlaybookGateEmptyPoolError) throw new PlaybookStepBlockedError(error.message);
+      throw error;
+    }
     await prepareStepRun({
       runId: context.runId,
       stepId: gatedNode.id,
       stepType: gatedNode.stepType,
       inputInline: await resolveRunStepConfig(context.runId, gatedNode.config ?? {}),
     });
-    ({ approverUserIds } = await snapshotGateAtSuspend({
-      project: context.project,
-      stepRunId: context.stepRunId,
-      config,
-    }));
   }
 
   await suspendStepRun({ stepRunId: context.stepRunId, expiresAt });
@@ -129,6 +152,26 @@ export async function executeApprovalGateStep(
   });
 
   return { kind: 'suspended', expiresAt };
+}
+
+/**
+ * Without a pool, only the run initiator can decide a gate. When that person approved the same
+ * content in the step directly before it, asking again adds nothing.
+ */
+async function initiatorApprovedStepBefore(context: PlaybookStepExecutionContext): Promise<string | null> {
+  const { baseId } = iterationIndex(context.stepId);
+  const reviewed = initiatorReviewedStepBefore(context.graph, baseId);
+  if (!reviewed) return null;
+  const [row] = await db
+    .select({ output: playbookStepRuns.outputInline })
+    .from(playbookStepRuns)
+    .where(and(
+      eq(playbookStepRuns.runId, context.runId),
+      eq(playbookStepRuns.stepId, `${reviewed}${context.stepId.slice(baseId.length)}`),
+      eq(playbookStepRuns.status, 'completed'),
+    ))
+    .limit(1);
+  return (row?.output as { approvedBy?: unknown } | null)?.approvedBy === context.initiatorUserId ? reviewed : null;
 }
 
 /** A failed notification is logged and does not stop the gate from waiting. */
@@ -222,7 +265,7 @@ export async function submitApprovalDecision(input: {
       stepType: playbookStepRuns.stepType,
       status: playbookStepRuns.status,
       expiresAt: playbookStepRuns.expiresAt,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
     })
     .from(playbookStepRuns)
     .innerJoin(playbookRuns, eq(playbookStepRuns.runId, playbookRuns.id))
@@ -249,7 +292,7 @@ export async function submitApprovalDecision(input: {
 
   if (row.initiatorUserId !== input.deciderUserId) {
     throw new ApprovalNotPermittedError(
-      'Only the person who started this run may decide its approval gates.'
+      'Only the person this run acts for may decide its approval gates.'
     );
   }
 

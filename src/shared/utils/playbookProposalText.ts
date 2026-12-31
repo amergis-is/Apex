@@ -6,6 +6,8 @@
  * later turns and later steps need it.
  */
 
+import { stripRunContextBlock } from './playbookRunContextBlock';
+
 export const PROPOSAL_READY_TEXT = 'The proposal is ready for review.';
 
 /** Proposal kinds whose json block Apex shows as a document. */
@@ -31,7 +33,8 @@ function lastJsonFence(text: string): { start: number; body: string } | null {
 }
 
 /** A finished reply without its closing json block and marker. Any other reply comes back as it is. */
-export function proposalDisplayText(text: string, hideJson: boolean): string {
+export function proposalDisplayText(reply: string, hideJson: boolean): string {
+  const text = stripRunContextBlock(reply);
   const fence = lastJsonFence(text);
   if (!fence) {
     const lines = text.trimEnd().split('\n');

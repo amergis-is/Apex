@@ -182,6 +182,11 @@ export const PlaybookRunConsolePage: React.FC<PlaybookRunConsolePageProps> = ({ 
           {...(mapShown ? INERT : {})}
           {...{ 'data-testid': 'playbook-run-console-workspace-view' }}
         >
+          {data.status === 'failed' && data.failureReason ? (
+            <div className={styles.banner} role="status" {...{ 'data-testid': 'playbook-run-console-failure' }}>
+              <span>This run failed: {data.failureReason}</span>
+            </div>
+          ) : null}
           {elsewhere ? (
             <div
               className={styles.banner}

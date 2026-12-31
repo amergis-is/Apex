@@ -32,7 +32,8 @@ import {
 } from '../services/playbookGuardService';
 import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilityService';
 import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionCapabilityService';
-import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph } from '../../shared/types/playbook';
+import { PLAYBOOK_GATE_NOTE_MAX, type PlaybookGraph, type PlaybookSetupGap } from '../../shared/types/playbook';
+import { findPublishSetupGaps, PlaybookPublishSetupError } from '../services/playbookPublishSetup';
 import { listPlaybookStepPaletteItems } from '../services/playbookStepPaletteService';
 import {
   getVersionOverview,
@@ -82,6 +83,8 @@ import {
 import type { SkillBundleCompanion } from '../services/playbookSkillBundle';
 import { saveRequestAdoRefreshToken } from '../services/adoStoredUserToken';
 import { validateHarnessAttachments } from '../services/chatHarness/toolGrantResolver';
+import { getPlaybookCloudAgentActivityStream } from '../services/playbookCloudAgentActivityService';
+import { sendCloudAgentActivity } from '../utils/sseActivityStream';
 import { getPlaybookStepActivity } from '../services/playbookStepActivityService';
 import {
   PlaybookRecommendationError,
@@ -145,6 +148,9 @@ import {
   updatePlaybookRunLimits,
 } from '../services/playbookRunLimitsService';
 import { listPlaybookShowcase } from '../services/playbookShowcaseService';
+import { findPlaybookSetupGaps, PlaybookSetupRequiredError } from '../services/playbookSteps/setupChecks';
+import { PlaybookStepBlockedError } from '../services/playbookSteps/stepBlocked';
+import { getPlaybookRunMeasurements } from '../services/playbookRunContextService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
 import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
@@ -281,6 +287,11 @@ function sendDefinitionError(error: unknown, res: Response): boolean {
     || error instanceof PlaybookTemplateConfirmationRequiredError
   ) {
     res.status(400).json({ error: error.message });
+    return true;
+  }
+
+  if (error instanceof PlaybookPublishSetupError) {
+    res.status(409).json({ error: error.message, code: 'PLAYBOOK_SETUP_REQUIRED', gaps: error.gaps, ...scope });
     return true;
   }
 
@@ -1189,6 +1200,22 @@ router.post(
   },
 );
 
+/** Setup that the project must complete before this draft can be published or run. */
+async function findDraftSetupGaps(project: string, graph: PlaybookGraph, userId: string | undefined): Promise<PlaybookSetupGap[]> {
+  try {
+    const gaps = [
+      ...(await findPublishSetupGaps(project, graph)),
+      ...(userId ? await findPlaybookSetupGaps({ graph, project, userId }) : []),
+    ];
+    // Both checks can report one step. The first message is enough to act on.
+    return gaps.filter((gap, index) => gaps.findIndex(({ stepId }) => stepId === gap.stepId) === index);
+  } catch (error) {
+    // Publish and run start check again, so a failed read here must not hide the graph problems.
+    console.warn('[playbooks] could not check the project setup:', error instanceof Error ? error.message : String(error));
+    return [];
+  }
+}
+
 /**
  * Every problem in a graph, for the canvas to mark on the steps and connections they are on.
  * Takes the graph in the body, so it also checks edits that are not saved yet.
@@ -1206,7 +1233,7 @@ router.post(
       res.status(400).json({ error: 'graph must contain valid nodes and edges arrays' });
       return;
     }
-    res.json({ issues: collectGraphIssues(graph) });
+    res.json({ issues: collectGraphIssues(graph), setup: await findDraftSetupGaps(project, graph, getUserId(req)) });
   },
 );
 
@@ -1556,6 +1583,20 @@ router.get(
   },
 );
 
+/** Cost, agent time, and file reads of each agent step, to compare runs with and without shared notes. */
+router.get(
+  '/runs/:runId/measurements',
+  requirePermission('playbooks:view'),
+  async (req: Request, res: Response): Promise<void> => {
+    const measurements = await getPlaybookRunMeasurements(resolveRequestProject(req)!, req.params.runId);
+    if (!measurements) {
+      res.status(404).json({ error: 'Playbook run not found' });
+      return;
+    }
+    res.json(measurements);
+  },
+);
+
 /** The notes that steps recorded, read again from the system they describe, such as CI. */
 router.get(
   '/runs/:runId/status-notes',
@@ -1646,6 +1687,18 @@ router.get(
     }
     res.json(activity);
   }
+);
+
+// The log of the cloud agent a step started, for anyone who may view the run.
+router.get(
+  '/runs/:runId/steps/:stepRunId/cloud-agent/stream',
+  requirePermission('playbooks:view'),
+  (req: Request, res: Response): Promise<void> =>
+    sendCloudAgentActivity(req, res, () => getPlaybookCloudAgentActivityStream({
+      project: resolveRequestProject(req)!,
+      runId: req.params.runId,
+      stepRunId: req.params.stepRunId,
+    }))
 );
 
 router.get(
@@ -1765,6 +1818,11 @@ router.post(
         return;
       }
 
+      if (error instanceof PlaybookSetupRequiredError) {
+        res.status(409).json({ error: error.message, code: 'PLAYBOOK_SETUP_REQUIRED', gaps: error.gaps });
+        return;
+      }
+
       if (error instanceof PlaybookVersionPinNotPublishedError) {
         res.status(409).json({ error: error.message });
         return;
@@ -1802,7 +1860,7 @@ function sendRunActionError(error: unknown, res: Response): boolean {
     res.status(404).json({ error: error.message });
     return true;
   }
-  if (error instanceof PlaybookRunActionConflictError) {
+  if (error instanceof PlaybookRunActionConflictError || error instanceof PlaybookStepBlockedError) {
     res.status(409).json({ error: error.message });
     return true;
   }

@@ -7,17 +7,29 @@ const markdownPath = z.string().max(240).regex(
   'Use a repo-relative Markdown file path.',
 );
 
+/**
+ * The largest package a chat can still revise. A new agent turn receives at most 120,000 characters
+ * of the chat (`MAX_TRANSCRIPT_CHARS` in durableInteractiveTurnService), and a longer reply loses
+ * its start without a message. The rest of that space holds the summary and the next request.
+ * It also keeps every file under the 1 MB that GitHub returns when Apex compares the file in the PR.
+ */
+export const DELIVERY_PACKAGE_MAX_CHARS = 100_000;
+
 const packageSchema = z.object({
   files: z.array(z.object({
     path: markdownPath,
-    markdown: z.string().min(1).max(24_000).refine((text) => text.trim().length > 0),
+    markdown: z.string().min(1).refine((text) => text.trim().length > 0),
   }).strict()).min(1).max(3),
-}).strict().refine(({ files }) => files.reduce((total, { markdown }) => total + markdown.length, 0) <= 24_000,
-  'Keep each document package within 24,000 characters.');
+}).strict();
 
 export type PlaybookDeliveryDocument = z.infer<typeof packageSchema>['files'][number];
 
 export function parseDeliveryDocuments(text: string): PlaybookDeliveryDocument[] {
+  if (text.length > DELIVERY_PACKAGE_MAX_CHARS) {
+    throw new Error(
+      `The documents use ${text.length.toLocaleString('en-US')} characters. A chat can carry at most ${DELIVERY_PACKAGE_MAX_CHARS.toLocaleString('en-US')} into its next turn. Make the change smaller, or split it into more than one run.`,
+    );
+  }
   const { files } = packageSchema.parse(JSON.parse(text));
   assertDistinctDeliveryPaths(files);
   return files;

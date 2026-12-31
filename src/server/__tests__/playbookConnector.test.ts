@@ -16,13 +16,14 @@ jest.mock('../services/playbookConnectorHandlers', () => ({
 
 import {
   executeConnectorStep,
-  PLAYBOOK_CONNECTOR_RESULT_LIMIT,
 } from '../services/playbookSteps/connectorAdapter';
+import { PLAYBOOK_CONNECTOR_RESULT_LIMIT } from '../services/playbookSteps/connectorOperation';
 import { getStepTypeDescriptor } from '../services/playbookSteps/registry';
 import { completeStepRun, failStepRun, failStepRunForHuman, getStepRun } from '../services/playbookSteps/stepRuns';
 import { RetryableIssueSetError } from '../services/githubIssueSet';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
-import { PLAYBOOK_CONNECTORS } from '../../shared/types/playbookConnectors';
+import { operationPromptSection } from '../services/playbookSteps/agentConnectorOperation';
+import { agentStepConnectors, PLAYBOOK_CONNECTORS } from '../../shared/types/playbookConnectors';
 
 function context(config: Record<string, unknown>): PlaybookStepExecutionContext {
   return {
@@ -65,6 +66,28 @@ describe('playbook connector', () => {
       }),
     }));
     expect(failStepRun).not.toHaveBeenCalled();
+  });
+
+  it('tells the agent whether the response of its operation was cut', () => {
+    const config = { integration: 'github', operation: 'get-pull-request-review-input' };
+    expect(operationPromptSection(config, { result: 'x', truncated: true })).toContain('Cut to the size limit: yes');
+    expect(operationPromptSection(config, { result: 'x', truncated: false })).toContain('Cut to the size limit: no');
+  });
+
+  it('lets an agent step run a read or a repeatable write, and no other operation', () => {
+    const accepts = (connectorOperation: Record<string, unknown>, more = {}) =>
+      getStepTypeDescriptor('cursor-agent').inputSchema.safeParse({ prompt: 'Go', connectorOperation, ...more }).success;
+    const parameters = { proposal: 'p', pullRequestUrl: 'u' };
+    expect(accepts({ integration: 'github', operation: 'create-issue-set', parameters })).toBe(true);
+    expect(accepts({ integration: 'github', operation: 'create-issue-set', parameters: {} })).toBe(false);
+    expect(accepts({ integration: 'github', operation: 'create-issue-set', parameters, readHeadCommit: true })).toBe(false);
+    expect(accepts({ integration: 'teams', operation: 'send-message', parameters: { title: 't', body: 'b' } })).toBe(false);
+    expect(accepts({ integration: 'github', operation: 'unknown' })).toBe(false);
+    const read = { integration: 'github', operation: 'get-pull-request-review-input', parameters, readHeadCommit: true };
+    expect(accepts(read)).toBe(true);
+    expect(accepts(read, { repositoryRef: 'main' })).toBe(false);
+    const offered = agentStepConnectors().flatMap(({ operations }) => operations);
+    expect(offered.filter(({ access, repeatable }) => access !== 'read' && !repeatable)).toEqual([]);
   });
 
   it('fails a connector whose action is not on that integration', async () => {

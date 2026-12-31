@@ -26,9 +26,8 @@ import {
 import {
   assertGraphWithinGuards,
   assertStepTitles,
-  PlaybookGraphNodeRuleError,
 } from './playbookGuardService';
-import { cloudAgentPlaybookSetupGap } from './cloudAgentDeliverySettings';
+import { findMissingInterviewProfiles, findPublishSetupGaps, PlaybookPublishSetupError } from './playbookPublishSetup';
 import { assertCursorAgentsUseReadOnlyMcp } from './playbookMcpCapabilityService';
 import { getStepTypeDescriptor } from './playbookSteps/registry';
 import { resolvePlaybookGraphAgentPolicies } from './playbookExecutionCapabilityService';
@@ -357,46 +356,14 @@ function toDefinition(row: DefinitionRow): PlaybookDefinition {
   };
 }
 
-function enabledInterviewProfile(
-  options: Array<{ key?: string | null; enabled?: boolean | null }> | null | undefined,
-  profileKey: string,
-): boolean {
-  const key = profileKey.trim();
-  if (!key) return false;
-  return (options ?? []).some(
-    (option) =>
-      Boolean(option.key?.trim()) && option.key?.trim() === key && option.enabled !== false,
-  );
-}
-
-/**
- * Interview publish resolves each node's profileKey against the target project.
- * A `${input.*}` binding is substituted from the publisher's sample run input.
- * The check runs before the draft is copied into an immutable version.
- */
+/** Runs before the draft is copied into an immutable version. */
 async function assertInterviewProfilesForPublish(
   project: string,
   graph: PlaybookGraph,
   sampleRunInput: Record<string, unknown> | undefined,
 ): Promise<void> {
-  const interviewNodes = graph.nodes.filter((node) => node.stepType === 'interview');
-  if (interviewNodes.length === 0) return;
-
-  const { resolveSkillConfig } = await import('./projectSettingsService');
-  const { resolvePlaybookBindings } = await import('./playbookBindingResolver');
-  const skillConfig = await resolveSkillConfig({ project });
-  const options = skillConfig?.interviewSkillOptions;
-
-  for (const node of interviewNodes) {
-    const raw = typeof node.config?.profileKey === 'string' ? node.config.profileKey.trim() : '';
-    const resolved = raw.includes('${')
-      ? resolvePlaybookBindings(raw, { input: sampleRunInput ?? {}, steps: {} })
-      : raw;
-    const key = typeof resolved === 'string' ? resolved.trim() : '';
-    if (!key || !enabledInterviewProfile(options, key)) {
-      throw new PlaybookInterviewProfilePublishError(project, key || raw || '(blank)');
-    }
-  }
+  const [missing] = await findMissingInterviewProfiles(project, graph, sampleRunInput);
+  if (missing) throw new PlaybookInterviewProfilePublishError(project, missing.profileKey);
 }
 
 function toDraft(row: VersionRow): PlaybookDefinitionDraft {
@@ -608,13 +575,8 @@ export async function publishDraft(
     assertGraphWithinGuards(draft.graph);
     if (input.authoredInBuilder) {
       assertStepTitles(draft.graph);
-      const cloudNodes = draft.graph.nodes.filter((node) => node.stepType === 'cloud-agent');
-      for (const source of [undefined, 'github-issue'] as const) {
-        const node = cloudNodes.find((candidate) => candidate.config?.source === source);
-        if (!node) continue;
-        const setupGap = await cloudAgentPlaybookSetupGap(input.project, source);
-        if (setupGap) throw new PlaybookGraphNodeRuleError(node.id, setupGap);
-      }
+      const gaps = await findPublishSetupGaps(input.project, draft.graph, input.sampleRunInput);
+      if (gaps.length > 0) throw new PlaybookPublishSetupError(gaps);
     }
     assertCursorAgentsUseReadOnlyMcp(draft.graph);
     const policies = await assertPlaybookCapabilitiesForPublish({

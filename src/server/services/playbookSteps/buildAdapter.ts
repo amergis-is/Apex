@@ -1,11 +1,18 @@
 import { isBuildFromPromptEnabled, isBuildPairAllowed } from '../buildAccessService';
 import { BUILD_STEP_DEADLINE_MS, resolveDeadlineMs } from './registry';
 import { deadlineFromNow, suspendStepRun, type PlaybookStepExecutionContext, type PlaybookStepOutcome } from './stepRuns';
+import { PlaybookStepBlockedError } from './stepBlocked';
+import type { PlaybookSetupCheckInput } from './setupChecks';
 import { beginPlanning } from '../buildOrchestrator/planning';
 import { loadBuild } from '../buildOrchestrator/store';
 import { BuildStepRefusedError } from '../buildOrchestrator/errors';
 
 const STEP_TYPE = 'build';
+const BUILDS_OFF = 'Builds are turned off for this project.';
+
+export async function checkBuildSetup({ project, userId }: PlaybookSetupCheckInput): Promise<string | null> {
+  return (await isBuildFromPromptEnabled({ userId, project })) ? null : BUILDS_OFF;
+}
 
 export async function executeBuildStep(context: PlaybookStepExecutionContext): Promise<PlaybookStepOutcome> {
   const buildRunId = stringField(context.config, 'buildRunId');
@@ -26,9 +33,9 @@ export async function executeBuildStep(context: PlaybookStepExecutionContext): P
     userId: context.initiatorUserId,
     project: context.project,
   });
-  if (!enabled) throw new BuildStepRefusedError('Builds are turned off for this project.');
+  if (!enabled) throw new PlaybookStepBlockedError(BUILDS_OFF);
   if (!(await isBuildPairAllowed(context.project, row.repository))) {
-    throw new BuildStepRefusedError('That repository is no longer approved for builds.');
+    throw new PlaybookStepBlockedError('That repository is no longer approved for builds.');
   }
 
   const expiresAt = deadlineFromNow(resolveDeadlineMs(STEP_TYPE));

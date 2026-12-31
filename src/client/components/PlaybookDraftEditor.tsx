@@ -80,7 +80,8 @@ export const PlaybookDraftEditor: React.FC<PlaybookDraftEditorProps> = ({
   }, [detail, reset]);
 
   const showMutationError = (error: unknown) => {
-    const isConflict = error instanceof PlaybookApiError && error.status === 409;
+    const isConflict = error instanceof PlaybookApiError && error.status === 409
+      && error.code !== 'PLAYBOOK_SETUP_REQUIRED';
     setConflict(isConflict);
     setActionError(isConflict ? null : error instanceof Error ? error.message : 'Request failed.');
     if (isConflict) {

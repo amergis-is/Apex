@@ -348,6 +348,7 @@ export async function failGatesWithEmptyCurrentPools(): Promise<number> {
     if (moved.length === 0) continue;
     const endedRuns = await db.update(playbookRuns).set({
       status: 'failed',
+      failureReason: reason,
       completedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }).where(and(

@@ -14,6 +14,7 @@ import type { ZodType } from 'zod';
 import type { ApprovalMode, ReviewerDocumentType } from './approvals';
 import type { EffortLevel } from './effort';
 import type { PlaybookAgentRunPolicy } from './playbookExecutionCapability';
+import type { PlaybookRunContextMode, PlaybookRunContextSection } from './playbookRunContext';
 
 // ── Per-project spend admission ──────────────────────────────────────────────
 
@@ -193,6 +194,8 @@ export interface PlaybookStepTypePaletteItem {
   requiredPermissions: readonly string[];
   inputJsonSchema: Record<string, unknown>;
   outputJsonSchema: Record<string, unknown>;
+  /** Output fields that exist only when the step config has a `connectorOperation`. */
+  operationOutputFields?: readonly string[];
   canSuspend: boolean;
   /** False for step types only Apex places (interview, build); existing graphs still render them. */
   addable: boolean;
@@ -220,7 +223,14 @@ export interface PlaybookSkillOption {
   unavailableReason?: string;
 }
 
-export type PlaybookDryRunIssueKind = 'graph' | 'stub' | 'branch' | 'capability';
+export type PlaybookDryRunIssueKind = 'graph' | 'stub' | 'branch' | 'capability' | 'unconnected';
+
+/** A project setting or feature flag that a step needs before it can run. */
+export interface PlaybookSetupGap {
+  stepId: string;
+  stepTitle: string;
+  message: string;
+}
 
 export interface PlaybookDryRunIssue {
   /** The step or connector the problem is on. Empty when it belongs to the whole graph. */
@@ -427,8 +437,12 @@ export interface PlaybookRunSummary {
   initiatorUserId: string;
   /** Resolved from app_users on list responses; null when the row is missing. */
   initiatorName?: string | null;
+  /** The administrator the run acts as after a takeover. Absent while it acts as its initiator. */
+  actingUserId?: string;
   startedAt: string;
   completedAt: string | null;
+  /** Why the run failed. Null for other statuses and for older failed runs. */
+  failureReason?: string | null;
 }
 
 /**
@@ -456,6 +470,7 @@ export interface PlaybookSuspensionDetail {
 export interface PlaybookRunDetail extends PlaybookRunSummary {
   /** Display name of the person who started the run, or null when it cannot be resolved. */
   initiatorName?: string | null;
+  actingUserName?: string | null;
   steps: PlaybookStepRun[];
   /** The step the run is currently on: the parked one, or the first that has not finished. */
   currentStepId: string | null;
@@ -506,6 +521,8 @@ interface PlaybookStepTypeDescriptorBase {
    * stopped counting would be discovered by an unexpected bill rather than by a test.
    */
   isAgentStep: boolean;
+  /** True when the agent gets and reports the notes of the run. Other steps never receive them. */
+  takesRunContext?: boolean;
 
   /**
    * What executing this step does outside its own row, in the PRD's vocabulary.
@@ -541,6 +558,8 @@ interface PlaybookStepTypeDescriptorBase {
    */
   inputSchema: ZodType<Record<string, unknown>>;
   outputSchema: ZodType<Record<string, unknown>>;
+  /** Fields of `outputSchema` that a step produces only when its config has a `connectorOperation`. */
+  operationOutputFields?: readonly string[];
 }
 
 /**
@@ -579,6 +598,14 @@ export type PlaybookStepTypeDescriptor =
 // config at compile time. The authority is the descriptor's `inputSchema` in the registry, which is
 // what actually validates a stored node config; these interfaces mirror it and nothing more.
 
+export interface PlaybookAgentConnectorOperation {
+  integration: string;
+  operation: string;
+  parameters?: Record<string, string>;
+  /** The repository tools read the commit that the response names in `headSha`. */
+  readHeadCommit?: boolean;
+}
+
 export interface CursorAgentStepConfig {
   /** Repo-relative Skill path. Loaded before the agent run is enqueued. Blank runs the built-in default. */
   skillPath?: string;
@@ -591,6 +618,12 @@ export interface CursorAgentStepConfig {
    * project branch. Autonomous steps only.
    */
   repositoryRef?: string;
+  /**
+   * One integration operation that Apex runs before the agent starts. The agent gets the response,
+   * and the typed fields of the step output come from the response, not from the agent's text.
+   * Autonomous steps only.
+   */
+  connectorOperation?: PlaybookAgentConnectorOperation;
   prompt: string;
   model?: string;
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */
@@ -613,6 +646,10 @@ export interface CursorAgentStepConfig {
   proposalKind?: 'github-issues@1' | 'delivery-documents@1';
   /** The run initiator chats, requests revisions, and approves the result in this step. */
   reviewByInitiator?: boolean;
+  /** Whether the agent gets the notes of earlier steps. Missing keeps the behavior from before the option. */
+  runContext?: PlaybookRunContextMode;
+  /** The notes a Fresh step still gets. */
+  runContextInputs?: PlaybookRunContextSection[];
   /** Required when an interactive step is not assigned to the run initiator. */
   assigneeUserId?: string;
   assigneeEmail?: string;
@@ -657,6 +694,8 @@ export interface ApprovalGateStepConfig {
   gatedStepId?: string;
   /** Send each approver an Apex notification (and Teams bot message) when the gate opens. */
   notifyApprovers?: boolean;
+  /** Take the approval the run initiator gave in the chat step directly before this gate. */
+  acceptInitiatorReview?: true;
 }
 
 export type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';

@@ -13,6 +13,8 @@ export class PlaybookApiError extends Error {
     readonly status: number,
     /** The step the server says the error is about, when it names one. */
     readonly nodeId?: string,
+    /** Set when the client must tell one 409 or 400 from another, such as `PLAYBOOK_SETUP_REQUIRED`. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'PlaybookApiError';
@@ -23,11 +25,12 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: 'include', ...init });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const { error, nodeId } = body as { error?: string; nodeId?: unknown };
+    const { error, nodeId, code } = body as { error?: string; nodeId?: unknown; code?: unknown };
     throw new PlaybookApiError(
       error ?? `Request failed: ${response.status}`,
       response.status,
       typeof nodeId === 'string' && nodeId ? nodeId : undefined,
+      typeof code === 'string' ? code : undefined,
     );
   }
   if (response.status === 204) return undefined as T;

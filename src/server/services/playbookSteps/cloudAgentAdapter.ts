@@ -5,23 +5,29 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { appUsers } from '../../db/schema';
 import type { CloudAgentStepConfig } from '../../../shared/types/playbook';
+import { MY_WORK_CLOUD_AGENT_FLAG } from '../../../shared/types/featureFlags';
 import { AzureDevOpsService } from '../azureDevOps';
+import { getGitHubIssueCloudTarget } from '../cloudAgentDeliverySettings';
 import {
   CloudAgentConflictError,
   CloudAgentEligibilityError,
+  evaluateCloudAgentEligibility,
   startCloudAgentRun,
 } from '../cloudAgentService';
+import { isFeatureEnabled } from '../featureFlagService';
+import { getSkillConfig } from '../projectSettingsService';
 import { isSuperAdminEmail } from '../../utils/superAdmin';
 import { parseStepInput } from './descriptorValidation';
 import { resolveDeadlineMs } from './registry';
 import {
-  failStepRun,
   suspendStepRun,
   type PlaybookStepExecutionContext,
   type PlaybookStepOutcome,
 } from './stepRuns';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { RECORD_LINK_INSTRUCTION } from './stepLinks';
 import { inferWorkItemId, positiveInteger } from './workItemContext';
+import type { PlaybookSetupCheckInput } from './setupChecks';
 import { executeGitHubIssueCloudAgent } from './githubIssueCloudAgent';
 
 export { ancestorsNearestFirst } from './workItemContext';
@@ -30,6 +36,24 @@ const STEP_TYPE = 'cloud-agent';
 
 function deadlineFromNow(deadlineMs: number): string {
   return new Date(Date.now() + deadlineMs).toISOString();
+}
+
+/** The same settings the step reads when it runs, checked before the run starts. */
+export async function checkCloudAgentSetup({ project, userId, config }: PlaybookSetupCheckInput): Promise<string | null> {
+  const flagEnabled = await isFeatureEnabled(MY_WORK_CLOUD_AGENT_FLAG, { project, userId });
+  if (config.source === 'github-issue') {
+    if (!flagEnabled) return 'Cloud Development is not enabled for this project.';
+    return (await getGitHubIssueCloudTarget(project)).error ?? null;
+  }
+  const settings = await getSkillConfig(project);
+  return evaluateCloudAgentEligibility({
+    flagEnabled,
+    project,
+    skillProvider: settings?.skillProvider,
+    skillRepo: settings?.skillRepo,
+    skillBranch: settings?.skillBranch,
+    hasLiveRun: false,
+  }).reason ?? null;
 }
 
 export async function executeCloudAgentStep(
@@ -43,13 +67,13 @@ export async function executeCloudAgentStep(
     }
     const explicitId = positiveInteger(config.workItemId);
     if (!explicitId && config.workItemSource === 'manual') {
-      throw new CloudAgentEligibilityError(
+      throw new Error(
         'This step is set to a specific work item, but no work item id was entered.',
       );
     }
     const workItemId = explicitId ?? await inferWorkItemId(context);
     if (!workItemId) {
-      throw new CloudAgentEligibilityError(
+      throw new Error(
         'No work item to work on: no earlier step produced a work item id and the run input has none.',
       );
     }
@@ -93,11 +117,9 @@ export async function executeCloudAgentStep(
     });
     return { kind: 'suspended', expiresAt, agentRunId: started.runId };
   } catch (error) {
+    // Both are raised before an agent is saved, so another attempt cannot start a second one.
     if (error instanceof CloudAgentEligibilityError || error instanceof CloudAgentConflictError) {
-      await failStepRun({
-        stepRunId: context.stepRunId,
-        reason: error.message,
-      });
+      throw new PlaybookStepBlockedError(error.message);
     }
     throw error;
   }

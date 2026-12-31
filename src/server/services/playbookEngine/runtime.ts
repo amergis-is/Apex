@@ -27,6 +27,7 @@ import {
 } from '../playbookGuardService';
 import { isBranchStepType } from '../playbookSteps/registry';
 import { executeIssueSetOnce, isIssueSet } from '../playbookSteps/issueSetExecution';
+import { PlaybookStepBlockedError } from '../playbookSteps/stepBlocked';
 import { resolveRunStepConfig } from '../playbookStepBindings';
 import {
   exposeForeachItem,
@@ -606,6 +607,11 @@ export function translate(
             graph,
           });
         } catch (error) {
+          if (error instanceof PlaybookStepBlockedError) {
+            // Suspend the engine too. An engine record that failed cannot continue after a Retry.
+            await failStepRunForHuman({ stepRunId: stepRun.id, reason: error.message });
+            return suspend({ stepId: engineStepId });
+          }
           await failStepRun({
             stepRunId: stepRun.id,
             reason:
@@ -689,6 +695,8 @@ export interface EngineOutcome {
   suspendedStepId?: string;
   /** Set when `endedAs` is `failed`, so a caller can rethrow what actually went wrong. */
   error?: unknown;
+  /** Set by a retry whose step finished: the outcome then describes the steps after it. */
+  retriedStepCompleted?: true;
 }
 
 /**
@@ -802,7 +810,8 @@ async function drainIssueCheckpoints(
       } catch (error) {
         if (!(await stillOwns())) return null;
         const reason = error instanceof Error ? error.message : String(error);
-        if (error instanceof PlaybookGuardViolationError && error.violation.kind === 'ungated-leaves-apex') {
+        if (error instanceof PlaybookStepBlockedError
+            || (error instanceof PlaybookGuardViolationError && error.violation.kind === 'ungated-leaves-apex')) {
           await failStepRunForHuman({ stepRunId: row.id, reason });
           return null;
         }
@@ -949,7 +958,7 @@ export async function retryStepRunOnEngine(
     }
 
     await completeStepRunIfOpen({ stepRunId, output: outcome.output });
-    return resumeRunOnEngine(graph, context, stepId);
+    return { ...(await resumeRunOnEngine(graph, context, stepId)), retriedStepCompleted: true };
   } catch (error) {
     return { endedAs: 'failed', error };
   }

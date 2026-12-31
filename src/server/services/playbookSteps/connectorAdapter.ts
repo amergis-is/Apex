@@ -7,13 +7,19 @@
  */
 import {
   playbookConnectorOperation,
+  type PlaybookConnectorResult,
 } from '../../../shared/types/playbookConnectors';
 import { playbookConnectorHandler } from '../playbookConnectorHandlers';
-import { gitHubIssueSetOutput, RetryableIssueSetError } from '../githubIssueSet';
+import { RetryableIssueSetError } from '../githubIssueSet';
+import {
+  missingOperationFields,
+  publishesIssueSet,
+  runConnectorOperation,
+  type ConnectorOperationConfig,
+} from './connectorOperation';
 import { parseStepInput, parseStepOutput } from './descriptorValidation';
-import { pullRequestCheckStatus } from './pullRequestCheckStatus';
 import { APPROVAL_GATE_DEADLINE_MS } from './registry';
-import { connectorResponseLinks, type PlaybookStepLink } from './stepLinks';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import {
   completeStepRun,
   deadlineFromNow,
@@ -25,15 +31,6 @@ import {
 } from './stepRuns';
 
 const STEP_TYPE = 'connector';
-
-/** Largest `result` a step keeps. A step output is stored in the run row. */
-export const PLAYBOOK_CONNECTOR_RESULT_LIMIT = 100_000;
-
-interface ConnectorStepConfig {
-  integration: string;
-  operation: string;
-  parameters?: Record<string, string>;
-}
 
 async function failWith(context: PlaybookStepExecutionContext, reason: string): Promise<never> {
   await failStepRun({ stepRunId: context.stepRunId, reason });
@@ -50,29 +47,10 @@ async function parkIssuePublish(stepRunId: string, reason: string): Promise<Play
   return { kind: 'suspended', expiresAt: deadlineFromNow(APPROVAL_GATE_DEADLINE_MS) };
 }
 
-function capResult(text: string): { result: string; truncated: boolean } {
-  if (text.length <= PLAYBOOK_CONNECTOR_RESULT_LIMIT) return { result: text, truncated: false };
-  const marker = '\n[Result cut to the size limit.]';
-  return {
-    result: text.slice(0, PLAYBOOK_CONNECTOR_RESULT_LIMIT - marker.length) + marker,
-    truncated: true,
-  };
-}
-
-/** The commit a response describes, or undefined when it names none. Later steps bind it as `headSha`. */
-function responseHeadSha(text: string): string | undefined {
-  try {
-    const headSha = (JSON.parse(text) as { headSha?: unknown } | null)?.headSha;
-    return typeof headSha === 'string' ? headSha : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function executeConnectorStep(
   context: PlaybookStepExecutionContext,
 ): Promise<PlaybookStepOutcome> {
-  const config = parseStepInput<ConnectorStepConfig>(STEP_TYPE, context.config);
+  const config = parseStepInput<ConnectorOperationConfig>(STEP_TYPE, context.config);
   const operation = playbookConnectorOperation(config.integration, config.operation);
   if (!operation) {
     return failWith(
@@ -81,16 +59,9 @@ export async function executeConnectorStep(
     );
   }
 
-  const parameters = config.parameters ?? {};
-  let response: { result: string; truncated: boolean } | undefined;
-
   const handler = operation.recordsOnly ? undefined : playbookConnectorHandler(config.integration, config.operation);
-  const publishesIssues = config.integration === 'github' && config.operation === 'create-issue-set';
-  let statusNote: string | null = null;
-  let statusAttention = false;
-  let responseLinks: PlaybookStepLink[] = [];
-  let headSha: string | undefined;
-  let issueFields: ReturnType<typeof gitHubIssueSetOutput.parse> | undefined;
+  const publishesIssues = publishesIssueSet(config);
+  let response: PlaybookConnectorResult = {};
   if (!operation.recordsOnly && !handler) {
     return failWith(
       context,
@@ -99,36 +70,25 @@ export async function executeConnectorStep(
   }
 
   if (handler) {
-    const missing = operation.fields
-      .filter((field) => field.required && !parameters[field.key]?.trim())
-      .map((field) => field.label);
+    const missing = missingOperationFields(operation, config.parameters ?? {});
     if (missing.length > 0) {
       return failWith(context, `Connector "${context.stepId}" needs ${missing.join(', ')}.`);
     }
     try {
-      const text = await handler({
-        project: context.project, initiatorUserId: context.initiatorUserId, parameters,
-        ...(publishesIssues ? { stepRunId: context.stepRunId } : {}),
+      response = await runConnectorOperation({
+        project: context.project,
+        initiatorUserId: context.initiatorUserId,
+        stepRunId: context.stepRunId,
+        config,
+        operation,
       });
-      if (publishesIssues) {
-        issueFields = gitHubIssueSetOutput.parse(JSON.parse(text));
-      }
-      responseLinks = connectorResponseLinks(text, operation);
-      headSha = responseHeadSha(text);
-      if (config.integration === 'github' && config.operation === 'get-pull-request-review-input') {
-        const checks = pullRequestCheckStatus((JSON.parse(text) as { checksSummary?: unknown }).checksSummary);
-        statusNote = checks?.text ?? null;
-        statusAttention = checks?.attention ?? false;
-      }
-      response = capResult(text);
     } catch (error) {
       if (publishesIssues && error instanceof RetryableIssueSetError) {
         return parkIssuePublish(context.stepRunId, error.message);
       }
-      return failWith(
-        context,
-        `Connector "${context.stepId}" failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const reason = `Connector "${context.stepId}" failed: ${error instanceof Error ? error.message : String(error)}`;
+      if (operation.access === 'read') throw new PlaybookStepBlockedError(reason);
+      return failWith(context, reason);
     }
   }
 
@@ -136,11 +96,7 @@ export async function executeConnectorStep(
     integration: config.integration,
     operation: config.operation,
     ...(config.parameters ? { parameters: config.parameters } : {}),
-    ...issueFields,
-    ...(responseLinks.length > 0 ? { links: responseLinks } : {}),
-    ...(headSha !== undefined ? { headSha } : {}),
-    ...(statusNote ? { statusNote, statusAttention } : {}),
-    ...(response ? { result: response.result, ...(response.truncated ? { truncated: true } : {}) } : {}),
+    ...response,
     recordedAt: new Date().toISOString(),
   });
   try {

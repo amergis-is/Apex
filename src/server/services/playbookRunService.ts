@@ -29,6 +29,7 @@ import {
   lockProjectAdmission,
 } from './playbookGuardService';
 import { beginRun } from './playbookAdvanceService';
+import { assertPlaybookSetup } from './playbookSteps/setupChecks';
 import { playbookSpendPolicyService } from './playbookSpendPolicyService';
 import {
   PLAYBOOK_GUARD_LIMITS,
@@ -214,6 +215,8 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     throw new PlaybookEmptyGraphError(definition.name);
   }
 
+  await assertPlaybookSetup({ graph, project: input.project, userId: input.initiatorUserId });
+
   /*
    * Between the version check and the insert, so a run refused by the cap writes no row — the same
    * reasoning as the no-published-version case above. The graph guards are not repeated here:
@@ -288,6 +291,16 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
   return { runId, status: 'running', definitionVersionId: version.id };
 }
 
+const FAILURE_REASON_MAX = 2_000;
+
+/** What the run page shows for a run that failed. */
+export function runFailureReason(error: unknown): string {
+  // The engine returns a failure as a plain object with a message, not as an Error.
+  const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
+  const text = typeof message === 'string' ? message.trim() : '';
+  return (text || 'The run failed without a recorded reason.').slice(0, FAILURE_REASON_MAX);
+}
+
 export interface DrainedRun {
   runId: string;
   chain: Awaited<ReturnType<typeof beginRun>>;
@@ -322,6 +335,7 @@ export async function drainQueuedRuns(project: string): Promise<DrainedRun[]> {
         .update(playbookRuns)
         .set({
           status: 'failed',
+          failureReason: runFailureReason(error),
           completedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         })

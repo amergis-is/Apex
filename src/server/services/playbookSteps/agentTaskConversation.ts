@@ -7,6 +7,7 @@
 import type { ChatMessage } from '../../../shared/types/chat';
 import type { PlaybookStepChatMessage } from '../../../shared/types/playbook';
 import { proposalDisplayText } from '../../../shared/utils/playbookProposalText';
+import { stripRunContextPrompt } from '../playbookRunContextNotes';
 import { extractOutcome, stripOutcomeInstructions } from './agentOutcome';
 import { splitProposalMarker, stripProposalInstruction } from './proposalMarker';
 
@@ -30,7 +31,7 @@ export function threadConversation(
   for (const message of messages) {
     if (message.hidden) continue;
     if (message.role === 'user') {
-      const text = stripProposalInstruction(stripOutcomeInstructions(message.text)).trim();
+      const text = stripProposalInstruction(stripOutcomeInstructions(stripRunContextPrompt(message.text))).trim();
       if (text) conversation.push({ id: message.id, role: 'user', text, at: message.ts });
       continue;
     }

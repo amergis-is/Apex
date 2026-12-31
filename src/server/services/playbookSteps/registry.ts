@@ -19,7 +19,8 @@
  * failure and not a run that dies on its third step.
  */
 import { z } from 'zod';
-import { PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
+import { agentStepMayRun, playbookConnectorOperation, PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
+import { PLAYBOOK_RUN_CONTEXT_MODES, PLAYBOOK_RUN_CONTEXT_SECTIONS } from '../../../shared/types/playbookRunContext';
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
 import {
   PLAYBOOK_GATE_NOTE_MAX,
@@ -100,6 +101,16 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   repositoryRef: z.string().max(300).optional().describe(
     'Commit or branch the repository tools read. Blank reads the project branch.'
   ),
+  connectorOperation: z.object({
+    integration: z.enum(PLAYBOOK_CONNECTOR_IDS),
+    operation: z.string().min(1),
+    parameters: z.record(z.string(), z.string()).optional(),
+    readHeadCommit: z.boolean().optional().describe(
+      'The repository tools read the commit that the response names in headSha.'
+    ),
+  }).optional().describe(
+    'One integration operation that Apex runs before the agent starts. The agent gets the response. A write needs an approval gate on every path into this step.'
+  ),
   // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
   allowExternalWrites: z.boolean().optional().describe(
     'When true, every path into this step must cross an approval gate.'
@@ -122,6 +133,11 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
     .refine((values) => new Set(values).size === values.length, 'outcomes must be different')
     .optional()
     .describe('Results the agent picks from. A branch can route on the one it picked.'),
+  runContext: z.enum(PLAYBOOK_RUN_CONTEXT_MODES).optional().describe(
+    'Brief gives the agent the notes of earlier steps. Fresh gives only the selected inputs.'
+  ),
+  runContextInputs: z.array(z.enum(PLAYBOOK_RUN_CONTEXT_SECTIONS)).max(PLAYBOOK_RUN_CONTEXT_SECTIONS.length).optional()
+    .describe('The notes a Fresh step still gets.'),
   attentionOutcomes: z
     .array(z.string().regex(PLAYBOOK_OUTCOME_PATTERN))
     .max(PLAYBOOK_MAX_OUTCOMES)
@@ -133,6 +149,26 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   }
   if (config.handoffToGate && config.reviewByInitiator) {
     ctx.addIssue({ code: 'custom', path: ['reviewByInitiator'], message: 'Use either an approval gate handoff or review in the Agent task.' });
+  }
+  if (config.runContextInputs?.length && config.runContext !== 'fresh') {
+    ctx.addIssue({ code: 'custom', path: ['runContextInputs'], message: 'Select inputs only for a Fresh step.' });
+  }
+  if (config.connectorOperation) {
+    const { integration, operation: id, parameters, readHeadCommit } = config.connectorOperation;
+    const operation = playbookConnectorOperation(integration, id);
+    const refuse = (message: string) => ctx.addIssue({ code: 'custom', path: ['connectorOperation'], message });
+    if (!operation) {
+      refuse(`${integration} has no operation "${id}".`);
+    } else if (!agentStepMayRun(operation)) {
+      refuse(`An agent step cannot run "${operation.label}", because running it again could repeat a write or it calls nothing.`);
+    } else {
+      const missing = operation.fields.filter((field) => field.required && !parameters?.[field.key]?.trim());
+      if (missing.length > 0) refuse(`"${operation.label}" needs ${missing.map((field) => field.label).join(', ')}.`);
+    }
+    if (readHeadCommit && operation && !operation.returnsHeadCommit) refuse(`"${operation.label}" returns no commit to read the code at.`);
+    if (readHeadCommit && config.repositoryRef?.trim()) {
+      ctx.addIssue({ code: 'custom', path: ['repositoryRef'], message: 'Choose either a code version or the commit from the operation.' });
+    }
   }
   const unknownResult = config.attentionOutcomes?.find((outcome) => !config.outcomes?.includes(outcome));
   if (unknownResult !== undefined) {
@@ -155,31 +191,8 @@ const CURSOR_AGENT_OUTPUT_SCHEMA = z.object({
   outcome: z.string().optional(),
 });
 
-const APPROVAL_GATE_INPUT_SCHEMA = z.object({
-  // `positive()` also excludes NaN and Infinity, which is the whole requirement: a deadline that
-  // never arrives is the thing BR-005 exists to prevent.
-  deadlineMs: z.number().positive().optional(),
-  subject: z.string().optional(),
-  // Optional only for Phase 1 rows. Production gates provide both values together.
-  approverPool: z.enum(['prd', 'design_doc', 'design_prototype', 'test_case', 'adr']).optional(),
-  gatedStepId: z.string().min(1).optional(),
-  notifyApprovers: z.boolean().optional(),
-});
-
-const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
-  decision: z.enum(['approved', 'rejected']),
-  decidedBy: z.string(),
-  /** What the decider wrote for the steps after the gate, for example which fix option to take. */
-  note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
-});
-
-const CONNECTOR_INPUT_SCHEMA = z.object({
-  integration: z.enum(PLAYBOOK_CONNECTOR_IDS),
-  operation: z.string().min(1),
-  parameters: z.record(z.string(), z.string()).optional(),
-});
-
-const CONNECTOR_OUTPUT_SCHEMA = z.object({
+/** What an operation response adds to the output of the step that ran it. */
+export const OPERATION_OUTPUT_SHAPE = {
   issueNumber: z.number().int().positive().optional(),
   issueUrl: z.string().optional(),
   issueLinks: z.string().min(1).optional(),
@@ -190,15 +203,51 @@ const CONNECTOR_OUTPUT_SCHEMA = z.object({
   statusNote: z.string().optional(),
   /** True when the status note needs attention. */
   statusAttention: z.boolean().optional(),
+  /** The system's response as text. Later steps read it with `${steps.<id>.result}`. */
+  result: z.string().optional(),
+  /** True when `result` was cut to the size limit. */
+  truncated: z.boolean().optional(),
+};
+
+/** Only an autonomous agent step can run an operation, so only its output has these fields. */
+const AUTONOMOUS_AGENT_OUTPUT_SCHEMA = CURSOR_AGENT_OUTPUT_SCHEMA.extend(OPERATION_OUTPUT_SHAPE);
+
+const APPROVAL_GATE_INPUT_SCHEMA = z.object({
+  // `positive()` also excludes NaN and Infinity, which is the whole requirement: a deadline that
+  // never arrives is the thing BR-005 exists to prevent.
+  deadlineMs: z.number().positive().optional(),
+  subject: z.string().optional(),
+  // Optional only for Phase 1 rows. Production gates provide both values together.
+  approverPool: z.enum(['prd', 'design_doc', 'design_prototype', 'test_case', 'adr']).optional(),
+  gatedStepId: z.string().min(1).optional(),
+  notifyApprovers: z.boolean().optional(),
+  acceptInitiatorReview: z.literal(true).optional().describe(
+    'Take the approval the run initiator already gave in the chat step directly before this gate. A gate with an approver pool still waits for the pool.'
+  ),
+});
+
+const APPROVAL_GATE_OUTPUT_SCHEMA = z.object({
+  decision: z.enum(['approved', 'rejected']),
+  decidedBy: z.string(),
+  /** What the decider wrote for the steps after the gate, for example which fix option to take. */
+  note: z.string().max(PLAYBOOK_GATE_NOTE_MAX).optional(),
+  /** The chat step whose approval this gate took, when no one was asked again. */
+  acceptedReviewOf: z.string().optional(),
+});
+
+const CONNECTOR_INPUT_SCHEMA = z.object({
+  integration: z.enum(PLAYBOOK_CONNECTOR_IDS),
+  operation: z.string().min(1),
+  parameters: z.record(z.string(), z.string()).optional(),
+});
+
+const CONNECTOR_OUTPUT_SCHEMA = z.object({
+  ...OPERATION_OUTPUT_SHAPE,
   /** Deprecated alias for statusNote on older runs. */
   checkSummary: z.string().optional(),
   integration: z.string(),
   operation: z.string(),
   parameters: z.record(z.string(), z.string()).optional(),
-  /** The system's response as text. Later steps read it with `${steps.<id>.result}`. */
-  result: z.string().optional(),
-  /** True when `result` was cut to the size limit. */
-  truncated: z.boolean().optional(),
   recordedAt: READABLE_TIMESTAMP,
 });
 
@@ -474,11 +523,13 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     deadlineOverridable: true,
     suspendReason: 'agent_run',
     isAgentStep: true,
+    takesRunContext: true,
     // Hands work to Cursor, which Apex does not own and cannot roll back.
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
-    outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
+    outputSchema: AUTONOMOUS_AGENT_OUTPUT_SCHEMA,
+    operationOutputFields: Object.keys(OPERATION_OUTPUT_SHAPE),
   },
   {
     stepType: 'interactive-agent',
@@ -488,6 +539,7 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     deadlineOverridable: true,
     suspendReason: 'interactive_agent',
     isAgentStep: true,
+    takesRunContext: true,
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
@@ -911,6 +963,11 @@ export function isInteractiveAgentTaskRow(stepType: string, outputInline: unknow
  */
 export function isAgentStepType(stepType: string): boolean {
   return stepTypeRegistry.get(stepType)?.isAgentStep ?? false;
+}
+
+/** The step types whose agent gets and reports the notes of the run. */
+export function runContextStepTypes(): string[] {
+  return [...stepTypeRegistry.values()].filter((type) => type.takesRunContext).map((type) => type.stepType);
 }
 
 /**

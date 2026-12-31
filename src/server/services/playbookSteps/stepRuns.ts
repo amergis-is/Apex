@@ -20,6 +20,8 @@ import { executeIssueSetOnce, isIssueSet, issueSetOwnerWhere } from './issueSetE
 import { assertHumanParkCapacity, parkedClassOf } from '../playbookGuardService';
 import { suspendReasonForStepType } from './registry';
 import { notifyPlaybookRunChanged } from '../playbookRunNotifyService';
+import type { PlaybookConnectorResult } from '../../../shared/types/playbookConnectors';
+import type { AttachedRunContext } from '../playbookRunContextService';
 import { emitSkillSignalLater, type SkillSignalInput } from '../skillSignalService';
 import {
   createPlaybookStepOutputStore,
@@ -53,6 +55,8 @@ export interface PlaybookStepExecutionContext {
   initiatorUserId: string;
   config: Record<string, unknown>;
   graph?: PlaybookGraph;
+  /** Set by the dispatcher for an agent step that takes the notes of the run. */
+  runContext?: AttachedRunContext;
 }
 
 export type PlaybookStepAdapter = (
@@ -175,6 +179,22 @@ export async function recordStepInput(input: {
     .where(eq(playbookStepRuns.id, input.stepRunId));
 }
 
+/** Stores the response of the operation an agent step ran. The step output reads its typed fields. */
+export async function recordConnectorResult(
+  stepRunId: string,
+  connectorResult: PlaybookConnectorResult,
+): Promise<void> {
+  const updated = await db.update(playbookStepRuns)
+    .set({ connectorResult, updatedAt: nowIso() })
+    .where(and(
+      eq(playbookStepRuns.id, stepRunId),
+      eq(playbookStepRuns.status, 'running'),
+      issueSetOwnerWhere(stepRunId),
+    ))
+    .returning({ id: playbookStepRuns.id });
+  if (updated.length === 0) throw new PlaybookStepRunNotFoundError(stepRunId);
+}
+
 /** Persists a future step's resolved inputs so a preceding gate can render them. */
 export async function prepareStepRun(input: {
   runId: string;
@@ -241,10 +261,12 @@ export async function suspendStepRun(input: StepSuspension): Promise<void> {
 }
 
 async function writeSuspension(executor: Pick<typeof db, 'update'>, input: StepSuspension, runId: string): Promise<void> {
+  const publishing = issueSetOwnerWhere(input.stepRunId);
   const updated = await executor
     .update(playbookStepRuns)
     .set({
       status: 'suspended',
+      ...(publishing ? { resumeToken: null } : {}),
       expiresAt: input.expiresAt,
       ...(input.agentRunId ? { agentRunId: input.agentRunId } : {}),
       ...(input.resumeToken ? { resumeToken: input.resumeToken } : {}),
@@ -253,6 +275,7 @@ async function writeSuspension(executor: Pick<typeof db, 'update'>, input: StepS
     .where(
       and(
         eq(playbookStepRuns.id, input.stepRunId),
+        publishing,
         // Only a step that is actually executing may be parked. Suspending an already-suspended
         // step would silently extend its deadline, which is how a gate outlives the thing it gates.
         eq(playbookStepRuns.status, 'running')
@@ -504,7 +527,7 @@ export async function failStepRunForHuman(input: {
   stepRunId: string;
   reason: string;
 }): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  const runId = await db.transaction(async (tx) => {
     const parked = await tx
       .update(playbookStepRuns)
       .set({
@@ -524,7 +547,7 @@ export async function failStepRunForHuman(input: {
 
     // Absent or already terminal: the run is not the caller's to move on the strength of a step
     // this call did not park.
-    if (parked.length === 0) return false;
+    if (parked.length === 0) return null;
 
     await tx
       .update(playbookRuns)
@@ -536,8 +559,10 @@ export async function failStepRunForHuman(input: {
         )
       );
 
-    return true;
+    return parked[0].runId;
   });
+  if (runId) signalRunChanged(runId);
+  return runId !== null;
 }
 
 export async function getStepRun(stepRunId: string): Promise<PlaybookStepRun | null> {
@@ -552,10 +577,10 @@ export async function getStepRun(stepRunId: string): Promise<PlaybookStepRun | n
 export async function parkIssueSetWithoutCheckpoint(runId: string, stepId: string): Promise<void> {
   const step = await db.query.playbookStepRuns.findFirst({
     where: and(eq(playbookStepRuns.runId, runId), eq(playbookStepRuns.stepId, stepId),
-      eq(playbookStepRuns.stepType, 'connector'), eq(playbookStepRuns.status, 'running')),
-    columns: { id: true, inputInline: true },
+      eq(playbookStepRuns.status, 'running')),
+    columns: { id: true, stepType: true, inputInline: true },
   });
-  if (!step || !isIssueSet('connector', step.inputInline)) return;
+  if (!step || !isIssueSet(step.stepType, step.inputInline)) return;
   await executeIssueSetOnce(step.id, async completed => {
     if (!completed) await failStepRunForHuman({
       stepRunId: step.id,

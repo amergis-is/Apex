@@ -67,6 +67,11 @@ export const PlaybookRunConsoleHeader: React.FC<PlaybookRunConsoleHeaderProps> =
           </div>
           <div className={styles.meta}>
             <span>Run #{run.runId.slice(0, 8)}</span>
+            {run.actingUserId ? (
+              <span {...{ 'data-testid': 'playbook-run-console-acting-user' }}>
+                Acts as {run.actingUserName?.trim() || 'an administrator'} since a retry
+              </span>
+            ) : null}
             <span
               className={styles.started}
               title={`Started ${absoluteTime(run.startedAt)}${initiator ? ` by ${initiator}` : ''}`}

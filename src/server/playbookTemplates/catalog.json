@@ -28,9 +28,9 @@
     },
     {
       "templateKey": "agent-skills-to-pr",
-      "templateVersion": 9,
+      "templateVersion": 10,
       "displayName": "Agent Skills: Requirement to PR",
-      "summary": "Describe a change in plain language. Review the issues, spec, and technical plan. Apex automates QA and verifies the approved documents in the pull request.",
+      "summary": "Describe a change in plain language. Review the issues, spec, technical plan, and QA plan. Apex verifies the approved documents in the pull request.",
       "category": "build",
       "tags": ["agent-skills", "github", "development", "pull-request"],
       "graphFile": "agent-skills-to-pr.json",

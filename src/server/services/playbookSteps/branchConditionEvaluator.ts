@@ -113,7 +113,10 @@ export function validateBranchCondition(graph: PlaybookGraph, node: PlaybookGrap
       'the source is not a prior step',
     );
   }
-  const fieldSchema = schemaAtPath(getStepTypeDescriptor(source.stepType).outputSchema, field);
+  const sourceType = getStepTypeDescriptor(source.stepType);
+  const missingOperation = !source.config?.connectorOperation
+    && sourceType.operationOutputFields?.includes(field.split('.')[0]);
+  const fieldSchema = missingOperation ? undefined : schemaAtPath(sourceType.outputSchema, field);
   if (!fieldSchema) {
     throw new PlaybookBranchConditionError(
       node.id,

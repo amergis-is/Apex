@@ -81,7 +81,7 @@ import {
 import { fetchAvailableModels } from '../services/modelsService';
 import { parseCloudAgentLaunchIntent } from '../../shared/utils/cloudAgentLaunch';
 import { CLOUD_AGENT_GUIDED_LAUNCH_FLAG, MY_WORK_CLOUD_AGENT_FLAG } from '../../shared/types/featureFlags';
-import { startSseHeartbeat, writeSseEvent } from '../utils/sseResponse';
+import { sendCloudAgentActivity } from '../utils/sseActivityStream';
 import { listAssignedToUser } from '../services/featureRequestService';
 
 /** ADO System.AssignedTo may be an identity object or a plain display-name string. */
@@ -1112,59 +1112,14 @@ router.post('/cloud-agent/start', async (req: Request, res: Response) => {
 });
 
 // GET /sessions/:id/cloud-agent/stream — replay and follow the Cursor SDK run stream
-router.get('/sessions/:id/cloud-agent/stream', async (req: Request, res: Response) => {
-  let iterator: AsyncIterator<unknown> | null = null;
-  let stopHeartbeat: (() => void) | null = null;
-  let closed = false;
-
-  req.on('close', () => {
-    closed = true;
-    stopHeartbeat?.();
-    void iterator?.return?.();
-  });
-
-  try {
-    const expectedRunId = typeof req.query.runId === 'string' ? req.query.runId : undefined;
-    const stream = await getCloudAgentActivityStream(
-      req.params.id,
-      getUserId(req),
-      expectedRunId,
-      undefined,
-      await getAdoTokenForUser(req),
-    );
-    iterator = stream[Symbol.asyncIterator]();
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-    stopHeartbeat = startSseHeartbeat(res);
-
-    while (!closed) {
-      const next = await iterator.next();
-      if (next.done) break;
-      if (!writeSseEvent(res, { type: 'activity', event: next.value })) break;
-    }
-    if (!closed) {
-      writeSseEvent(res, { type: 'stream_end' });
-      res.end();
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Cloud Agent activity stream failed';
-    if (res.headersSent) {
-      writeSseEvent(res, { type: 'stream_error', error: message });
-      res.end();
-    } else {
-      const status = (err as Error & { status?: number }).status ?? 500;
-      res.status(status).json({
-        error: status === 500 ? 'Failed to stream Cloud Agent activity' : message,
-      });
-    }
-  } finally {
-    stopHeartbeat?.();
-  }
-});
+router.get('/sessions/:id/cloud-agent/stream', (req: Request, res: Response) =>
+  sendCloudAgentActivity(req, res, async () => getCloudAgentActivityStream(
+    req.params.id,
+    getUserId(req),
+    typeof req.query.runId === 'string' ? req.query.runId : undefined,
+    undefined,
+    await getAdoTokenForUser(req),
+  )));
 
 // POST /sessions/:id/cloud-agent/steer — send a message into the running Cloud Agent run
 const MAX_STEER_PROMPT_CHARS = 4000;

@@ -293,7 +293,7 @@ describe('VT-14 — only the initiator decides', () => {
         deciderUserId: BYSTANDER,
         decision: 'approved',
       })
-    ).rejects.toThrow(/Only the person who started this run/);
+    ).rejects.toThrow(/Only the person this run acts for/);
 
     // Refused, not ignored: the gate is still waiting for the right person.
     expect(await statusOf(stepRunId)).toBe('suspended');

@@ -298,6 +298,7 @@ describe('FEAT-008 VT-01 (TBI-032 a, d) — every step type declares inspectable
     expect([...new Set(specifiers)].sort()).toEqual([
       '../../../shared/types/playbook',
       '../../../shared/types/playbookConnectors',
+      '../../../shared/types/playbookRunContext',
       '../../../shared/utils/playbookAgentTask',
       'zod',
     ]);

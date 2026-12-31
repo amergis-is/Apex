@@ -270,3 +270,25 @@ describe('telling a chat row from a run-on-its-own row', () => {
     expect(suspendReasonForStep('interview', draft)).toBe(suspendReasonForStepType('interview'));
   });
 });
+
+describe('a gate that takes the approval from the chat before it', () => {
+  const graph = (overrides: { chat?: Record<string, unknown>; extraEdge?: boolean } = {}): PlaybookGraph => ({
+    nodes: [
+      { id: 'draft', stepType: 'interactive-agent', config: { prompt: 'p', reviewByInitiator: true, ...overrides.chat } },
+      { id: 'other', stepType: 'notify', config: {} },
+      { id: 'gate', stepType: 'approval-gate', config: { acceptInitiatorReview: true } },
+    ],
+    edges: [{ from: 'draft', to: 'gate' }, ...(overrides.extraEdge ? [{ from: 'other', to: 'gate' }] : [])],
+  });
+  const publish = (candidate: PlaybookGraph) => () =>
+    assertAgentTasksFitTheirSkills(candidate, [{ nodeId: 'draft', mode: 'interactive' }]);
+
+  it('is allowed directly after a chat that the run initiator reviews', () => {
+    expect(publish(graph())).not.toThrow();
+  });
+
+  it('is refused when another person reviews the chat, or another path reaches the gate', () => {
+    expect(publish(graph({ chat: { reviewByInitiator: undefined, assigneeUserId: 'u-1' } }))).toThrow(/run initiator reviews/);
+    expect(publish(graph({ extraEdge: true }))).toThrow(/directly before it/);
+  });
+});

@@ -25,6 +25,7 @@ jest.mock('@xyflow/react', () => {
     const [items, setItems] = react.useState(initial);
     return [items, setItems, jest.fn()];
   };
+  const updateNodeInternals = jest.fn();
   return {
     ReactFlowProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
     ReactFlow: ({ nodes, edges, nodeTypes, deleteKeyCode, onDelete, onNodeClick }: StubFlowProps) => (
@@ -60,6 +61,7 @@ jest.mock('@xyflow/react', () => {
     useNodesState: useItems,
     useEdgesState: useItems,
     useReactFlow: () => ({ screenToFlowPosition: (point: unknown) => point }),
+    useUpdateNodeInternals: () => updateNodeInternals,
   };
 });
 

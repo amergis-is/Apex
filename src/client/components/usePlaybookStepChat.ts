@@ -18,6 +18,7 @@ import {
   proposalDisplayText,
   streamingProposalText,
 } from '../../shared/utils/playbookProposalText';
+import { stripRunContextBlock, stripStreamingRunContextBlock } from '../../shared/utils/playbookRunContextBlock';
 import type { HarnessTranscriptItem } from '../chatHarness/types';
 import { useAgentChatSession, type AgentChatSession } from '../hooks/useAgentChatSession';
 import { useInteractiveAgentTurn, useRefreshPlaybookStep } from '../hooks/usePlaybookRuns';
@@ -167,7 +168,8 @@ export function savedConversation(
   const cleanText = new Map(conversation.map((entry) => [entry.id, entry.text]));
   const hideJson = hidesStepJson(step);
   const merged: HarnessTranscriptItem[] = sessionItems.length > 0
-    ? withSavedReply(withSavedUserMessages(sessionItems.map((item) => {
+    ? withSavedReply(withSavedUserMessages(sessionItems.map((raw) => {
+      const item = raw.role === 'agent' ? { ...raw, text: stripRunContextBlock(raw.text) } : raw;
       const clean = cleanText.get(item.id);
       return clean && item.text.trim().startsWith(clean) ? { ...item, text: clean } : item;
     }), conversation), conversation)
@@ -266,8 +268,9 @@ export function usePlaybookStepChat({
     && !live.activity?.length
     && !live.toolProgress?.length));
   const working = busy && !replyIsComplete;
-  const streaming = streamingProposalText(missedEnd ? '' : live.streamingText ?? '');
-  const shownStream = hidesStepJson(step) ? streaming : { text: missedEnd ? '' : live.streamingText ?? '', writing: null };
+  const streamedText = missedEnd ? '' : stripStreamingRunContextBlock(live.streamingText ?? '');
+  const streaming = streamingProposalText(streamedText);
+  const shownStream = hidesStepJson(step) ? streaming : { text: streamedText, writing: null };
   const canWrite = settings ? settings.viewerCanSend : live.canWrite ?? true;
   const activityLoaded = activity !== undefined;
 

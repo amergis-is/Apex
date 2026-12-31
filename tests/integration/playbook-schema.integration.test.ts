@@ -175,10 +175,12 @@ describe('VT-01 — migrations create the documented shape', () => {
     const names = columns.map((c) => c.column_name);
 
     expect(names).toEqual([
+      'acting_user_id',
       'agent_step_count',
       'completed_at',
       'created_at',
       'definition_version_id',
+      'failure_reason',
       'id',
       'initiator_user_id',
       'project',
@@ -213,6 +215,7 @@ describe('VT-01 — migrations create the documented shape', () => {
       'agent_run_id',
       'automatic_retry_count',
       'completed_at',
+      'connector_result',
       'created_at',
       'expires_at',
       'gate_approval_mode',
@@ -742,6 +745,12 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      '20261231143000_playbook-step-connector-result.sql',
+      '20261231142000_playbook-run-acting-user.sql',
+      '20261231141000_remove-playbook-run-context-flag.sql',
+      '20261231140000_remove-playbook-cost-warning.sql',
+      '20261230231000_playbook-run-cost-warning.sql',
+      '20261230230000_playbook-run-context.sql',
       REQUESTER_CHAT_MIGRATION,
       '20261214100000_restore-interactive-agent-step.sql',
       '20261210100000_playbook-showcase-metadata.sql',

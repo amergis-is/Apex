@@ -1,3 +1,7 @@
+const findStep = jest.fn();
+jest.mock('../db/drizzle', () => ({
+  db: { query: { playbookStepRuns: { findFirst: (...args: unknown[]) => findStep(...args) } } },
+}));
 jest.mock('../services/chatAgentService', () => ({
   getThread: jest.fn().mockResolvedValue({
     messages: [
@@ -24,6 +28,16 @@ import {
 } from '../services/chatAgentService';
 
 describe('cursorAgentCompletionOutput', () => {
+  it('takes the operation fields from the stored response, not from the reply', async () => {
+    findStep.mockResolvedValueOnce({
+      inputInline: { connectorOperation: { integration: 'github', operation: 'create-issue-set' } },
+      connectorResult: { issueNumber: 41, issueUrl: 'https://github.com/acme/apex/issues/41', truncated: false },
+    });
+    await expect(cursorAgentCompletionOutput({
+      stepType: 'cursor-agent', agentRunId: 'agent-1', completedAt: '2026-09-24T12:00:00.000Z', threadId: 'thread-1',
+    })).resolves.toMatchObject({ issueNumber: 41, issueUrl: 'https://github.com/acme/apex/issues/41', truncated: false });
+  });
+
   it('records thread, scorecard, and report for a completed cursor-agent step', async () => {
     await expect(cursorAgentCompletionOutput({
       stepType: 'cursor-agent',

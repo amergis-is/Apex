@@ -137,8 +137,32 @@ export function useCloudAgentActivityStream(
   sessionId: string | null,
   runId: string | null,
   enabled: boolean,
-  { live = true }: { live?: boolean } = {},
+  options: { live?: boolean } = {},
 ) {
+  return useActivityStream(
+    sessionId && runId && enabled
+      ? `/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/stream?runId=${encodeURIComponent(runId)}`
+      : null,
+    options,
+  );
+}
+
+/** The same log, read through the Playbook run. Anyone who may view the run can follow it. */
+export function usePlaybookCloudAgentActivityStream(
+  project: string,
+  runId: string,
+  stepRunId: string | null,
+  options: { live?: boolean } = {},
+) {
+  return useActivityStream(
+    stepRunId
+      ? `/api/playbooks/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/cloud-agent/stream?project=${encodeURIComponent(project)}`
+      : null,
+    options,
+  );
+}
+
+function useActivityStream(url: string | null, { live = true }: { live?: boolean }) {
   const [events, setEvents] = useState<CloudAgentActivityEvent[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -152,10 +176,9 @@ export function useCloudAgentActivityStream(
     setEvents([]);
     setIsConnected(false);
     setError(null);
-    setIsLoading(Boolean(sessionId && runId && enabled));
-    if (!sessionId || !runId || !enabled) return;
+    setIsLoading(Boolean(url));
+    if (!url) return;
 
-    const url = `/api/dev-workbench/sessions/${encodeURIComponent(sessionId)}/cloud-agent/stream?runId=${encodeURIComponent(runId)}`;
     const seen = new Set<string>();
     let source: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -178,7 +201,7 @@ export function useCloudAgentActivityStream(
     };
 
     function connect(): void {
-      const current = new EventSource(url, { withCredentials: true });
+      const current = new EventSource(url!, { withCredentials: true });
       source = current;
       current.onopen = () => {
         setIsConnected(true);
@@ -211,7 +234,7 @@ export function useCloudAgentActivityStream(
       if (timer) clearTimeout(timer);
       source?.close();
     };
-  }, [enabled, runId, sessionId]);
+  }, [url]);
 
   return { events, isConnected, isLoading, error };
 }

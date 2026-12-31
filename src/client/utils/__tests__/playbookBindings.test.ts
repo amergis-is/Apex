@@ -45,6 +45,17 @@ describe('comparableOutputFields', () => {
     expect(fields.find((field) => field.field === 'output')?.optional).toBe(true);
   });
 
+  it('offers the fields of an operation response only when the step runs an operation', () => {
+    const item: PlaybookStepTypePaletteItem = {
+      ...AGENT,
+      operationOutputFields: ['issueUrl'],
+      outputJsonSchema: { type: 'object', properties: { output: { type: 'string' }, issueUrl: { type: 'string' } } },
+    };
+    const names = (config: Record<string, unknown>) => comparableOutputFields(item, { config }).map(({ field }) => field);
+    expect(names({})).toEqual(['output']);
+    expect(names({ connectorOperation: { integration: 'github', operation: 'create-issue-set' } })).toEqual(['output', 'issueUrl']);
+  });
+
   it('offers a nullable field, such as a cloud agent pull request link, with a has-a-value test', () => {
     const cloudAgent: PlaybookStepTypePaletteItem = {
       ...AGENT,

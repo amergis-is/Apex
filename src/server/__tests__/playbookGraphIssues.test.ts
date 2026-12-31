@@ -53,7 +53,29 @@ describe('collectGraphIssues', () => {
     });
 
     expect(issues.map((issue) => issue.nodeId)).toEqual(expect.arrayContaining(['mystery', 'announce']));
-    expect(issues.every((issue) => issue.kind === 'graph')).toBe(true);
+    expect(issues.map((issue) => issue.kind)).toEqual(expect.arrayContaining(['graph', 'unconnected']));
+  });
+
+  const notify = (id: string, body = 'Hello') => ({ id, stepType: 'notify', title: id, config: { title: 'Note', body } });
+
+  it.each<[string, PlaybookGraph, string, RegExp]>([
+    ['a step with no connection', { nodes: [...VALID.nodes, notify('alone')], edges: VALID.edges }, 'alone', /"alone" is not connected/],
+    ['a second chain', { nodes: [...VALID.nodes, notify('c'), notify('d')], edges: [...VALID.edges, { from: 'c', to: 'd' }] }, 'c', /"c" is not connected/],
+    ['two steps with one id', { nodes: [...VALID.nodes, notify('b')], edges: VALID.edges }, 'b', /More than one step has the id "b"/],
+    ['a connection to a missing step', { nodes: VALID.nodes, edges: [...VALID.edges, { from: 'b', to: 'ghost' }] }, 'b', /"b" to "ghost"/],
+    ['a reference without a field', { nodes: [VALID.nodes[0], notify('b', 'See ${steps.a}')], edges: VALID.edges }, 'b', /"b" cannot use binding "\$\{steps\.a\}"/],
+    ['a reference that is not closed', { nodes: [VALID.nodes[0], notify('b', 'See ${steps.a.output now')], edges: VALID.edges }, 'b', /steps\.a\.output/],
+    ['a misspelled namespace', { nodes: [VALID.nodes[0], notify('b', '${step.a.output}')], edges: VALID.edges }, 'b', /step\.a\.output/],
+    ['a field that is only an unknown reference', { nodes: [VALID.nodes[0], notify('b', '${owner}')], edges: VALID.edges }, 'b', /owner/],
+  ])('refuses to publish %s, and names the step', (_name, graph, nodeId, message) => {
+    expect(() => assertGraphWithinGuards(graph)).toThrow(message);
+    expect(collectGraphIssues(graph)).toContainEqual(expect.objectContaining({ nodeId, message: expect.stringMatching(message) }));
+  });
+
+  it('accepts text that only looks like a reference', () => {
+    const graph = { nodes: [VALID.nodes[0], notify('b', 'Set ${HOME} and `${value}` in ${steps.a.output}')], edges: VALID.edges };
+    expect(collectGraphIssues(graph)).toEqual([]);
+    expect(() => assertGraphWithinGuards(graph)).not.toThrow();
   });
 
   it('puts a branch that reads a missing step on the branch', () => {

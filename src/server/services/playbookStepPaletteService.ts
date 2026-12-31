@@ -26,6 +26,7 @@ export function listPlaybookStepPaletteItems(): PlaybookStepTypePaletteItem[] {
     requiredPermissions: descriptor.requiredPermissions,
     inputJsonSchema: toJSONSchema(descriptor.inputSchema) as Record<string, unknown>,
     outputJsonSchema: toJSONSchema(descriptor.outputSchema) as Record<string, unknown>,
+    ...(descriptor.operationOutputFields ? { operationOutputFields: descriptor.operationOutputFields } : {}),
     canSuspend: descriptor.canSuspend,
     addable: !notAddable.has(descriptor.stepType),
   }));

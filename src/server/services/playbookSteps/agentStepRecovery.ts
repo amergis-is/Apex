@@ -14,6 +14,7 @@ import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../../db/drizzle';
 import { agentRuns, playbookDefinitionVersions, playbookRuns, playbookStepRuns } from '../../db/schema';
 import type { PlaybookGraph } from '../../../shared/types/playbook';
+import { actingUserId } from '../playbookActingUser';
 import * as playbookEngine from '../playbookEngine';
 import { iterationIndex } from '../playbookLoopCursor';
 import { isReadOnlyCursorAgentNode } from '../playbookMcpCapabilityService';
@@ -51,7 +52,7 @@ async function loadRetryContext(stepRunId: string): Promise<RetryContext | null>
       runId: playbookStepRuns.runId,
       stepId: playbookStepRuns.stepId,
       project: playbookRuns.project,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
       definitionVersionId: playbookRuns.definitionVersionId,
       graph: playbookDefinitionVersions.graph,
     })

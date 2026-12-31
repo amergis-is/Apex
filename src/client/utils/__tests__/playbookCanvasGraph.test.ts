@@ -1,4 +1,5 @@
-import { flowToGraph, graphToFlow, positionsAfterDrag, syncBranchEdges } from '../playbookCanvasGraph';
+import { flowToGraph, graphToFlow, initialStepConfig, nameBranchEdgesByTarget, positionsAfterDrag, syncBranchEdges } from '../playbookCanvasGraph';
+import agentSkillsTemplate from '../../../server/playbookTemplates/agent-skills-to-pr.json';
 import type { PlaybookGraph } from '../../../shared/types/playbook';
 
 const graph: PlaybookGraph = {
@@ -12,6 +13,13 @@ const graph: PlaybookGraph = {
     { from: 'branch-1', to: 'notify-2' },
   ],
 };
+
+it('starts a new agent step as Brief, and gives no other step the setting', () => {
+  expect(initialStepConfig('cursor-agent')).toEqual({ runContext: 'brief' });
+  expect(initialStepConfig('interactive-agent')).toEqual({ runContext: 'brief' });
+  expect(initialStepConfig('cloud-agent')).toEqual({});
+  expect(initialStepConfig('approval-gate')).toEqual({});
+});
 
 describe('positions after a drag', () => {
   const node = (id: string, x: number, y: number) => ({
@@ -86,5 +94,31 @@ describe('playbook canvas branch edges', () => {
       { from: 'branch-1', to: 'notify-1', condition: 'notify-1' },
       { from: 'branch-1', to: 'notify-2', condition: 'notify-2' },
     ]);
+  });
+});
+
+describe('templates whose branch paths have names of their own', () => {
+  const template = agentSkillsTemplate.graph as unknown as PlaybookGraph;
+  const pairs = (candidate: PlaybookGraph) => candidate.edges.map((edge) => `${edge.from}:${edge.to}`).sort();
+
+  it('keeps every connection when an author edits a step', () => {
+    expect(syncBranchEdges(template).edges).toEqual(expect.arrayContaining(template.edges));
+    expect(syncBranchEdges(template).edges).toHaveLength(template.edges.length);
+    const flow = graphToFlow(template, {}, {});
+    expect(flowToGraph(flow.nodes, flow.edges).edges).toEqual(template.edges);
+  });
+
+  it('names each path by its step, so the branch settings show where it goes', () => {
+    const loaded = nameBranchEdgesByTarget(template);
+    expect(pairs(loaded)).toEqual(pairs(template));
+    for (const branch of loaded.nodes.filter((node) => node.stepType === 'branch')) {
+      const original = template.nodes.find((node) => node.id === branch.id)!;
+      for (const key of ['whenTrue', 'whenFalse']) {
+        const target = template.edges.find((edge) => edge.from === branch.id && edge.condition === original.config![key])!.to;
+        expect(branch.config![key]).toBe(target);
+        expect(loaded.edges).toContainEqual({ from: branch.id, to: target, condition: target });
+      }
+    }
+    expect(nameBranchEdgesByTarget(loaded)).toBe(loaded);
   });
 });

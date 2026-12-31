@@ -146,6 +146,13 @@ import type {
   PlaybookVersionStatus,
 } from '../../shared/types/playbook';
 import type {
+  PlaybookRepositoryPinRecord,
+  PlaybookRunContextEntry,
+  PlaybookRunContextMode,
+  PlaybookRunContextOmission,
+} from '../../shared/types/playbookRunContext';
+import type { PlaybookConnectorResult } from '../../shared/types/playbookConnectors';
+import type {
   PlaybookGeneratedOverview,
   PlaybookOverviewStatus,
 } from '../../shared/types/playbookOverview';
@@ -3813,11 +3820,15 @@ export const playbookRuns = pgTable('playbook_runs', {
     .references(() => playbookDefinitionVersions.id, { onDelete: 'restrict' }),
   initiatorUserId: text('initiator_user_id').notNull()
     .references(() => appUsers.oid, { onDelete: 'restrict' }),
+  // The administrator a run acts as after a takeover. Null while it acts as its initiator.
+  actingUserId: text('acting_user_id').references(() => appUsers.oid, { onDelete: 'restrict' }),
   status: text('status').$type<PlaybookRunStatus>().notNull().default('running'),
   // Null for current-version resolution; required and trimmed for explicit older pins (TBI-031).
   versionPinReason: text('version_pin_reason'),
   // Canonical Playbook start bindings. Null for Phase 0/1 runs that had no bound artifact.
   runInput: jsonb('run_input').$type<Record<string, unknown>>(),
+  // Why the run failed. Null for every other status and for runs that failed before this column.
+  failureReason: text('failure_reason'),
   // Incremented by the runtime, never computed on read — the structural guards that read them are
   // synchronous, and an aggregate scan in an admission check is how guards get disabled.
   stepCount: integer('step_count').notNull().default(0),
@@ -3911,6 +3922,8 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
     fingerprint: string;
     items: Record<string, { marker: string; since: string; number?: number }>;
   }>(),
+  /** Response of the integration operation that an agent step ran before its agent started. */
+  connectorResult: jsonb('connector_result').$type<PlaybookConnectorResult>(),
   gatePoolKey: text('gate_pool_key').$type<ReviewerDocumentType>(),
   gateApprovalMode: text('gate_approval_mode').$type<ApprovalMode>(),
   outputInline: jsonb('output_inline').$type<Record<string, unknown>>(),
@@ -3937,6 +3950,31 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
     'playbook_step_runs_status_check',
     sql`${t.status} IN ('pending', 'running', 'suspended', 'completed', 'failed', 'failed_retryable', 'cancelled', 'expired')`,
   ),
+}));
+
+/** Notes the agent steps of one run share. A run from before run contexts existed has no row. */
+export const playbookRunContexts = pgTable('playbook_run_contexts', {
+  runId: uuid('run_id').primaryKey().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  repositoryPins: jsonb('repository_pins').$type<Record<string, PlaybookRepositoryPinRecord>>().notNull().default({}),
+  entries: jsonb('entries').$type<Record<string, PlaybookRunContextEntry>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+});
+
+/** Files, time, and notes size of one agent step, with the flag on or off. */
+export const playbookStepMetrics = pgTable('playbook_step_metrics', {
+  stepRunId: uuid('step_run_id').primaryKey().references(() => playbookStepRuns.id, { onDelete: 'cascade' }),
+  runId: uuid('run_id').notNull().references(() => playbookRuns.id, { onDelete: 'cascade' }),
+  contextMode: text('context_mode').$type<PlaybookRunContextMode>(),
+  contextChars: integer('context_chars').notNull().default(0),
+  contextOmitted: jsonb('context_omitted').$type<PlaybookRunContextOmission[]>().notNull().default([]),
+  filesRead: jsonb('files_read').$type<string[]>().notNull().default([]),
+  filesReadBefore: integer('files_read_before').notNull().default(0),
+  agentMs: bigint('agent_ms', { mode: 'number' }).notNull().default(0),
+  collectedAt: timestamp('collected_at', { withTimezone: true, mode: 'string' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+}, (t) => ({
+  runIdx: index('idx_playbook_step_metrics_run').on(t.runId),
 }));
 
 export const playbookGateApprovers = pgTable('playbook_gate_approvers', {
