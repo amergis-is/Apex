@@ -1,4 +1,4 @@
-import { applyPlaybookTriggerMapping, renderPlaybookDedupeKey } from '../../shared/utils/playbookTriggerMapping';
+import { applyPlaybookTriggerMapping, playbookApexEventTypes, renderPlaybookDedupeKey } from '../../shared/utils/playbookTriggerMapping';
 import { latestScheduleInstant, scheduleOccurrenceIsDue } from '../services/playbookTriggerDispatchService';
 
 jest.mock('../db/drizzle', () => ({ db: {} }));
@@ -10,6 +10,15 @@ describe('playbook trigger mapping', () => {
     actorUserId: 'user-1',
     data: { documentId: 'doc-1', ownerUserId: 'owner-1' },
   };
+
+  it('lists exactly the events that Apex publishes', () => {
+    expect(playbookApexEventTypes).toEqual([
+      'interview.brief-completed',
+      'document.approved',
+      'feature-request.triaged',
+      'cloud-agent.run-finished',
+    ]);
+  });
 
   it('copies literals, event fields, and template values', () => {
     const runInput = applyPlaybookTriggerMapping({
@@ -41,9 +50,9 @@ describe('playbook trigger mapping', () => {
 
   it('renders only known dedupe tokens', () => {
     expect(renderPlaybookDedupeKey('{event.type}:{event.entityId}', {
-      'event.type': 'design-doc.validation-requested',
+      'event.type': 'document.approved',
       'event.entityId': 'doc-1',
-    })).toBe('design-doc.validation-requested:doc-1');
+    })).toBe('document.approved:doc-1');
     expect(() => renderPlaybookDedupeKey('{event.script}', {})).toThrow(/Unknown dedupe token/);
   });
 

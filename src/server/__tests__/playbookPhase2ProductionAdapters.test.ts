@@ -16,12 +16,7 @@ describe('Phase 2 production adapter contracts', () => {
     expect(resolveDeadlineMs('cursor-agent', 20 * 60 * 1000)).toBe(20 * 60 * 1000);
   });
 
-  it('registers ingest-artifact and branch with their production classifications', () => {
-    expect(getStepTypeDescriptor('ingest-artifact')).toMatchObject({
-      canSuspend: false,
-      sideEffect: 'writes-apex',
-      requiredPermissions: ['design-docs:review', 'prds:review'],
-    });
+  it('registers branch with its production classification', () => {
     expect(getStepTypeDescriptor('branch')).toMatchObject({
       canSuspend: false,
       sideEffect: 'read',
@@ -32,18 +27,13 @@ describe('Phase 2 production adapter contracts', () => {
   it('validates and evaluates a named prior output field through one evaluator', () => {
     const graph: PlaybookGraph = {
       nodes: [
-        { id: 'ingest', stepType: 'ingest-artifact', config: {
-          documentType: 'design_doc',
-          documentId: 'a',
-          validationThreadId: 't',
-          scorecard: {},
-        } },
+        { id: 'approve', stepType: 'approval-gate', config: { subject: 'Ready?' } },
         { id: 'choose', stepType: 'branch', config: {
           condition: {
-            sourceStepId: 'ingest',
-            field: 'isReady',
+            sourceStepId: 'approve',
+            field: 'decision',
             operator: 'eq',
-            value: true,
+            value: 'approved',
           },
           whenTrue: 'ready',
           whenFalse: 'revise',
@@ -52,7 +42,7 @@ describe('Phase 2 production adapter contracts', () => {
         { id: 'revise', stepType: 'notify', config: { title: 'Revise' } },
       ],
       edges: [
-        { from: 'ingest', to: 'choose' },
+        { from: 'approve', to: 'choose' },
         { from: 'choose', to: 'ready', condition: 'ready' },
         { from: 'choose', to: 'revise', condition: 'revise' },
       ],
@@ -61,12 +51,16 @@ describe('Phase 2 production adapter contracts', () => {
     expect(() => validateBranchCondition(graph, graph.nodes[1])).not.toThrow();
     expect(evaluateBranchCondition(
       (graph.nodes[1].config as any).condition,
-      { ingest: { isReady: true } },
+      { approve: { decision: 'approved' } },
     )).toBe(true);
+    expect(evaluateBranchCondition(
+      (graph.nodes[1].config as any).condition,
+      { approve: { decision: 'rejected' } },
+    )).toBe(false);
 
     (graph.nodes[1].config as any).condition.field = 'undeclared';
     expect(() => validateBranchCondition(graph, graph.nodes[1])).toThrow(
-      /choose.*ingest.*undeclared/s,
+      /choose.*approve.*undeclared/s,
     );
   });
 });

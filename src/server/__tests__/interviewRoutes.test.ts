@@ -2310,6 +2310,28 @@ describe('POST /api/interviews/design-docs/:id/validation/mark-ready', () => {
   });
 });
 
+// ── POST /api/interviews/design-docs/:id/validation-playbook (removed) ────────
+
+describe('POST /api/interviews/design-docs/:id/validation-playbook', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('has no route, even for the owner of an existing design doc', async () => {
+    mockGetDesignDoc.mockResolvedValue(designDocSummary);
+    const app = buildApp();
+
+    const removed = await request(app)
+      .post('/api/interviews/design-docs/dd-1/validation-playbook')
+      .send({ project: designDocSummary.project });
+    expect(removed.status).toBe(404);
+    expect(removed.text).toContain('Cannot POST /api/interviews/design-docs/dd-1/validation-playbook');
+    expect(mockGetDesignDoc).not.toHaveBeenCalled();
+
+    // The same document is still found, so the 404 above is the missing route and not a missing row.
+    const neighbour = await request(app).get('/api/interviews/design-docs/dd-1/validation');
+    expect(neighbour.status).toBe(200);
+  });
+});
+
 // ── GET /api/interviews/design-docs/:id/validation ───────────────────────────
 
 describe('GET /api/interviews/design-docs/:id/validation', () => {

@@ -5,6 +5,11 @@
  * Records are prefixed with "[E2E]" and cleaned up by calling SeedApi.reset().
  */
 import type { APIRequestContext } from '@playwright/test';
+import type {
+  PlaybookGraph,
+  PlaybookRunStatus,
+  PlaybookStepRunStatus,
+} from '../../../src/shared/types/playbook';
 
 const E2E_API = 'http://127.0.0.1:3001/e2e';
 
@@ -158,6 +163,8 @@ export interface SeededPlaybookLifecycle {
     versionNumber: number;
     status: string;
   };
+  triggers: Array<{ id: string; name: string }>;
+  run: { id: string } | null;
 }
 
 export const SeedApi = {
@@ -402,6 +409,8 @@ export const SeedApi = {
   /**
    * Seed a Playbook definition. The author becomes a platform admin until reset();
    * the viewer gets only a `playbooks:view` role grant, which Apex ignores.
+   * `graph`, `triggers`, and `pastRun` are written straight to the database, so they can hold a
+   * step type or an event that the API refuses. `pastRun` needs `published`.
    */
   async seedPlaybookLifecycle(
     request: APIRequestContext,
@@ -411,6 +420,17 @@ export const SeedApi = {
       viewerId: string;
       name: string;
       published?: boolean;
+      graph?: PlaybookGraph;
+      triggers?: Array<{ name: string; eventType: string }>;
+      pastRun?: {
+        status: PlaybookRunStatus;
+        steps: Array<{
+          stepId: string;
+          stepType: string;
+          status: PlaybookStepRunStatus;
+          output?: Record<string, unknown>;
+        }>;
+      };
     },
   ): Promise<SeededPlaybookLifecycle> {
     return post<SeededPlaybookLifecycle>(request, '/seed/playbook-lifecycle', opts);

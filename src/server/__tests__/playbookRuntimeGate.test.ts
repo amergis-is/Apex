@@ -36,6 +36,7 @@ jest.mock('../services/playbookStepBindings', () => ({
 jest.mock('../db/drizzle', () => ({ db: {} }));
 
 import { assertStepGateSatisfied } from '../services/playbookGuardService';
+import { UnknownPlaybookStepTypeError } from '../services/playbookSteps/registry';
 import {
   armWorkflowId,
   engineResumeStep,
@@ -239,6 +240,40 @@ describe('FEAT-008 S7 — runtime reclassification guard', () => {
       "'@mastra/core/workflows'",
       "'@mastra/pg'",
     ]);
+  });
+});
+
+describe('a published version that still contains a removed step type', () => {
+  const oldGraph: PlaybookGraph = {
+    nodes: [
+      { id: 'prepare', stepType: 'notify', config: { title: 'Ready' } },
+      { id: 'external', stepType: 'ingest-artifact', config: { documentType: 'design_doc', documentId: 'doc-1' } },
+    ],
+    edges: [{ from: 'prepare', to: 'external' }],
+  };
+  const unknownType = new UnknownPlaybookStepTypeError('ingest-artifact', ['notify']);
+
+  beforeEach(() => executeStep.mockRejectedValue(unknownType));
+
+  it('records the step as failed with the unknown-type reason and completes nothing', async () => {
+    const suspend = jest.fn();
+
+    await expect(externalStep(oldGraph).execute({ suspend })).rejects.toBe(unknownType);
+
+    expect(failStepRun).toHaveBeenCalledWith({
+      stepRunId: 'step-run-external',
+      reason: unknownType.message,
+    });
+    expect(unknownType.message).toContain('ingest-artifact');
+    expect(completeStepRunIfOpen).not.toHaveBeenCalled();
+    expect(failStepRunForHuman).not.toHaveBeenCalled();
+    expect(suspend).not.toHaveBeenCalled();
+  });
+
+  it('fails a retry of that step with the same reason', async () => {
+    await expect(retryStepRunOnEngine(oldGraph, context, 'step-run-external', 'external'))
+      .resolves.toEqual({ endedAs: 'failed', error: unknownType });
+    expect(completeStepRunIfOpen).not.toHaveBeenCalled();
   });
 });
 

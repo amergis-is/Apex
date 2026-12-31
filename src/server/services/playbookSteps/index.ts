@@ -15,7 +15,6 @@ import { executeApprovalGateStep } from './approvalGateAdapter';
 import { executeCursorAgentStep } from './cursorAgentAdapter';
 import { executeInteractiveAgentStep } from './agentTaskChat';
 import { executeNotifyStep } from './notifyAdapter';
-import { executeIngestArtifactStep } from './ingestArtifactAdapter';
 import { executeBranchStep } from './branchAdapter';
 import { executeInterviewStep } from './interviewAdapter';
 import { executeApexActionStep } from './apexActionAdapter';
@@ -43,7 +42,6 @@ const ADAPTERS: Readonly<Record<string, PlaybookStepAdapter>> = {
   'approval-gate': executeApprovalGateStep,
   notify: executeNotifyStep,
   connector: executeConnectorStep,
-  'ingest-artifact': executeIngestArtifactStep,
   branch: executeBranchStep,
   interview: executeInterviewStep,
   'apex-action': executeApexActionStep,
@@ -73,13 +71,6 @@ export class PlaybookPermissionRevokedError extends Error {
         `${missingPermissions.join(', ')} on ${project}.`
     );
     this.name = 'PlaybookPermissionRevokedError';
-  }
-}
-
-export class PlaybookRunTerminatedError extends Error {
-  constructor() {
-    super('Playbook run ended because a stale ingestion produced no further work.');
-    this.name = 'PlaybookRunTerminatedError';
   }
 }
 

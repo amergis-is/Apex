@@ -21,7 +21,7 @@ jest.mock('../db/drizzle', () => ({
   },
 }));
 
-import { updatePlaybookTrigger } from '../services/playbookTriggerSubscriptionService';
+import { PlaybookTriggerValidationError, updatePlaybookTrigger } from '../services/playbookTriggerSubscriptionService';
 
 const ado = {
   name: 'Production issue created',
@@ -57,5 +57,20 @@ describe('updatePlaybookTrigger', () => {
     existingKind = null;
     await expect(updatePlaybookTrigger({ project: 'MaxView', triggerId: 'trigger-1', body: ado }))
       .rejects.toThrow('Trigger not found.');
+  });
+
+  it('refuses an Apex event that Apex no longer publishes and writes nothing', async () => {
+    existingKind = 'apex_event';
+    await expect(updatePlaybookTrigger({
+      project: 'MaxView',
+      triggerId: 'trigger-1',
+      body: {
+        name: 'Validate on request',
+        kind: 'apex_event',
+        eventType: 'design-doc.validation-requested',
+        dedupeKeyTemplate: '{event.type}:{event.entityId}',
+      },
+    })).rejects.toThrow(PlaybookTriggerValidationError);
+    expect(updatedValues).toHaveLength(0);
   });
 });

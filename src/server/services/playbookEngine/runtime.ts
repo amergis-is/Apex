@@ -20,7 +20,6 @@ import {
   failStepRun,
   failStepRunForHuman,
   parkIssueSetWithoutCheckpoint,
-  PlaybookRunTerminatedError,
 } from '../playbookSteps';
 import {
   assertStepGateSatisfied,
@@ -607,7 +606,6 @@ export function translate(
             graph,
           });
         } catch (error) {
-          if (error instanceof PlaybookRunTerminatedError) throw error;
           await failStepRun({
             stepRunId: stepRun.id,
             reason:
@@ -634,9 +632,6 @@ export function translate(
           stepRunId: stepRun.id,
           output: outcome.output,
         });
-        if (outcome.output?.outcome === 'stale') {
-          throw new PlaybookRunTerminatedError();
-        }
         return { stepId: engineStepId, ...(outcome.output ?? {}) };
       },
     });
@@ -841,9 +836,6 @@ export async function startRunOnEngine(
     return await drainIssueCheckpoints(graph, context, run, await run.start({ inputData: {} }));
   } catch (error) {
     if (isResumeClaimConflict(error)) return { endedAs: 'deferred' };
-    if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
-      return { endedAs: 'completed' };
-    }
     return { endedAs: 'failed', error };
   }
 }
@@ -909,9 +901,6 @@ export async function resumeRunOnEngine(
       const current = settledResume(await readCheckpoint().catch(() => null), path);
       if (current) return current;
     }
-    if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
-      return { endedAs: 'completed' };
-    }
     return { endedAs: 'failed', error };
   }
 }
@@ -960,14 +949,8 @@ export async function retryStepRunOnEngine(
     }
 
     await completeStepRunIfOpen({ stepRunId, output: outcome.output });
-    if (outcome.output?.outcome === 'stale') {
-      throw new PlaybookRunTerminatedError();
-    }
     return resumeRunOnEngine(graph, context, stepId);
   } catch (error) {
-    if (error instanceof Error && error.name === 'PlaybookRunTerminatedError') {
-      return { endedAs: 'completed' };
-    }
     return { endedAs: 'failed', error };
   }
 }

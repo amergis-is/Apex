@@ -59,22 +59,18 @@ describe('collectGraphIssues', () => {
   it('puts a branch that reads a missing step on the branch', () => {
     const issues = collectGraphIssues({
       nodes: [
-        {
-          id: 'ingest',
-          stepType: 'ingest-artifact',
-          config: { documentType: 'design_doc', documentId: 'd', validationThreadId: 't' },
-        },
+        { id: 'announce', stepType: 'notify', config: { title: 'Ready' } },
         {
           id: 'branch-1',
           stepType: 'branch',
           config: {
             condition: { sourceStepId: 'approval-1', field: 'decision', operator: 'eq', value: 'approved' },
-            whenTrue: 'ingest',
-            whenFalse: 'ingest',
+            whenTrue: 'announce',
+            whenFalse: 'announce',
           },
         },
       ],
-      edges: [{ from: 'ingest', to: 'branch-1' }],
+      edges: [{ from: 'announce', to: 'branch-1' }],
     });
 
     expect(issues).toContainEqual(
@@ -150,5 +146,34 @@ describe('publish guard', () => {
     expect(thrown).toBeInstanceOf(PlaybookGuardViolationError);
     expect((thrown as PlaybookGuardViolationError).nodeId).toBe('b');
     expect((thrown as PlaybookGuardViolationError).edge).toEqual({ from: 'b', to: 'ghost' });
+  });
+
+  it('refuses an otherwise valid graph that contains the removed ingest-artifact step, and names the step', () => {
+    const withRemovedStep: PlaybookGraph = {
+      nodes: [
+        VALID.nodes[0],
+        {
+          id: 'ingest',
+          stepType: 'ingest-artifact',
+          title: 'Save the scorecard',
+          config: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'thread-1' },
+        },
+        VALID.nodes[1],
+      ],
+      edges: [{ from: 'a', to: 'ingest' }, { from: 'ingest', to: 'b' }],
+    };
+
+    let thrown: unknown;
+    try {
+      assertGraphWithinGuards(withRemovedStep);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect((thrown as Error).message).toMatch(/"ingest".*"ingest-artifact"/);
+    expect((thrown as { nodeId?: string }).nodeId).toBe('ingest');
+
+    // Take the step out and the rest publishes, so the step is the only reason for the refusal.
+    expect(() => assertGraphWithinGuards(VALID)).not.toThrow();
   });
 });

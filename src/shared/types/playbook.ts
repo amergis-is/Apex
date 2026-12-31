@@ -783,14 +783,6 @@ export interface InterviewStepOutput {
   unresolvedCount: number;
 }
 
-export interface IngestArtifactStepConfig {
-  documentType: 'design_doc' | 'prd';
-  documentId: string;
-  validationThreadId: string;
-  scorecard?: Record<string, unknown> | string;
-  reportMd?: string;
-}
-
 /** `exists` and `missing` ignore `value`. `contains` is a case-insensitive text match. */
 export type PlaybookBranchOperator =
   | 'eq' | 'neq' | 'in' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'exists' | 'missing';
