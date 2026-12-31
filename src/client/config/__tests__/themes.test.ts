@@ -181,3 +181,18 @@ describe('Blossom color variables', () => {
     ).toBeGreaterThanOrEqual(30);
   });
 });
+
+describe('Blossom component corrections', () => {
+  it.each(['components/ReleaseView.css', 'components/DetailsPanel.css'])(
+    '%s scopes each Blossom selector to the Blossom theme',
+    (file) => {
+      const css = readClientFile(file).replace(/\/\*[\s\S]*?\*\//g, '');
+      const selectors = [...css.matchAll(/([^{}]+)\{/g)]
+        .flatMap((match) => match[1].split(','))
+        .map((selector) => selector.trim())
+        .filter((selector) => selector.includes('blossom'));
+      expect(selectors.length).toBeGreaterThan(0);
+      expect(selectors.filter((selector) => !selector.startsWith('[data-theme="blossom"] '))).toEqual([]);
+    },
+  );
+});
