@@ -146,11 +146,18 @@ export function useDeletePlaybookDefinition(project: string) {
         { method: 'DELETE' },
       ),
     onSuccess: async (_data, definitionId) => {
+      const templateKey = queryClient.getQueryData<PlaybookDefinitionDetail>(
+        playbookDefinitionKeys.detail(project, definitionId),
+      )?.definition.templateKey;
+      if (templateKey) {
+        void queryClient.removeQueries({ queryKey: ['playbook-template', project, templateKey] });
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: playbookDefinitionKeys.list(project) }),
         queryClient.invalidateQueries({
           queryKey: playbookDefinitionKeys.detail(project, definitionId),
         }),
+        queryClient.invalidateQueries({ queryKey: ['playbook-templates', project] }),
         queryClient.invalidateQueries({ queryKey: ['playbook-runs', project] }),
         queryClient.invalidateQueries({ queryKey: ['playbook-runnable-versions', project] }),
       ]);
