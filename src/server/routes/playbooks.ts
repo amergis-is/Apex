@@ -150,11 +150,6 @@ import { listPlaybookShowcase } from '../services/playbookShowcaseService';
 import { PlaybookSetupRequiredError } from '../services/playbookSteps/setupChecks';
 import { PlaybookStepBlockedError } from '../services/playbookSteps/stepBlocked';
 import { getPlaybookRunMeasurements } from '../services/playbookRunContextService';
-import {
-  getPlaybookCostWarning,
-  PlaybookCostWarningError,
-  setPlaybookCostWarning,
-} from '../services/playbookRunCostWarningService';
 import { getPlaybookRunUsageRollup } from '../services/playbookRunUsageService';
 import { getPlaybookRunStatusNotes } from '../services/playbookRunStatusNotesService';
 import {
@@ -1355,46 +1350,6 @@ router.put(
 
 function sendNotificationRuleError(error: unknown, res: Response): boolean {
   if (!(error instanceof PlaybookNotificationRuleError)) return false;
-  res.status(error.status).json({ error: error.message });
-  return true;
-}
-
-/**
- * `GET /definitions/:definitionId/cost-warning?project=` — the cost at which Apex warns a run initiator.
- * `PUT` with `{ costWarningUsd }` sets it, and null removes it. Both need `playbooks:author`.
- */
-router.get(
-  '/definitions/:definitionId/cost-warning',
-  requirePermission('playbooks:author'),
-  async (req: Request, res: Response): Promise<void> => {
-    const project = resolveRequestProject(req)!;
-    try {
-      res.json(await getPlaybookCostWarning({ project, definitionId: req.params.definitionId }));
-    } catch (error) {
-      if (!sendCostWarningError(error, res)) throw error;
-    }
-  },
-);
-
-router.put(
-  '/definitions/:definitionId/cost-warning',
-  requirePermission('playbooks:author'),
-  async (req: Request, res: Response): Promise<void> => {
-    const project = resolveRequestProject(req)!;
-    try {
-      res.json(await setPlaybookCostWarning({
-        project,
-        definitionId: req.params.definitionId,
-        costWarningUsd: (req.body ?? {}).costWarningUsd,
-      }));
-    } catch (error) {
-      if (!sendCostWarningError(error, res)) throw error;
-    }
-  },
-);
-
-function sendCostWarningError(error: unknown, res: Response): boolean {
-  if (!(error instanceof PlaybookCostWarningError)) return false;
   res.status(error.status).json({ error: error.message });
   return true;
 }

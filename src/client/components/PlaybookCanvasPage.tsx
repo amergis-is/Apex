@@ -43,7 +43,6 @@ import {
 import type { PlaybookSubgraphPlan } from '../../shared/types/playbookPlanner';
 import { placePlanNodes } from '../utils/playbookPlanPlacement';
 import { PlaybookTriggersPanel } from './PlaybookTriggersPanel';
-import { PlaybookCostWarningField } from './PlaybookCostWarningField';
 import { PlaybookNotificationRulesPanel } from './PlaybookNotificationRulesPanel';
 import styles from './PlaybookBuilder.module.css';
 
@@ -720,12 +719,6 @@ export const PlaybookCanvasPage: React.FC<PlaybookCanvasPageProps> = ({
                 canManage={canAuthor}
                 showHeading={false}
                 {...{ 'data-testid': 'playbook-notification-rules' }}
-              />
-              <PlaybookCostWarningField
-                project={project}
-                definitionId={definitionId}
-                canManage={canAuthor}
-                {...{ 'data-testid': 'playbook-canvas-cost-warning' }}
               />
             </aside>
           ) : null}

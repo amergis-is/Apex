@@ -1,5 +1,5 @@
 /**
- * The notes and pinned commits that agent steps of one Playbook run share, and the cost warning.
+ * The notes and pinned commits that agent steps of one Playbook run share.
  * Uses the real engine and database. No agent runs: the test supplies each reply and its events.
  */
 const flags = new Map<string, boolean>();
@@ -62,7 +62,6 @@ let events: typeof import('../../src/server/services/playbookTerminalEventServic
 let chat: typeof import('../../src/server/services/playbookSteps/agentTaskChat');
 let actions: typeof import('../../src/server/services/playbookRunActionService');
 let context: typeof import('../../src/server/services/playbookRunContextService');
-let warning: typeof import('../../src/server/services/playbookRunCostWarningService');
 
 beforeAll(async () => {
   scratch = await createScratchDatabase('playbookcontext');
@@ -73,7 +72,6 @@ beforeAll(async () => {
   chat = require('../../src/server/services/playbookSteps/agentTaskChat');
   actions = require('../../src/server/services/playbookRunActionService');
   context = require('../../src/server/services/playbookRunContextService');
-  warning = require('../../src/server/services/playbookRunCostWarningService');
   pool = require('../../src/server/db').default;
   /* eslint-enable @typescript-eslint/no-require-imports */
   client = new pg.Client({ connectionString: scratch.connectionString });
@@ -300,29 +298,16 @@ it('never shares notes between runs or projects', async () => {
   expect(await context.getPlaybookRunMeasurements('Another project', first.runId)).toBeNull();
 });
 
-it('warns once about the cost and lets the run continue', async () => {
+it('measures the cost of each step, and leaves a guessed cost out', async () => {
   const project = newProject();
-  const { runId, definitionId } = await start(project, [agent('one', { runContext: 'brief' }), agent('two')]);
+  const { runId } = await start(project, [agent('one', { runContext: 'brief' }), agent('two')]);
   const spend = async (cost: string, tokenSource = 'exact') => client.query(`INSERT INTO ai_usage_events
     (provider,model_id,feature,project,run_id,cost_usd,cost_source,token_source)
     VALUES ('cursor','m','chat',$1,$2,$3,$4,$5)`,
     [project, (await step(runId, 'one')).agent_run_id, cost, tokenSource === 'exact' ? 'computed' : 'estimated', tokenSource]);
-  await spend('4');
+  await spend('6');
   await spend('50', 'estimated');
-  expect(await warning.warnCostlyRuns(new Date())).toBe(0);
-
-  await expect(warning.setPlaybookCostWarning({ project: 'Another project', definitionId, costWarningUsd: 5 })).rejects.toMatchObject({ status: 404 });
-  await expect(warning.setPlaybookCostWarning({ project, definitionId, costWarningUsd: -1 })).rejects.toMatchObject({ status: 400 });
-  expect(await warning.setPlaybookCostWarning({ project, definitionId, costWarningUsd: 5 })).toEqual({ costWarningUsd: 5 });
-  // A guessed cost does not count.
-  expect(await warning.warnCostlyRuns(new Date())).toBe(0);
-  await spend('2');
-  expect(await warning.warnCostlyRuns(new Date())).toBe(1);
-  expect(await warning.warnCostlyRuns(new Date())).toBe(0);
-  expect(notify.mock.calls.filter(([, notice]) => String((notice as { title: string }).title).startsWith('Playbook run cost'))).toHaveLength(1);
-
   await finish(runId, 'one', 'Done.');
-  expect((await step(runId, 'two')).status).toBe('suspended');
   const measured = await context.getPlaybookRunMeasurements(project, runId);
   expect(measured).toMatchObject({ runContextEnabled: true, steps: [{ stepId: 'one', contextMode: 'brief', costUsd: 6, costStatus: 'unknown' }] });
 });

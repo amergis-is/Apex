@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { PlaybookCostWarningField } from '../PlaybookCostWarningField';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PlaybookStepInspector } from '../PlaybookStepInspector';
 
 let enabled = true;
@@ -41,28 +39,4 @@ it('is not offered while the flag is off', () => {
   enabled = false;
   render(<Inspector />);
   expect(screen.queryByTestId('playbook-inspector-field-runContext')).not.toBeInTheDocument();
-});
-
-it('saves and clears the cost warning', async () => {
-  const originalFetch = global.fetch;
-  const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => ({
-    ok: true, json: async () => (init?.body ? JSON.parse(String(init.body)) : { costWarningUsd: 5 }),
-  }));
-  global.fetch = fetchMock as unknown as typeof fetch;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PlaybookCostWarningField project="Apex" definitionId="def-1" canManage />
-    </QueryClientProvider>,
-  );
-  const input = screen.getByTestId('playbook-cost-warning-input');
-  await waitFor(() => expect(input).toHaveValue(5));
-  fireEvent.change(input, { target: { value: '-1' } });
-  expect(screen.getByTestId('playbook-cost-warning-save')).toBeDisabled();
-  fireEvent.change(input, { target: { value: '' } });
-  fireEvent.click(screen.getByTestId('playbook-cost-warning-save'));
-  await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
-    expect.stringContaining('/def-1/cost-warning?project=Apex'),
-    expect.objectContaining({ method: 'PUT', body: '{"costWarningUsd":null}' }),
-  ));
-  global.fetch = originalFetch;
 });

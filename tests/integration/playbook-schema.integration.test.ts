@@ -177,7 +177,6 @@ describe('VT-01 — migrations create the documented shape', () => {
     expect(names).toEqual([
       'agent_step_count',
       'completed_at',
-      'cost_warned_at',
       'created_at',
       'definition_version_id',
       'failure_reason',
@@ -744,6 +743,7 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      '20261231140000_remove-playbook-cost-warning.sql',
       '20261230231000_playbook-run-cost-warning.sql',
       '20261230230000_playbook-run-context.sql',
       REQUESTER_CHAT_MIGRATION,
