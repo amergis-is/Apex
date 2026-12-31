@@ -33,7 +33,6 @@ import type {
   ApprovalGateStepConfig,
   BranchStepConfig,
   CursorAgentStepConfig,
-  IngestArtifactStepConfig,
   InterviewStepConfig,
   NotifyStepConfig,
   PlaybookStepSideEffect,
@@ -279,21 +278,6 @@ const NOTIFY_OUTPUT_SCHEMA = z.object({
       })
     )
     .optional(),
-});
-
-const INGEST_ARTIFACT_INPUT_SCHEMA = z.object({
-  documentType: z.enum(['design_doc', 'prd']),
-  documentId: z.string().min(1),
-  validationThreadId: z.string().min(1),
-  scorecard: z.union([z.string().min(1), z.record(z.string(), z.unknown())]).optional(),
-  reportMd: z.string().optional(),
-});
-
-const INGEST_ARTIFACT_OUTPUT_SCHEMA = z.object({
-  outcome: z.enum(['applied', 'stale']),
-  status: z.string().optional(),
-  verdict: z.string().optional(),
-  isReady: z.boolean().optional(),
 });
 
 const BRANCH_CONDITION_SCHEMA = z.object({
@@ -560,16 +544,6 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
     outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
-  },
-  {
-    stepType: 'ingest-artifact',
-    schemaVersion: 1,
-    canSuspend: false,
-    isAgentStep: false,
-    sideEffect: 'writes-apex',
-    requiredPermissions: ['design-docs:review', 'prds:review'],
-    inputSchema: INGEST_ARTIFACT_INPUT_SCHEMA,
-    outputSchema: INGEST_ARTIFACT_OUTPUT_SCHEMA,
   },
   {
     stepType: 'branch',
@@ -856,8 +830,7 @@ export function isProductionAdapterStep(
   stepType: string,
   config: Record<string, unknown> = {},
 ): boolean {
-  return stepType === 'ingest-artifact'
-    || stepType === 'branch'
+  return stepType === 'branch'
     || (stepType === 'approval-gate' && Boolean(config.approverPool));
 }
 
@@ -879,10 +852,7 @@ export function requiredPermissionsForStep(
       : undefined;
     return documentType === 'prd' ? ['prds:review'] : ['design-docs:review'];
   }
-  if (stepType !== 'ingest-artifact') return declared;
-  return config.documentType === 'design_doc'
-    ? ['design-docs:review']
-    : ['prds:review'];
+  return declared;
 }
 
 /** Looks up a descriptor, refusing rather than returning undefined for an unknown type. */
@@ -1066,7 +1036,6 @@ export function validateStepTypeRegistry(
     'approval-gate',
     'notify',
     'connector',
-    'ingest-artifact',
     'branch',
     'interview',
     'apex-action',
@@ -1101,7 +1070,6 @@ export type {
   ApprovalGateStepConfig,
   BranchStepConfig,
   CursorAgentStepConfig,
-  IngestArtifactStepConfig,
   InterviewStepConfig,
   NotifyStepConfig,
   PlaybookStepTypeDescriptor,

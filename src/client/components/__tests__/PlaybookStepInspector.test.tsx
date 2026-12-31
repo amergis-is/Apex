@@ -241,3 +241,39 @@ it('leaves approver routing unset until the author asks for a reviewer group', (
     gatedStepId: 'later',
   });
 });
+
+it('opens a removed step type as JSON under its raw name, and lets the author edit or delete it', () => {
+  const onChange = jest.fn();
+  const onDelete = jest.fn();
+  const node = {
+    id: 'ingest',
+    stepType: 'ingest-artifact',
+    config: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'thread-1' },
+  };
+  render(
+    <PlaybookStepInspector
+      project="Apex"
+      node={node}
+      paletteItem={undefined}
+      otherNodeIds={[]}
+      priorNodeIds={[]}
+      allNodes={[node]}
+      paletteItems={palette}
+      canAuthor
+      onChange={onChange}
+      onDelete={onDelete}
+      onClose={jest.fn()}
+    />,
+  );
+
+  expect(screen.getByRole('heading', { name: 'ingest-artifact' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'JSON' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Fields' })).toBeDisabled();
+  const json = screen.getByLabelText('Step config JSON') as HTMLTextAreaElement;
+  expect(JSON.parse(json.value)).toEqual(node.config);
+  fireEvent.change(json, { target: { value: '{"documentType":"prd"}' } });
+  expect(onChange).toHaveBeenCalledWith({ documentType: 'prd' });
+
+  fireEvent.click(screen.getByRole('button', { name: /delete|remove/i }));
+  expect(onDelete).toHaveBeenCalledTimes(1);
+});

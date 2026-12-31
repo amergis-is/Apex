@@ -14,7 +14,6 @@ const executeNotify = jest.fn();
 const executeApprovalGate = jest.fn();
 const executeCursorAgent = jest.fn();
 const executeInteractiveAgent = jest.fn();
-const executeIngestArtifact = jest.fn();
 const executeBranch = jest.fn();
 const executeInterview = jest.fn();
 const executeBuild = jest.fn();
@@ -45,10 +44,6 @@ jest.mock('../services/playbookSteps/cursorAgentAdapter', () => ({
 
 jest.mock('../services/playbookSteps/agentTaskChat', () => ({
   executeInteractiveAgentStep: (...args: unknown[]) => executeInteractiveAgent(...args),
-}));
-
-jest.mock('../services/playbookSteps/ingestArtifactAdapter', () => ({
-  executeIngestArtifactStep: (...args: unknown[]) => executeIngestArtifact(...args),
 }));
 
 jest.mock('../services/playbookSteps/branchAdapter', () => ({
@@ -91,6 +86,7 @@ jest.mock('../services/featureFlagService', () => ({
 
 import {
   PlaybookPermissionRevokedError,
+  UnknownPlaybookStepTypeError,
   executeStep,
 } from '../services/playbookSteps';
 import type { PlaybookStepExecutionContext } from '../services/playbookSteps/stepRuns';
@@ -110,12 +106,6 @@ function context(stepType: string): PlaybookStepExecutionContext {
       skillPath: '.cursor/skills/app-knowledge/SKILL.md',
       prompt: 'Review with the assignee',
       assigneeUserId: 'assignee-1',
-    },
-    'ingest-artifact': {
-      documentType: 'design_doc',
-      documentId: 'doc-1',
-      validationThreadId: 'thread-1',
-      scorecard: { verdict: 'ready' },
     },
     branch: {
       condition: { sourceStepId: 'scorecard', field: 'isReady', operator: 'eq', value: true },
@@ -184,7 +174,6 @@ beforeEach(() => {
   executeApprovalGate.mockResolvedValue({ kind: 'suspended' });
   executeCursorAgent.mockResolvedValue({ kind: 'suspended' });
   executeInteractiveAgent.mockResolvedValue({ kind: 'suspended' });
-  executeIngestArtifact.mockResolvedValue({ kind: 'completed', output: {} });
   executeBranch.mockResolvedValue({ kind: 'completed', output: {} });
   executeInterview.mockResolvedValue({ kind: 'suspended' });
   executeBuild.mockResolvedValue({ kind: 'suspended' });
@@ -308,5 +297,23 @@ describe('TBI-033 VT-24 — descriptor permissions run immediately before every 
       /notify-the-team.*playbooks:view/i
     );
     expect(executeApprovalGate).not.toHaveBeenCalled();
+  });
+});
+
+describe('a step type that Apex no longer registers', () => {
+  it('fails on its type before any permission query or adapter call', async () => {
+    const adapters = [
+      executeNotify, executeApprovalGate, executeCursorAgent, executeInteractiveAgent, executeBranch,
+      executeInterview, executeBuild, executeApexAction, executeCloudAgent, executeJoin, executeForeach,
+      executeUntil, executeLoopEnd, executeConnector,
+    ];
+
+    await expect(executeStep({
+      ...context('ingest-artifact'),
+      config: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'thread-1' },
+    })).rejects.toBeInstanceOf(UnknownPlaybookStepTypeError);
+
+    expect(getUserPermissions).not.toHaveBeenCalled();
+    for (const adapter of adapters) expect(adapter).not.toHaveBeenCalled();
   });
 });

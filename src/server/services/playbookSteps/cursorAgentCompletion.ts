@@ -2,7 +2,7 @@
  * Shared completion payload for a cursor-agent step whose agent run already finished.
  *
  * The live NOTIFY path and the reconciliation sweep must record the same output. A sweep that
- * resumes with an empty payload lets the next ingest-artifact step run without a scorecard.
+ * resumes with an empty payload lets the next step run without a scorecard.
  */
 import { eq } from 'drizzle-orm';
 import { db } from '../../db/drizzle';

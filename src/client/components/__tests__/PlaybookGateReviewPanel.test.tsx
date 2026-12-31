@@ -102,6 +102,18 @@ describe('PlaybookGateReviewPanel', () => {
     expect(screen.getByTestId('playbook-gate-empty-inputs')).toBeInTheDocument();
   });
 
+  it('shows its error message, and no decision controls, when the approval details cannot load', () => {
+    usePlaybookGate.mockReturnValue({
+      isPending: false,
+      isError: true,
+      error: new Error('Internal server error'),
+      data: undefined,
+    });
+    render(<PlaybookGateReviewPanel project="Apex" run={run} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('You cannot view this approval gate.');
+    expect(screen.queryByTestId('playbook-gate-approve')).not.toBeInTheDocument();
+  });
+
   it('lets the initiator decide a gate with no approver pool without calling the pooled endpoint', () => {
     render(<PlaybookGateReviewPanel project="Apex" run={unpooledRun} />);
     expect(usePlaybookGate).toHaveBeenCalledWith('Apex', null, null);

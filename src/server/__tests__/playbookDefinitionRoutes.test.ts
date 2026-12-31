@@ -95,7 +95,7 @@ import {
 import { PlaybookBranchConditionError } from '../services/playbookSteps/branchConditionEvaluator';
 import { PlaybookExecutionCapabilityError } from '../services/playbookExecutionCapabilityService';
 import { PlaybookMcpCapabilityError } from '../services/playbookMcpCapabilityService';
-import { PlaybookGuardViolationError } from '../services/playbookGuardService';
+import { PlaybookGuardViolationError, assertGraphWithinGuards } from '../services/playbookGuardService';
 import { parseStepInput } from '../services/playbookSteps/descriptorValidation';
 import { UnknownPlaybookStepTypeError } from '../services/playbookSteps/registry';
 import { PlaybookNotificationRuleError } from '../services/playbookNotificationRuleService';
@@ -497,6 +497,26 @@ describe('TBI-031 AC-2 / VT-13 and lifecycle error mapping', () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/teleport.*registered types/i);
     expect(res.body).not.toHaveProperty('violation');
+  });
+
+  it('refuses to publish a draft with the removed ingest-artifact step, and names the step', async () => {
+    // The real guard, so the message and step id are the ones publish gives an author.
+    publishDraft.mockImplementation(async () => assertGraphWithinGuards({
+      nodes: [
+        { id: 'announce', stepType: 'notify', title: 'Announce', config: { title: 'Ready' } },
+        { id: 'ingest', stepType: 'ingest-artifact', title: 'Save the scorecard', config: {} },
+      ],
+      edges: [{ from: 'announce', to: 'ingest' }],
+    }));
+
+    const res = await request(buildApp()).post('/api/playbooks/definitions/def-1/publish').send({
+      project: PROJECT,
+      expectedDraftUpdatedAt: 'revision',
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/"ingest".*"ingest-artifact"/);
+    expect(res.body.nodeId).toBe('ingest');
   });
 
   it('FEAT-008 maps invalid publish step config to an actionable 400', async () => {

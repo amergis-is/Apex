@@ -11,7 +11,6 @@ import {
   Box,
   Cable,
   Cloud,
-  FileInput,
   GitBranch,
   GitMerge,
   Hammer,
@@ -146,12 +145,6 @@ const KNOWN_STEPS: Record<string, Omit<PlaybookStepMeta, 'stepType'>> = {
     description: 'Create or comment on work items, or approve a document.',
     group: 'Data',
     icon: Zap,
-  },
-  'ingest-artifact': {
-    title: 'Ingest artifact',
-    description: "Apply an agent's scorecard to a PRD or design doc.",
-    group: 'Data',
-    icon: FileInput,
   },
   notify: {
     title: 'Notify',

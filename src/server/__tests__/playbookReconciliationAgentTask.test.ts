@@ -54,6 +54,11 @@ jest.mock('../services/playbookExpiryNotifyService', () => ({
   notifyPlaybookRunExpired: (...a: unknown[]) => notifyPlaybookRunExpired(...a),
 }));
 
+const dispatchPlaybookLifecycleNotifications = jest.fn();
+jest.mock('../services/playbookNotificationRuleService', () => ({
+  dispatchPlaybookLifecycleNotifications: (...a: unknown[]) => dispatchPlaybookLifecycleNotifications(...a),
+}));
+
 const recordInteractiveTurnFinished = jest.fn();
 const warnInteractiveExpiring = jest.fn();
 jest.mock('../services/playbookSteps/agentTaskChat', () => ({
@@ -79,16 +84,6 @@ jest.mock('../services/playbookGateService', () => ({
   failGatesWithEmptyCurrentPools: jest.fn().mockResolvedValue(undefined),
 }));
 
-const getDesignDoc = jest.fn();
-jest.mock('../services/designDocService', () => ({
-  getDesignDoc: (...a: unknown[]) => getDesignDoc(...a),
-  createDesignDocValidationAdapter: jest.fn(),
-}));
-
-jest.mock('../services/documentValidationService', () => ({
-  ingestValidationScorecard: jest.fn().mockResolvedValue(undefined),
-}));
-
 import { runReconciliationPass } from '../services/playbookReconciliationService';
 
 const NOW = new Date('2026-11-23T12:00:00.000Z');
@@ -107,10 +102,10 @@ function stranded(overrides: Record<string, unknown>) {
   };
 }
 
-/** The sweep reads, in order: stranded steps, then (per autonomous expiry) a run input, then the orphan count. */
-function sweepFinds(strandedRows: unknown[], extra: unknown[][] = []): void {
+/** The sweep reads, in order: stranded steps, then the orphan count. */
+function sweepFinds(strandedRows: unknown[], orphanCount = 0): void {
   selectQueue.length = 0;
-  selectQueue.push(strandedRows, ...extra, [{ value: 0 }]);
+  selectQueue.push(strandedRows, [{ value: orphanCount }]);
 }
 
 beforeEach(() => {
@@ -126,6 +121,7 @@ beforeEach(() => {
   cursorAgentCompletionOutput.mockResolvedValue({ agentRunId: 'agent-run-1', completedAt: 'x' });
   cloudAgentCompletionOutput.mockResolvedValue({ runId: 'agent-run-1', status: 'completed', pullRequestUrl: null });
   notifyPlaybookRunExpired.mockResolvedValue(undefined);
+  dispatchPlaybookLifecycleNotifications.mockResolvedValue(undefined);
 });
 
 describe('a finished agent run found by the sweep', () => {
@@ -260,29 +256,33 @@ describe('a finished agent run found by the sweep', () => {
 });
 
 describe('an Agent task that passed its deadline', () => {
-  const runInput = [{ runInput: { documentType: 'design_doc', documentId: 'doc-1', validationThreadId: 'vt-1' } }];
-
-  it('scores the validation thread for an autonomous task', async () => {
-    getDesignDoc.mockResolvedValue({ id: 'doc-1' });
-    updateReturning.mockResolvedValue([{ id: 'step-run-1', runId: 'run-1', stepType: 'cursor-agent', outputInline: null }]);
-    sweepFinds([], [runInput]);
-
-    const outcome = await runReconciliationPass({ clock: () => NOW });
-
-    expect(getDesignDoc).toHaveBeenCalledWith('doc-1');
-    expect(outcome).toMatchObject({ expired: 1 });
-  });
-
-  it('does not look for a validation thread when the task was a chat', async () => {
-    updateReturning.mockResolvedValue([{ id: 'step-run-1', runId: 'run-1', stepType: 'cursor-agent', outputInline: draft }]);
-    // No run-input read is queued: the chat path must not make one.
-    sweepFinds([]);
+  it.each([
+    ['an autonomous task', null],
+    ['a chat', draft],
+  ])('expires %s and tells people, without reading the run input', async (_mode, outputInline) => {
+    updateReturning.mockResolvedValue([
+      { id: 'step-run-1', runId: 'run-1', stepId: 'score', stepType: 'cursor-agent', outputInline },
+    ]);
+    // A read of the run input would take the orphan row from the queue, and the count would be 0.
+    sweepFinds([], 3);
 
     const outcome = await runReconciliationPass({ clock: () => NOW });
 
-    expect(getDesignDoc).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ expired: 1, orphaned: 3 });
+    expect(outcome.error).toBeUndefined();
     expect(selectQueue).toHaveLength(0);
-    expect(outcome).toMatchObject({ expired: 1, orphaned: 0 });
+    expect(dispatchPlaybookLifecycleNotifications).toHaveBeenCalledWith({
+      eventKind: 'run_expired',
+      runId: 'run-1',
+      stepRunId: 'step-run-1',
+      stepId: 'score',
+    });
+    expect(notifyPlaybookRunExpired).toHaveBeenCalledWith({
+      runId: 'run-1',
+      stepRunId: 'step-run-1',
+      stepId: 'score',
+      isGate: false,
+    });
   });
 });
 

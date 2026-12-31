@@ -53,17 +53,14 @@ describe('getGateDetail binding display', () => {
         expiresAt: '2026-09-25T00:00:00.000Z',
         gatePoolKey: 'design_doc',
         approvalMode: 'any',
-        gateInput: { gatedStepId: 'ingest', subject: 'Review ready result', approverPool: 'design_doc' },
+        gateInput: { gatedStepId: 'announce', subject: 'Review ready result', approverPool: 'design_doc' },
       }],
       [{ id: 'snapshot-1' }],
       [{
-        stepType: 'ingest-artifact',
+        stepType: 'notify',
         input: {
-          documentType: 'design_doc',
-          documentId: 'doc-1',
-          validationThreadId: 'thread-1',
-          scorecard: { is_ready: true },
-          reportMd: 'Keep ${HOME} in the report',
+          title: 'Report for doc-1',
+          body: 'Keep ${HOME} in the report',
         },
       }],
       [{ userId: 'user-1', decision: null }],
@@ -77,8 +74,32 @@ describe('getGateDetail binding display', () => {
     });
 
     expect(detail.fields).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: 'documentId', value: 'doc-1' }),
-      expect.objectContaining({ path: 'reportMd', value: 'Keep ${HOME} in the report' }),
+      expect.objectContaining({ path: 'title', value: 'Report for doc-1' }),
+      expect.objectContaining({ path: 'body', value: 'Keep ${HOME} in the report' }),
     ]));
+  });
+
+  it('refuses to load details when the reviewed step has a type that Apex removed', async () => {
+    queryResults.push(
+      [{
+        runId: 'run-1',
+        stepRunId: 'gate-1',
+        stepId: 'approve-ready',
+        status: 'suspended',
+        expiresAt: '2026-09-25T00:00:00.000Z',
+        gatePoolKey: 'design_doc',
+        approvalMode: 'any',
+        gateInput: { gatedStepId: 'ingest', subject: 'Review ready result', approverPool: 'design_doc' },
+      }],
+      [{ id: 'snapshot-1' }],
+      [{ stepType: 'ingest-artifact', input: { documentType: 'design_doc', documentId: 'doc-1' } }],
+    );
+
+    await expect(getGateDetail({
+      project: 'Apex',
+      runId: 'run-1',
+      stepRunId: 'gate-1',
+      userId: 'user-1',
+    })).rejects.toThrow(/ingest-artifact/);
   });
 });

@@ -439,3 +439,80 @@ describe('the projection reports a completed run as completed', () => {
     expect(detail!.suspension).toBeNull();
   });
 });
+
+describe('a published version that still contains the removed ingest-artifact step', () => {
+  /** A design doc whose validation waits on the thread the old step was configured with. */
+  async function validatingDesignDoc(): Promise<{ id: string; threadId: string }> {
+    const [prd] = await query<{ id: string }>(
+      `INSERT INTO prds (author_id, project) VALUES ($1, $2) RETURNING id`,
+      [INITIATOR, PROJECT]
+    );
+    const [doc] = await query<{ id: string; validation_thread_id: string }>(
+      `INSERT INTO design_docs (prd_id, project, author_id, status, validation_thread_id)
+       VALUES ($1, $2, $3, 'validating', gen_random_uuid()) RETURNING id, validation_thread_id`,
+      [prd.id, PROJECT, INITIATOR]
+    );
+    return { id: doc.id, threadId: doc.validation_thread_id };
+  }
+
+  const designDocRow = async (id: string) =>
+    (await query('SELECT * FROM design_docs WHERE id = $1', [id]))[0];
+
+  it('runs the earlier step, fails at the removed one, starts nothing after it, and writes no scorecard', async () => {
+    const doc = await validatingDesignDoc();
+    const docBefore = await designDocRow(doc.id);
+    // Published by a direct insert, because publish now refuses this graph.
+    const definitionId = await publishDefinition('advance-removed-step', [
+      { id: 'approve', stepType: 'approval-gate', config: { subject: 'Score it?' } },
+      {
+        id: 'ingest',
+        stepType: 'ingest-artifact',
+        config: {
+          documentType: 'design_doc',
+          documentId: '${input.documentId}',
+          validationThreadId: '${input.validationThreadId}',
+          scorecard: { overall_score: 95, is_ready: true, verdict: 'ready', categories: [] },
+          reportMd: '# Report',
+        },
+      },
+      { id: 'announce', stepType: 'notify', config: { title: 'Unreachable' } },
+    ]);
+    const versionsBefore = await query(
+      'SELECT * FROM playbook_definition_versions WHERE definition_id = $1', [definitionId]
+    );
+
+    const { runId } = await runService.startRun({
+      project: PROJECT,
+      definitionId,
+      initiatorUserId: INITIATOR,
+      runInput: { documentId: doc.id, validationThreadId: doc.threadId },
+    });
+    await approvals.submitApprovalDecision({
+      stepRunId: await stepRunIdFor(runId, 'approve'),
+      deciderUserId: INITIATOR,
+      decision: 'approved',
+      runId,
+    });
+    await advance.advanceRun(runId).catch(() => undefined);
+
+    expect(await stepsOf(runId)).toEqual([
+      { step_id: 'approve', status: 'completed' },
+      { step_id: 'ingest', status: 'failed' },
+    ]);
+    expect(await runStatus(runId)).toBe('failed');
+    const [failed] = await query<{ output_inline: unknown }>(
+      `SELECT output_inline FROM playbook_step_runs WHERE run_id = $1 AND step_id = 'ingest'`, [runId]
+    );
+    expect(JSON.stringify(failed.output_inline)).toContain('Unknown Playbook step type \\"ingest-artifact\\"');
+
+    expect(await designDocRow(doc.id)).toEqual(docBefore);
+    expect(await query(
+      'SELECT * FROM playbook_definition_versions WHERE definition_id = $1', [definitionId]
+    )).toEqual(versionsBefore);
+
+    // The past run still loads for the run console, with the stored type name.
+    const detail = await projection.getRun(PROJECT, runId);
+    expect(detail!.status).toBe('failed');
+    expect(detail!.steps.map((step) => step.stepType)).toEqual(['approval-gate', 'ingest-artifact']);
+  });
+});

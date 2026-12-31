@@ -14,19 +14,6 @@
       "estimatedCostBand": "low"
     },
     {
-      "templateKey": "design-doc-validation",
-      "templateVersion": 1,
-      "displayName": "Design doc validation",
-      "summary": "Score a design doc, ingest the scorecard, and either ask for approval or notify the owner.",
-      "category": "review",
-      "tags": ["design-doc", "validation"],
-      "graphFile": "design-doc-validation.json",
-      "requiredFlags": [],
-      "requiredPermissions": ["playbooks:author", "playbooks:run"],
-      "installPolicy": "one-per-project",
-      "estimatedCostBand": "medium"
-    },
-    {
       "templateKey": "build-from-prompt",
       "templateVersion": 1,
       "displayName": "Build from prompt",

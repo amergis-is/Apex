@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PlaybookStepTypePaletteItem } from '../../../shared/types/playbook';
 import { PlaybookStepLibrary } from '../PlaybookStepLibrary';
+import { stepMeta } from '../playbookStepCatalog';
 
 const NOT_ADDABLE = new Set(['interview', 'build']);
 
@@ -21,7 +22,6 @@ function item(stepType: string): PlaybookStepTypePaletteItem {
 
 const ITEMS = [
   'cursor-agent',
-  'ingest-artifact',
   'branch',
   'approval-gate',
   'notify',
@@ -81,6 +81,15 @@ describe('PlaybookStepLibrary', () => {
     }
     expect(within(screen.getByRole('region', { name: 'Actions' })).getByTestId('playbook-palette-apex-action'))
       .toBeInTheDocument();
+  });
+
+  it('has no entry for the removed Ingest artifact step', async () => {
+    renderLibrary();
+    expect(screen.queryByTestId('playbook-palette-ingest-artifact')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByTestId('playbook-library-search'), 'ingest');
+    expect(screen.getByTestId('playbook-library-empty')).toBeInTheDocument();
+    // An old graph can still hold the step. It gets its raw name and the generic group.
+    expect(stepMeta('ingest-artifact')).toMatchObject({ title: 'ingest-artifact', group: 'Other' });
   });
 
   it('filters by title or description and says when nothing matches', async () => {
