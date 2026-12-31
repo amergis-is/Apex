@@ -122,6 +122,7 @@ src/
 | How do feature flags work? | `.cursor/skills/feature-flags/SKILL.md`; cleanup: `.cursor/skills/feature-flag-cleanup/SKILL.md` |
 | How does the standup ceremony work? | `.cursor/skills/daily-standup/SKILL.md` |
 | How is the changelog updated? | `.cursor/skills/update-changelog/SKILL.md` |
+| How do I set up and run Apex locally? | `.cursor/skills/apex-local-setup/SKILL.md` — update it in the same PR when changing required local env keys, ports, dev npm scripts, `scripts/dev/` Docker services, or shared-data background jobs |
 | What are the UI coding standards? | `.cursor/rules/react-coding-standards.mdc`, `.cursor/rules/ui-design-standards.mdc` |
 | What are the database conventions? | `.cursor/rules/postgresql-db.mdc` |
 | How does RBAC gating work (code)? | `.cursor/rules/rbac-governance.mdc` |
