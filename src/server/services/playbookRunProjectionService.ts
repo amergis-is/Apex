@@ -57,6 +57,7 @@ function toSummary(run: RunRow): PlaybookRunSummary {
     startedAt: run.startedAt,
     completedAt: run.completedAt,
     failureReason: run.failureReason ?? null,
+    ...(run.actingUserId ? { actingUserId: run.actingUserId } : {}),
   };
 }
 
@@ -223,12 +224,13 @@ export async function getRun(project: string, runId: string): Promise<PlaybookRu
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const summary = toSummary(run);
   const names = await getDisplayNamesByIds([
-    ...new Set([summary.initiatorUserId, ...steps.flatMap(peopleIdsOf)]),
+    ...new Set([summary.initiatorUserId, ...(summary.actingUserId ? [summary.actingUserId] : []), ...steps.flatMap(peopleIdsOf)]),
   ]);
 
   return {
     ...summary,
     initiatorName: names.get(summary.initiatorUserId) ?? null,
+    ...(summary.actingUserId ? { actingUserName: names.get(summary.actingUserId) ?? null } : {}),
     steps: steps.map((step) => withPeople(step, names)),
     currentStepId: currentStep(steps)?.stepId ?? null,
     suspension: suspensionOf(steps),

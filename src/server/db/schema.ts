@@ -3819,6 +3819,8 @@ export const playbookRuns = pgTable('playbook_runs', {
     .references(() => playbookDefinitionVersions.id, { onDelete: 'restrict' }),
   initiatorUserId: text('initiator_user_id').notNull()
     .references(() => appUsers.oid, { onDelete: 'restrict' }),
+  // The administrator a run acts as after a takeover. Null while it acts as its initiator.
+  actingUserId: text('acting_user_id').references(() => appUsers.oid, { onDelete: 'restrict' }),
   status: text('status').$type<PlaybookRunStatus>().notNull().default('running'),
   // Null for current-version resolution; required and trimmed for explicit older pins (TBI-031).
   versionPinReason: text('version_pin_reason'),

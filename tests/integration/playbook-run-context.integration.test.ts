@@ -5,7 +5,9 @@
 const threads = new Map<string, Array<{ id: string; role: string; text: string; ts: string }>>();
 const tips = new Map<string, string>();
 const notify = jest.fn(async (..._args: unknown[]) => ({ id: 'notice' }));
+const threadOwners = new Map<string, string>();
 const lost = new Set<string>();
+const ADMIN = 'context-admin';
 jest.mock('../../src/server/services/featureFlagService', () => ({
   isFeatureEnabled: async () => false,
   isFlagEnabledForWholeProject: async () => false,
@@ -16,7 +18,7 @@ jest.mock('../../src/server/services/notificationService', () => ({ createNotifi
 jest.mock('../../src/server/services/skillSignalService', () => ({ emitSkillSignal: jest.fn(), emitSkillSignalLater: jest.fn() }));
 jest.mock('../../src/server/services/rbacService', () => ({
   ...jest.requireActual('../../src/server/services/rbacService'),
-  getUserPermissions: async (userId: string) => new Set(lost.has(userId) ? [] : ['playbooks:run', 'playbooks:view', 'playbooks:author', 'chat:use']),
+  getUserPermissions: async (userId: string) => new Set(lost.has(userId) ? [] : ['playbooks:run', 'playbooks:view', 'playbooks:author', 'chat:use', ...(userId === 'context-admin' ? ['playbooks:admin'] : [])]),
 }));
 jest.mock('../../src/server/services/repoCacheService', () => ({
   ...jest.requireActual('../../src/server/services/repoCacheService'),
@@ -31,8 +33,9 @@ jest.mock('../../src/server/services/repoRead/pinRefs', () => ({
   pinGroundingCommit: async () => undefined, unpinGroundingCommitIfUnused: async () => undefined,
 }));
 jest.mock('../../src/server/services/chatAgentService', () => ({
-  createThread: async () => {
+  createThread: async (userId: string) => {
     const id = require('node:crypto').randomUUID();
+    threadOwners.set(id, userId);
     threads.set(id, []);
     return { id, workspaceDir: 'none', messages: [] };
   },
@@ -75,7 +78,7 @@ beforeAll(async () => {
   /* eslint-enable @typescript-eslint/no-require-imports */
   client = new pg.Client({ connectionString: scratch.connectionString });
   await client.connect();
-  await client.query('INSERT INTO app_users (oid, display_name, email) VALUES ($1, $1, $2)', [USER, 'context@example.com']);
+  await client.query('INSERT INTO app_users (oid, display_name, email) VALUES ($1, $1, $2), ($3, $3, $4)', [USER, 'context@example.com', ADMIN, 'admin@example.com']);
 }, 600_000);
 
 afterAll(async () => {
@@ -271,13 +274,66 @@ it('records what does not fit', async () => {
   expect((await contextRow(runId)).entries.one.facts).toHaveLength(40);
 });
 
-it('gives no notes to an agent after the initiator loses access', async () => {
-  const { runId } = await start(newProject(), [agent('one', { runContext: 'brief' }), agent('two', { runContext: 'brief' })]);
+const runUsers = async (runId: string) =>
+  (await client.query('SELECT initiator_user_id AS initiator, acting_user_id AS acting FROM playbook_runs WHERE id=$1', [runId])).rows[0];
+const threadUser = async (runId: string, stepId: string) => threadOwners.get((await step(runId, stepId)).thread_id);
+
+it('stops before the agent when the initiator lost access, and an administrator takes the run over', async () => {
+  const project = newProject();
+  const { runId } = await start(project, ['one', 'two', 'three'].map((id) => agent(id, { runContext: 'brief' })));
   lost.add(USER);
   await finish(runId, 'one', `Found it.\n${REPORT}`);
-  expect((await step(runId, 'two')).agent_run_id).toBeNull();
+  const stopped = await step(runId, 'two');
+  expect(stopped).toMatchObject({ status: 'failed_retryable', agent_run_id: null });
+  expect(stopped.output_inline.error).toContain('A Playbook administrator can retry it');
   expect(await metrics(runId, 'two')).toBeUndefined();
-  expect(await runStatus(runId)).toBe('failed');
+  expect(await runStatus(runId)).toBe('suspended');
+
+  const retry = (actorUserId: string) => actions.retryPlaybookStep({ project, runId, stepRunId: stopped.id, actorUserId });
+  await expect(retry(USER)).rejects.toThrow('You can no longer run Playbooks');
+  await expect(retry('someone-else')).rejects.toThrow('Only the run initiator or a Playbook administrator');
+  lost.add(ADMIN);
+  await expect(retry(ADMIN)).rejects.toThrow('Only the run initiator or a Playbook administrator');
+  lost.delete(ADMIN);
+  expect(await step(runId, 'two')).toMatchObject({ status: 'failed_retryable', agent_run_id: null });
+
+  await retry(ADMIN);
+  expect(await runUsers(runId)).toEqual({ initiator: USER, acting: ADMIN });
+  expect(await threadUser(runId, 'two')).toBe(ADMIN);
+  // The initiator still has no access, and the next step starts for the administrator.
+  await finish(runId, 'two', 'Done.');
+  expect(await threadUser(runId, 'three')).toBe(ADMIN);
+  await finish(runId, 'three', 'Done.');
+  expect(await runStatus(runId)).toBe('completed');
+  expect(await runUsers(runId)).toEqual({ initiator: USER, acting: ADMIN });
+});
+
+it('keeps the initiator when an administrator retries and the initiator still has access', async () => {
+  const project = newProject();
+  await addRepository(project, 'main-repo', 'main', true);
+  tips.set('main-repo@main', 'unreachable');
+  const { runId } = await start(project, [agent('one', { runContext: 'brief' })]);
+  tips.set('main-repo@main', SHA_A);
+  await actions.retryPlaybookStep({ project, runId, stepRunId: (await step(runId, 'one')).id, actorUserId: ADMIN });
+  expect(await runUsers(runId)).toEqual({ initiator: USER, acting: null });
+  expect(await threadUser(runId, 'one')).toBe(USER);
+});
+
+it('stops again when the administrator who took over loses access too', async () => {
+  const project = newProject();
+  const { runId } = await start(project, ['one', 'two', 'three'].map((id) => agent(id)));
+  lost.add(USER);
+  await finish(runId, 'one', 'Done.');
+  await actions.retryPlaybookStep({ project, runId, stepRunId: (await step(runId, 'two')).id, actorUserId: ADMIN });
+  lost.add(ADMIN);
+  await finish(runId, 'two', 'Done.');
+  const stopped = await step(runId, 'three');
+  expect(stopped).toMatchObject({ status: 'failed_retryable', agent_run_id: null });
+  // With access back, the initiator acts for themselves again.
+  lost.delete(USER);
+  await actions.retryPlaybookStep({ project, runId, stepRunId: stopped.id, actorUserId: USER });
+  expect(await runUsers(runId)).toEqual({ initiator: USER, acting: null });
+  expect(await threadUser(runId, 'three')).toBe(USER);
 });
 
 it('never shares notes between runs or projects', async () => {

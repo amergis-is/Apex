@@ -28,6 +28,7 @@ import { isIssueSet, issueSetRowPredicate } from './playbookSteps/issueSetExecut
 import { isApprovalGateStepType } from './playbookSteps/registry';
 import { iterationIndex } from './playbookLoopCursor';
 import { prefetchPlaybookRepository } from './playbookSteps/repositoryPrefetch';
+import { actingUserId } from './playbookActingUser';
 import { collectRunContext, startRunContext } from './playbookRunContextService';
 import { drainQueuedRunsAfterTerminal, runFailureReason } from './playbookRunService';
 import { dispatchPlaybookLifecycleNotifications } from './playbookNotificationRuleService';
@@ -137,6 +138,7 @@ export async function applyEngineOutcome(
 interface RunRow {
   status: string;
   project: string;
+  /** The person the run acts as now. */
   initiatorUserId: string;
   graph: PlaybookGraph;
 }
@@ -146,7 +148,7 @@ async function loadRun(runId: string): Promise<RunRow | undefined> {
     .select({
       status: playbookRuns.status,
       project: playbookRuns.project,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
       graph: playbookDefinitionVersions.graph,
     })
     .from(playbookRuns)

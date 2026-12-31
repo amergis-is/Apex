@@ -428,6 +428,8 @@ export interface PlaybookRunSummary {
   initiatorUserId: string;
   /** Resolved from app_users on list responses; null when the row is missing. */
   initiatorName?: string | null;
+  /** The administrator the run acts as after a takeover. Absent while it acts as its initiator. */
+  actingUserId?: string;
   startedAt: string;
   completedAt: string | null;
   /** Why the run failed. Null for other statuses and for older failed runs. */
@@ -459,6 +461,7 @@ export interface PlaybookSuspensionDetail {
 export interface PlaybookRunDetail extends PlaybookRunSummary {
   /** Display name of the person who started the run, or null when it cannot be resolved. */
   initiatorName?: string | null;
+  actingUserName?: string | null;
   steps: PlaybookStepRun[];
   /** The step the run is currently on: the parked one, or the first that has not finished. */
   currentStepId: string | null;

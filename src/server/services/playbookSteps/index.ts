@@ -30,6 +30,7 @@ import { parseStepInput } from './descriptorValidation';
 import { getStepTypeDescriptor, requiredPermissionsForStep } from './registry';
 import { configHasBindings } from '../playbookBindingResolver';
 import { resolveRunStepConfig } from '../playbookStepBindings';
+import { PlaybookStepBlockedError } from './stepBlocked';
 import { attachRunContext } from '../playbookRunContextService';
 import {
   recordStepInput,
@@ -62,16 +63,18 @@ export function adapterStepTypes(): readonly string[] {
 }
 
 /**
- * Raised when the initiator has lost the access a step was about to act with.
+ * Raised when the person the run acts as has lost the access a step was about to act with. The step
+ * did not start, so it can be retried: by the same person once access is back, or by a Playbook
+ * administrator, whose access the run then uses.
  *
  * Carries the step it stopped, because by the time anyone reads this the run has been failing for
  * a while and "permission denied" without a location is not something you can act on.
  */
-export class PlaybookPermissionRevokedError extends Error {
+export class PlaybookPermissionRevokedError extends PlaybookStepBlockedError {
   constructor(stepId: string, project: string, missingPermissions: readonly string[]) {
     super(
-      `Step "${stepId}" was not executed because the person who started this run is missing ` +
-        `${missingPermissions.join(', ')} on ${project}.`
+      `Step "${stepId}" was not executed because the person this run acts for is missing ` +
+        `${missingPermissions.join(', ')} on ${project}. A Playbook administrator can retry it.`
     );
     this.name = 'PlaybookPermissionRevokedError';
   }

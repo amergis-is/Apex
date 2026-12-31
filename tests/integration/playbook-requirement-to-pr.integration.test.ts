@@ -28,6 +28,13 @@ jest.mock('../../src/server/services/teamsBotService', () => ({
   sendTeamsProposal: jest.fn(),
   sendTeamsText: jest.fn(),
 }));
+jest.mock('../../src/server/services/repoCacheService', () => ({
+  ...jest.requireActual('../../src/server/services/repoCacheService'),
+  readRemoteBranchTip: async () => 'd'.repeat(40),
+}));
+jest.mock('../../src/server/services/repoRead/pinRefs', () => ({
+  pinGroundingCommit: async () => undefined, unpinGroundingCommitIfUnused: async () => undefined,
+}));
 jest.mock('../../src/server/services/telemetry', () => ({ trackEvent: jest.fn(), trackAgentError: jest.fn() }));
 
 const project = 'Requirement workflow';

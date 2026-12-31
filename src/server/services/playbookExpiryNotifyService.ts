@@ -12,6 +12,7 @@ import {
   playbookRuns,
 } from '../db/schema';
 import { createNotification } from './notificationService';
+import { actingUserId } from './playbookActingUser';
 import { listMutedUserIds } from './playbookSubscriptionService';
 
 export async function notifyPlaybookRunExpired(input: {
@@ -22,7 +23,7 @@ export async function notifyPlaybookRunExpired(input: {
 }): Promise<void> {
   const [run] = await db
     .select({
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
       definitionId: playbookDefinitions.id,
       name: playbookDefinitions.name,
       graph: playbookDefinitionVersions.graph,

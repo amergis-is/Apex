@@ -29,6 +29,7 @@ import {
 import type { ApprovalGateStepConfig } from '../../../shared/types/playbook';
 import { PlaybookGateEmptyPoolError, snapshotGateAtSuspend } from '../playbookGateService';
 import { PlaybookStepBlockedError } from './stepBlocked';
+import { actingUserId } from '../playbookActingUser';
 import { createNotification } from '../notificationService';
 import { dispatchPlaybookLifecycleNotifications } from '../playbookNotificationRuleService';
 import { initiatorReviewedStepBefore } from '../playbookAgentTaskMode';
@@ -264,7 +265,7 @@ export async function submitApprovalDecision(input: {
       stepType: playbookStepRuns.stepType,
       status: playbookStepRuns.status,
       expiresAt: playbookStepRuns.expiresAt,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
     })
     .from(playbookStepRuns)
     .innerJoin(playbookRuns, eq(playbookStepRuns.runId, playbookRuns.id))
@@ -291,7 +292,7 @@ export async function submitApprovalDecision(input: {
 
   if (row.initiatorUserId !== input.deciderUserId) {
     throw new ApprovalNotPermittedError(
-      'Only the person who started this run may decide its approval gates.'
+      'Only the person this run acts for may decide its approval gates.'
     );
   }
 

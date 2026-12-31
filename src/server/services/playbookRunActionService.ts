@@ -8,7 +8,10 @@ import {
 import { closeInteractiveThreads } from './playbookSteps/agentTaskChat';
 import { applyEngineOutcome } from './playbookAdvanceService';
 import { drainQueuedRunsAfterTerminal } from './playbookRunService';
+import { requiredPermissionsForStep } from './playbookSteps/registry';
+import { iterationIndex } from './playbookLoopCursor';
 import { getUserPermissions } from './rbacService';
+import { isSuperAdminUserId } from '../utils/superAdminUser';
 import * as playbookEngine from './playbookEngine';
 import type {
   CancelPlaybookRunResponse,
@@ -29,6 +32,13 @@ export class PlaybookRunActionForbiddenError extends Error {
   constructor() {
     super('Only the run initiator or a Playbook administrator may perform this action.');
     this.name = 'PlaybookRunActionForbiddenError';
+  }
+}
+
+export class PlaybookRetryAccessLostError extends PlaybookRunActionForbiddenError {
+  constructor() {
+    super();
+    this.message = 'You can no longer run Playbooks in this project. A Playbook administrator can retry this step.';
   }
 }
 
@@ -53,6 +63,8 @@ interface ActionContext {
   runId: string;
   project: string;
   initiatorUserId: string;
+  /** Set after an administrator took over. */
+  actingUserId?: string | null;
   definitionVersionId: string;
   status: string;
   graph: PlaybookGraph;
@@ -65,7 +77,7 @@ interface ActionDependencies {
   cancelEngine(input: PlaybookCancelInput): Promise<void>;
   cancelRows(runId: string): Promise<boolean>;
   drainAfterTerminal(project: string): void;
-  prepareRetry(runId: string, stepRunId: string): Promise<boolean>;
+  prepareRetry(runId: string, stepRunId: string, actingUserId: string | null): Promise<boolean>;
   retryEngine(input: PlaybookRetryInput): Promise<playbookEngine.EngineOutcome>;
   restoreRetryable(runId: string, stepRunId: string, reason: string): Promise<void>;
   /** Records where the run went after the retried step finished. */
@@ -107,6 +119,7 @@ async function loadContext(project: string, runId: string): Promise<ActionContex
     id: string;
     project: string;
     initiatorUserId: string;
+    actingUserId: string | null;
     definitionVersionId: string;
     status: string;
     definitionVersion: { graph: PlaybookGraph };
@@ -116,6 +129,7 @@ async function loadContext(project: string, runId: string): Promise<ActionContex
     runId: typed.id,
     project: typed.project,
     initiatorUserId: typed.initiatorUserId,
+    actingUserId: typed.actingUserId,
     definitionVersionId: typed.definitionVersionId,
     status: typed.status,
     graph: typed.definitionVersion.graph,
@@ -162,7 +176,11 @@ async function cancelRows(runId: string): Promise<boolean> {
   });
 }
 
-async function prepareRetry(runId: string, stepRunId: string): Promise<boolean> {
+async function prepareRetry(
+  runId: string,
+  stepRunId: string,
+  actingUserId: string | null,
+): Promise<boolean> {
   const stale = new Error('retry-state-changed');
   try {
     return await db.transaction(async (tx) => {
@@ -192,7 +210,7 @@ async function prepareRetry(runId: string, stepRunId: string): Promise<boolean> 
 
       const runMoved = await tx
         .update(playbookRuns)
-        .set({ status: 'running', completedAt: null, updatedAt: nowIso() })
+        .set({ status: 'running', actingUserId, completedAt: null, updatedAt: nowIso() })
         .where(
           and(eq(playbookRuns.id, runId), inArray(playbookRuns.status, ['running', 'suspended']))
         )
@@ -268,6 +286,34 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
     return context;
   }
 
+  async function mayRun(userId: string, context: ActionContext, step?: ActionStep): Promise<boolean> {
+    if (await isSuperAdminUserId(userId)) return true;
+    const node = step && context.graph.nodes.find(
+      (candidate) => candidate.id === iterationIndex(step.stepId).baseId,
+    );
+    const permissions = await dependencies.getUserPermissions(userId, context.project);
+    return ['playbooks:run', ...(node ? requiredPermissionsForStep(node.stepType, node.config ?? {}) : [])]
+      .every((permission) => permissions.has(permission));
+  }
+
+  /**
+   * Who the run acts as after this retry. The initiator always acts for themselves. An administrator
+   * takes over only when the current person may not run the step, so a normal retry by an
+   * administrator changes nothing.
+   */
+  async function actingAfterRetry(
+    context: ActionContext,
+    step: ActionStep,
+    actorUserId: string,
+  ): Promise<string> {
+    if (actorUserId === context.initiatorUserId) {
+      if (!(await mayRun(actorUserId, context))) throw new PlaybookRetryAccessLostError();
+      return actorUserId;
+    }
+    const current = context.actingUserId ?? context.initiatorUserId;
+    return (await mayRun(current, context, step)) ? current : actorUserId;
+  }
+
   return {
     async cancel(input: CancelPlaybookRunInput): Promise<CancelPlaybookRunResponse> {
       const context = await authorizedContext(input.project, input.runId, input);
@@ -319,7 +365,12 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
           'Only the current failed_retryable step can be retried.'
         );
       }
-      if (!(await dependencies.prepareRetry(context.runId, current.id))) {
+      const actingUserId = await actingAfterRetry(context, current, input.actorUserId);
+      if (!(await dependencies.prepareRetry(
+        context.runId,
+        current.id,
+        actingUserId === context.initiatorUserId ? null : actingUserId,
+      ))) {
         throw new PlaybookRunActionConflictError('The step changed before retry started.');
       }
 
@@ -328,6 +379,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
         runId: context.runId,
         stepRunId: current.id,
         actorUserId: input.actorUserId,
+        actingUserId,
         authorization:
           input.actorUserId === context.initiatorUserId ? 'initiator' : 'administrator',
       });
@@ -338,7 +390,7 @@ export function createPlaybookRunActionService(dependencies: ActionDependencies)
           runId: context.runId,
           graph: context.graph,
           projectName: context.project,
-          initiatorUserId: context.initiatorUserId,
+          initiatorUserId: actingUserId,
           definitionVersionId: context.definitionVersionId,
           stepRunId: current.id,
           stepId: current.stepId,

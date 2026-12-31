@@ -32,7 +32,7 @@ function context(overrides: Record<string, unknown> = {}) {
 function harness(overrides: Record<string, unknown> = {}) {
   const deps = {
     loadContext: jest.fn().mockResolvedValue(context()),
-    getUserPermissions: jest.fn().mockResolvedValue(new Set<string>()),
+    getUserPermissions: jest.fn(async (userId: string) => new Set<string>(userId === 'owner' ? ['playbooks:run'] : [])),
     cancelEngine: jest.fn().mockResolvedValue(undefined),
     cancelRows: jest.fn().mockResolvedValue(true),
     drainAfterTerminal: jest.fn(),
@@ -85,7 +85,7 @@ describe('TBI-037 run actions', () => {
 
   it('VT-13 lets a live project admin act for another initiator', async () => {
     const { deps, service } = harness({
-      getUserPermissions: jest.fn().mockResolvedValue(new Set(['playbooks:admin'])),
+      getUserPermissions: jest.fn().mockResolvedValue(new Set(['playbooks:admin', 'playbooks:run', 'chat:use'])),
     });
 
     await service.retry({

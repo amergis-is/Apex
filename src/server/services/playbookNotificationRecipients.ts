@@ -15,9 +15,11 @@ import {
   playbookRuns,
 } from '../db/schema';
 import type { PlaybookGraph } from '../../shared/types/playbook';
+import { actingUserId } from './playbookActingUser';
 
 export interface PlaybookRunNotificationContext {
   project: string;
+  /** The person the run acts as, so a former initiator without access gets no notice. */
   initiatorUserId: string;
   definitionId: string;
   definitionName: string;
@@ -33,7 +35,7 @@ export async function loadRunNotificationContext(
   const rows = await db
     .select({
       project: playbookRuns.project,
-      initiatorUserId: playbookRuns.initiatorUserId,
+      initiatorUserId: actingUserId,
       definitionId: playbookDefinitions.id,
       definitionName: playbookDefinitions.name,
       ownerUserId: playbookDefinitions.createdBy,
