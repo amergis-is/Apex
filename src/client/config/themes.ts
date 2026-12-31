@@ -5,6 +5,7 @@ export type ThemeMode =
   | 'slate'
   | 'ocean'
   | 'pearl'
+  | 'blossom'
   | 'midnight'
   | 'dusk'
   | 'aurora'
@@ -103,6 +104,14 @@ export const THEME_OPTIONS: ThemeOption[] = [
     category: 'classic',
     preview: 'linear-gradient(135deg, #F4F0EA 0%, #E6DFD4 100%)',
     accents: ['#F4F0EA', '#E6DFD4', '#C45C26'],
+  },
+  {
+    value: 'blossom',
+    label: 'Blossom',
+    description: 'White and soft pink',
+    category: 'classic',
+    preview: 'linear-gradient(135deg, #FFFFFF 0%, #FCE4EC 100%)',
+    accents: ['#FFFFFF', '#FCE4EC', '#AD1457'],
   },
   {
     value: 'midnight',

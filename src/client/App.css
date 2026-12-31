@@ -354,6 +354,46 @@
   --calendar-event-text: #A34A1C;
 }
 
+/* White and soft pink classic — deep pink accent, brick-red errors that stay distinct from it. */
+[data-theme="blossom"] {
+  color-scheme: light;
+  --brand-primary: #AD1457;
+  --brand-primary-light: #E05A8D;
+  --brand-navy: #2B1620;
+  --brand-surface: #FCE4EC;
+  --brand-surface-dark: #2B1620;
+  --brand-text-inverse: #FFF5F9;
+  --bg-primary: #FFFFFF;
+  --bg-secondary: #FFF0F5;
+  --bg-tertiary: #FCE4EC;
+  --bg-page: #FFFFFF;
+  --text-primary: #2B1620;
+  --text-secondary: #5C3A4A;
+  --text-muted: #7A5566;
+  --border-color: #F3C6D6;
+  --border-color-light: #F8DCE6;
+  --accent-color: #AD1457;
+  --accent-hover: #9C1449;
+  --accent-teal: #AD1457;
+  --accent-teal-hover: #9C1449;
+  --scrollbar-thumb: color-mix(in srgb, var(--accent-color) 45%, var(--border-color));
+  --scrollbar-thumb-hover: var(--accent-color);
+  --success-color: #166534;
+  --success-hover: #14532D;
+  --on-accent: #FFFFFF;
+  --on-success: #FFFFFF;
+  --error-color: #B93815;
+  --warning-color: #F59E0B;
+  --warning-text: #92400E;
+  --status-mix: 14%;
+  --shadow-sm: rgba(43, 22, 32, 0.08);
+  --shadow-md: rgba(43, 22, 32, 0.14);
+  --calendar-bg: #FFF0F5;
+  --calendar-event-bg: #FCE4EC;
+  --calendar-event-border: #AD1457;
+  --calendar-event-text: #9C1449;
+}
+
 /* Deep indigo night — muted periwinkle, soft cinematic wash. */
 [data-theme="midnight"] {
   color-scheme: dark;
