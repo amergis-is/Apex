@@ -43,7 +43,7 @@ export const WALKTHROUGH_ASSET_REGISTRY: WalkthroughAssetEntry[] = [
 
 /**
  * Returns true when the theme belongs to the dark family.
- * Light-family themes (light, pearl) use the default logo variant.
+ * Light-family themes (light, pearl, blossom) use the default logo variant.
  */
 export function isDarkFamilyTheme(theme: string): boolean {
   return DARK_FAMILY_THEMES.has(theme);
