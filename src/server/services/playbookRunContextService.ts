@@ -2,13 +2,11 @@
  * The notes and pinned commits that the agent steps of one Playbook run share, and the measurement
  * of each agent step.
  *
- * A row in `playbook_run_contexts` means that the run started with the `playbook-run-context` flag
- * on, so turning the flag off later does not change a run in progress. Every query is keyed by run
- * id: notes never reach another run.
+ * Every run has a row in `playbook_run_contexts`. A run from before run contexts existed has none.
+ * Every query is keyed by run id: notes never reach another run.
  */
 import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import {
-  PLAYBOOK_RUN_CONTEXT_FLAG,
   PLAYBOOK_RUN_CONTEXT_SECTIONS,
   type PlaybookRepositoryPinRecord,
   type PlaybookRunContextEntry,
@@ -26,7 +24,6 @@ import {
   playbookStepMetrics,
   playbookStepRuns,
 } from '../db/schema';
-import { isFeatureEnabled } from './featureFlagService';
 import { iterationIndex } from './playbookLoopCursor';
 import {
   emptyReport,
@@ -94,25 +91,10 @@ async function loadContext(runId: string): Promise<RunContextRow | undefined> {
 export async function startRunContext(input: {
   runId: string;
   project: string;
-  initiatorUserId: string;
 }): Promise<void> {
-  const enabled = await isFeatureEnabled(PLAYBOOK_RUN_CONTEXT_FLAG, {
-    userId: input.initiatorUserId, project: input.project,
-  }).catch(() => false);
-
-  // @feature-flag:playbook-run-context start winner=enabled
-  if (enabled) {
-    // @feature-flag:playbook-run-context enabled-start
-    await createRunContext(input.runId, input.project).catch((error: unknown) => {
-      console.error(`[playbook] run ${input.runId} starts without shared notes:`, error);
-    });
-    // @feature-flag:playbook-run-context enabled-end
-  } else {
-    // @feature-flag:playbook-run-context disabled-start
-    // Without a row, every step runs as it did before the run context existed.
-    // @feature-flag:playbook-run-context disabled-end
-  }
-  // @feature-flag:playbook-run-context end
+  await createRunContext(input.runId, input.project).catch((error: unknown) => {
+    console.error(`[playbook] run ${input.runId} starts without shared notes:`, error);
+  });
 }
 
 async function createRunContext(runId: string, project: string): Promise<void> {
@@ -157,8 +139,8 @@ async function ensurePin(
 }
 
 /**
- * Builds the notes for one agent step. Returns undefined for a step type that takes no notes, a step
- * with no Brief or Fresh value, and a run that started with the flag off.
+ * Builds the notes for one agent step. Returns undefined for a step type that takes no notes and for
+ * a step with no Brief or Fresh value.
  *
  * The caller has checked the initiator's permission in the project.
  */
@@ -172,7 +154,9 @@ export async function attachRunContext(input: {
   if (!runContextStepTypes().includes(input.stepType)) return undefined;
   const config = input.config as unknown as CursorAgentStepConfig;
   const mode = config.runContext;
-  if (!mode || !(await loadContext(input.runId))) return undefined;
+  if (!mode) return undefined;
+  // The store is missing when it could not be created at run start.
+  if (!(await loadContext(input.runId))) await createRunContext(input.runId, input.project);
 
   // The step before this one may have finished a moment ago.
   await collectRunContext(input.runId);
@@ -379,7 +363,7 @@ export async function collectRunContext(runId: string): Promise<void> {
   }
 }
 
-/** Cost, time, and file reads of each agent step, so runs with the flag on and off can be compared. */
+/** Cost, time, and file reads of each agent step, so runs can be compared. */
 export async function getPlaybookRunMeasurements(
   project: string,
   runId: string,
@@ -397,7 +381,7 @@ export async function getPlaybookRunMeasurements(
       .orderBy(asc(playbookStepRuns.createdAt)),
   ]);
   return {
-    runContextEnabled: Boolean(context),
+    hasRunContext: Boolean(context),
     repositories: Object.values(context?.repositoryPins ?? {}),
     steps: rows.map(({ metrics, stepId }) => {
       const costs = usage.runs.filter((run) => run.label === stepId);

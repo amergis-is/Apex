@@ -2,13 +2,12 @@
  * The notes and pinned commits that agent steps of one Playbook run share.
  * Uses the real engine and database. No agent runs: the test supplies each reply and its events.
  */
-const flags = new Map<string, boolean>();
 const threads = new Map<string, Array<{ id: string; role: string; text: string; ts: string }>>();
 const tips = new Map<string, string>();
 const notify = jest.fn(async (..._args: unknown[]) => ({ id: 'notice' }));
 const lost = new Set<string>();
 jest.mock('../../src/server/services/featureFlagService', () => ({
-  isFeatureEnabled: async (key: string) => flags.get(key) ?? false,
+  isFeatureEnabled: async () => false,
   isFlagEnabledForWholeProject: async () => false,
 }));
 jest.mock('../../src/server/services/telemetry', () => ({ trackEvent: jest.fn(), trackAgentError: jest.fn() }));
@@ -87,8 +86,6 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  flags.clear();
-  flags.set('playbook-run-context', true);
   tips.clear();
   tips.set('main-repo@main', SHA_A);
   tips.set('other-repo@develop', SHA_B);
@@ -158,26 +155,15 @@ const REPORT = block({
   testCommands: ['npm run test:export'], openQuestions: ['Which row limit?'],
 });
 
-it('does nothing when the flag is off, and still measures the step', async () => {
-  flags.set('playbook-run-context', false);
-  const project = newProject();
-  await addRepository(project, 'main-repo', 'main', true);
-  const { runId } = await start(project, [agent('one', { runContext: 'brief' }), agent('two', { runContext: 'brief' })]);
-  expect(await contextRow(runId)).toBeUndefined();
-  expect((await step(runId, 'one')).prompt).toBe('Do one.');
-  await finish(runId, 'one', 'Found it.', ['src/a.ts']);
-  expect((await step(runId, 'two')).prompt).toBe('Do two.');
-  expect(await metrics(runId, 'one')).toMatchObject({ context_mode: null, context_chars: 0, files_read: ['src/a.ts'], agent_ms: '90000' });
-});
-
-it('leaves a version without Brief or Fresh as it was when the flag is on', async () => {
+it('leaves a version without Brief or Fresh as it was, and still measures its steps', async () => {
   const project = newProject();
   await addRepository(project, 'main-repo', 'main', true);
   const { runId } = await start(project, [agent('one'), agent('two')]);
   expect(await contextRow(runId)).toMatchObject({ repository_pins: { 'ado:main-repo': { sha: SHA_A } } });
   expect((await step(runId, 'one')).prompt).toBe('Do one.');
-  await finish(runId, 'one', 'Found it.');
+  await finish(runId, 'one', 'Found it.', ['src/a.ts']);
   expect((await step(runId, 'two')).prompt).toBe('Do two.');
+  expect(await metrics(runId, 'one')).toMatchObject({ context_mode: null, context_chars: 0, files_read: ['src/a.ts'], agent_ms: '90000' });
   expect((await contextRow(runId)).entries.one.report).toBe('not-requested');
 });
 
@@ -213,6 +199,14 @@ it('gives a Fresh step only the inputs it selects', async () => {
   const three = await step(runId, 'three');
   expect(three.prompt).toContain('npm run test:export');
   expect(three.prompt).not.toContain('Keep CSV');
+});
+
+it('gives the notes when the store could not be created at run start', async () => {
+  const { runId } = await start(newProject(), [agent('one', { runContext: 'brief' }), agent('two', { runContext: 'brief' })]);
+  await client.query('DELETE FROM playbook_run_contexts WHERE run_id=$1', [runId]);
+  await finish(runId, 'one', 'Found it.');
+  expect((await step(runId, 'two')).prompt).toContain('<run-context>');
+  expect(await contextRow(runId)).toBeDefined();
 });
 
 it('works without a repository', async () => {
@@ -309,5 +303,5 @@ it('measures the cost of each step, and leaves a guessed cost out', async () => 
   await spend('50', 'estimated');
   await finish(runId, 'one', 'Done.');
   const measured = await context.getPlaybookRunMeasurements(project, runId);
-  expect(measured).toMatchObject({ runContextEnabled: true, steps: [{ stepId: 'one', contextMode: 'brief', costUsd: 6, costStatus: 'unknown' }] });
+  expect(measured).toMatchObject({ hasRunContext: true, steps: [{ stepId: 'one', contextMode: 'brief', costUsd: 6, costStatus: 'unknown' }] });
 });

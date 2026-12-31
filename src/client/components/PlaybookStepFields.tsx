@@ -29,11 +29,9 @@ import {
   type PlaybookStepTypePaletteItem,
 } from '../../shared/types/playbook';
 import {
-  PLAYBOOK_RUN_CONTEXT_FLAG,
   PLAYBOOK_RUN_CONTEXT_SECTIONS,
   type PlaybookRunContextSection,
 } from '../../shared/types/playbookRunContext';
-import { useFeatureFlag } from '../hooks/useFeatureFlags';
 import {
   PLAYBOOK_CONNECTORS,
   playbookConnector,
@@ -311,8 +309,7 @@ const RUN_CONTEXT_INPUT_LABELS: Record<PlaybookRunContextSection, string> = {
 };
 
 /** Whether the agent gets the notes of earlier agent steps. */
-const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ project, node, config, disabled, setConfig }) => {
-  const enabled = useFeatureFlag(PLAYBOOK_RUN_CONTEXT_FLAG, project);
+const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ node, config, disabled, setConfig }) => {
   const mode = typeof config.runContext === 'string' ? config.runContext : '';
   const inputs = Array.isArray(config.runContextInputs) ? config.runContextInputs as string[] : [];
   const save = (nextMode: string, nextInputs: string[]): void => {
@@ -324,9 +321,7 @@ const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ project, node, con
     });
   };
 
-  // @feature-flag:playbook-run-context start winner=enabled
-  return enabled ? (
-    // @feature-flag:playbook-run-context enabled-start
+  return (
     <Field
       label="Run notes"
       htmlFor={`${node.id}-runContext`}
@@ -361,13 +356,7 @@ const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ project, node, con
         </label>
       )) : null}
     </Field>
-    // @feature-flag:playbook-run-context enabled-end
-  ) : (
-    // @feature-flag:playbook-run-context disabled-start
-    null
-    // @feature-flag:playbook-run-context disabled-end
   );
-  // @feature-flag:playbook-run-context end
 };
 
 const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {

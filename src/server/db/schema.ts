@@ -3947,7 +3947,7 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
   ),
 }));
 
-/** Notes the agent steps of one run share. A row means the run started with `playbook-run-context` on. */
+/** Notes the agent steps of one run share. A run from before run contexts existed has no row. */
 export const playbookRunContexts = pgTable('playbook_run_contexts', {
   runId: uuid('run_id').primaryKey().references(() => playbookRuns.id, { onDelete: 'cascade' }),
   repositoryPins: jsonb('repository_pins').$type<Record<string, PlaybookRepositoryPinRecord>>().notNull().default({}),

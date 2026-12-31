@@ -1,11 +1,9 @@
 /**
- * The notes that agent steps of one Playbook run share (flag `playbook-run-context`).
+ * The notes that agent steps of one Playbook run share.
  *
  * The notes are generic. They hold what any agent step can report, and nothing that belongs to one
  * template, step id, or integration.
  */
-export const PLAYBOOK_RUN_CONTEXT_FLAG = 'playbook-run-context';
-
 /** `brief` attaches the notes. `fresh` attaches only the sections the author selects. */
 export const PLAYBOOK_RUN_CONTEXT_MODES = ['brief', 'fresh'] as const;
 export type PlaybookRunContextMode = (typeof PLAYBOOK_RUN_CONTEXT_MODES)[number];
@@ -83,7 +81,8 @@ export interface PlaybookStepMeasurement {
 }
 
 export interface PlaybookRunMeasurements {
-  runContextEnabled: boolean;
+  /** False for a run from before run contexts existed. */
+  hasRunContext: boolean;
   repositories: PlaybookRepositoryPinRecord[];
   steps: PlaybookStepMeasurement[];
 }

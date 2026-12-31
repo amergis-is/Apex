@@ -2,8 +2,6 @@ import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { PlaybookStepInspector } from '../PlaybookStepInspector';
 
-let enabled = true;
-jest.mock('../../hooks/useFeatureFlags', () => ({ useFeatureFlag: () => enabled }));
 jest.mock('../../hooks/useProjectSkillConfig', () => ({ useAvailableModels: () => ({ data: [], isPending: false }) }));
 jest.mock('../../hooks/usePlaybookCanvas', () => ({
   ...jest.requireActual('../../hooks/usePlaybookCanvas'),
@@ -22,7 +20,7 @@ function Inspector() {
   );
 }
 
-beforeEach(() => { enabled = true; onChange.mockClear(); });
+beforeEach(() => { onChange.mockClear(); });
 
 it('stores the choice, and keeps selected inputs only for Fresh', () => {
   render(<Inspector />);
@@ -33,10 +31,4 @@ it('stores the choice, and keeps selected inputs only for Fresh', () => {
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ runContext: 'fresh', runContextInputs: ['testCommands'] }));
   fireEvent.change(select, { target: { value: 'brief' } });
   expect(onChange).toHaveBeenLastCalledWith({ prompt: 'Review.', mcpProfile: 'repository-read-only', runContext: 'brief' });
-});
-
-it('is not offered while the flag is off', () => {
-  enabled = false;
-  render(<Inspector />);
-  expect(screen.queryByTestId('playbook-inspector-field-runContext')).not.toBeInTheDocument();
 });

@@ -743,6 +743,7 @@ describe('VT-02 — the playbook migrations roll back cleanly', () => {
     // indexes are named playbook, or the rollback check still finds them. Interview files
     // also have to go first, or playbook_step_runs cannot be dropped.
     for (const file of [
+      '20261231141000_remove-playbook-run-context-flag.sql',
       '20261231140000_remove-playbook-cost-warning.sql',
       '20261230231000_playbook-run-cost-warning.sql',
       '20261230230000_playbook-run-context.sql',
