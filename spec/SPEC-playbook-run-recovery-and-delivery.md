@@ -69,7 +69,7 @@ Nobody read the production database, logs, or run page for this work.
 
 1. Published versions are immutable and a run keeps its version.
 2. The production project has a default model. The run used `claude-opus-5-6`.
-3. PR #373 merges separately. The later of the two PRs resolves the conflicts.
+3. PR #373 merged to `main` first. This branch resolves the conflict in `playbookEngine/runtime.ts`.
 
 ## Commands
 
@@ -133,7 +133,7 @@ Depends on: nothing.
 
 **Can be retried**: cloud agent eligibility and conflict errors; a repository that does not match the issue; an interview flag or profile; builds that are off; a repository that is not approved; a notify group with no members; an interactive assignee who has not signed in or has no permission; read-only connector errors; a start failure of an agent without external writes; an empty approver pool.
 
-**Cannot be retried**: an invalid issue number or link; a missing work item; connector writes (the issue set keeps its own duplicate protection); `apex-action`; agents with `allowExternalWrites`; `ingest-artifact`, which PR #373 removes.
+**Cannot be retried**: an invalid issue number or link; a missing work item; connector writes (the issue set keeps its own duplicate protection); `apex-action`; agents with `allowExternalWrites`. PR #373 removed `ingest-artifact`.
 
 **Acceptance criteria**
 
