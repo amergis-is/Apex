@@ -168,7 +168,7 @@ export async function attachRunContext(input: {
   const own = skillConfig?.skillRepo?.trim()
     ? repositories.find((item) => item.repo === skillConfig.skillRepo?.trim() && item.provider === (skillConfig.skillProvider ?? 'ado'))
     : undefined;
-  const pin = own && !config.repositoryRef?.trim() ? await ensurePin(context, own) : undefined;
+  const pin = own && !config.repositoryRef?.trim() && !config.connectorOperation?.readHeadCommit ? await ensurePin(context, own) : undefined;
 
   // A repository that left the project since the run started is not shown.
   const current = new Set(repositories.map(pinKey));

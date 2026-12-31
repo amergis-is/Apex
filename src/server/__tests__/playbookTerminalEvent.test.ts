@@ -22,6 +22,7 @@ jest.mock('../db', () => ({ __esModule: true, default: { end: jest.fn(), on: jes
 jest.mock('../db/drizzle', () => ({
   db: {
     select: () => ({ from: () => ({ where: () => ({ limit: () => selectWhere() }) }) }),
+    query: { playbookStepRuns: { findFirst: async () => undefined } },
   },
 }));
 

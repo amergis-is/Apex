@@ -15,7 +15,8 @@ export async function getPlaybookRunStatusNotes(
   const run = await getRun(project, runId);
   if (!run) return null;
   const notes = await Promise.all(run.steps.map(async (step): Promise<PlaybookRunStatusNote | null> => {
-    const input = step.inputInline;
+    // An agent step holds the operation inside its config. A connector step is the operation.
+    const input = (step.inputInline?.connectorOperation ?? step.inputInline) as Record<string, unknown> | null;
     const headSha = step.outputInline?.headSha;
     const pullRequestUrl = (input?.parameters as Record<string, unknown> | undefined)?.pullRequestUrl;
     if (step.status !== 'completed' || input?.integration !== 'github'

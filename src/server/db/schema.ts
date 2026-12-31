@@ -151,6 +151,7 @@ import type {
   PlaybookRunContextMode,
   PlaybookRunContextOmission,
 } from '../../shared/types/playbookRunContext';
+import type { PlaybookConnectorResult } from '../../shared/types/playbookConnectors';
 import type {
   PlaybookGeneratedOverview,
   PlaybookOverviewStatus,
@@ -3921,6 +3922,8 @@ export const playbookStepRuns = pgTable('playbook_step_runs', {
     fingerprint: string;
     items: Record<string, { marker: string; since: string; number?: number }>;
   }>(),
+  /** Response of the integration operation that an agent step ran before its agent started. */
+  connectorResult: jsonb('connector_result').$type<PlaybookConnectorResult>(),
   gatePoolKey: text('gate_pool_key').$type<ReviewerDocumentType>(),
   gateApprovalMode: text('gate_approval_mode').$type<ApprovalMode>(),
   outputInline: jsonb('output_inline').$type<Record<string, unknown>>(),

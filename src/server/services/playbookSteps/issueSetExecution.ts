@@ -5,16 +5,26 @@ import { db } from '../../db/drizzle';
 import { playbookStepRuns as steps } from '../../db/schema';
 
 const connector = 'connector';
+const agent = 'cursor-agent';
 const issueSet = { integration: 'github', operation: 'create-issue-set' };
+
+/** A step that publishes an issue set: a connector, or an agent step that runs it before its agent. */
 export function isIssueSet(stepType: string, config?: Record<string, unknown> | null) {
-  return stepType === connector && config?.integration === issueSet.integration && config.operation === issueSet.operation;
+  const operation = stepType === connector ? config
+    : stepType === agent ? config?.connectorOperation as Record<string, unknown> | undefined
+      : undefined;
+  return operation?.integration === issueSet.integration && operation.operation === issueSet.operation;
 }
 
 export function issueSetRowPredicate() {
-  return and(eq(steps.stepType, connector), sql`${steps.inputInline} @> ${JSON.stringify(issueSet)}::jsonb`);
+  return or(
+    and(eq(steps.stepType, connector), sql`${steps.inputInline} @> ${JSON.stringify(issueSet)}::jsonb`),
+    and(eq(steps.stepType, agent), sql`${steps.inputInline} @> ${JSON.stringify({ connectorOperation: issueSet })}::jsonb`),
+  );
 }
 
-// Only this connector uses resume_token for a publishing attempt. Retry clears it, not the receipts.
+// These steps use resume_token for a publishing attempt. Retry clears it, not the receipts. An agent
+// step also clears it when it starts to wait for its agent, because its publishing is then over.
 const attempt = new AsyncLocalStorage<{ id: string; token: string }>();
 const renewal = sql`now() + interval '2 minutes'`;
 

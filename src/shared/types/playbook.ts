@@ -194,6 +194,8 @@ export interface PlaybookStepTypePaletteItem {
   requiredPermissions: readonly string[];
   inputJsonSchema: Record<string, unknown>;
   outputJsonSchema: Record<string, unknown>;
+  /** Output fields that exist only when the step config has a `connectorOperation`. */
+  operationOutputFields?: readonly string[];
   canSuspend: boolean;
   /** False for step types only Apex places (interview, build); existing graphs still render them. */
   addable: boolean;
@@ -549,6 +551,8 @@ interface PlaybookStepTypeDescriptorBase {
    */
   inputSchema: ZodType<Record<string, unknown>>;
   outputSchema: ZodType<Record<string, unknown>>;
+  /** Fields of `outputSchema` that a step produces only when its config has a `connectorOperation`. */
+  operationOutputFields?: readonly string[];
 }
 
 /**
@@ -587,6 +591,14 @@ export type PlaybookStepTypeDescriptor =
 // config at compile time. The authority is the descriptor's `inputSchema` in the registry, which is
 // what actually validates a stored node config; these interfaces mirror it and nothing more.
 
+export interface PlaybookAgentConnectorOperation {
+  integration: string;
+  operation: string;
+  parameters?: Record<string, string>;
+  /** The repository tools read the commit that the response names in `headSha`. */
+  readHeadCommit?: boolean;
+}
+
 export interface CursorAgentStepConfig {
   /** Repo-relative Skill path. Loaded before the agent run is enqueued. Blank runs the built-in default. */
   skillPath?: string;
@@ -599,6 +611,12 @@ export interface CursorAgentStepConfig {
    * project branch. Autonomous steps only.
    */
   repositoryRef?: string;
+  /**
+   * One integration operation that Apex runs before the agent starts. The agent gets the response,
+   * and the typed fields of the step output come from the response, not from the agent's text.
+   * Autonomous steps only.
+   */
+  connectorOperation?: PlaybookAgentConnectorOperation;
   prompt: string;
   model?: string;
   /** Server-owned capability profile; only profiles resolved as read-only may be published. */

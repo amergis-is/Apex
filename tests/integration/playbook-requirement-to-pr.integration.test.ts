@@ -8,8 +8,13 @@ import { createScratchDatabase, type ScratchDatabase } from './support/scratch-d
 // Keep the real queue, step adapters, output bindings, notifications, and workflow checkpoints.
 // The test supplies worker replies and terminal events; it does not start a Cursor worker.
 const replies = new Map<string, string>();
+const prompts = new Map<string, string>();
 jest.mock('../../src/server/services/chatAgentService', () => ({
-  createThread: async () => ({ id: randomUUID(), workspaceDir: 'mock-cursor-workspace' }),
+  createThread: async (_user: string, input: { freeformContext: string }) => {
+    const id = randomUUID();
+    prompts.set(id, input.freeformContext);
+    return { id, workspaceDir: 'mock-cursor-workspace' };
+  },
   getThread: async (id: string) => ({ messages: [{ role: 'agent', text: replies.get(id) ?? '' }] }),
   hydrateThread: async () => undefined,
   ensureThreadHarnessArea: async () => undefined,
@@ -212,6 +217,11 @@ async function approveQa(runId: string) {
   expect((await step(runId, 'qa')).output_inline).toMatchObject({ output: qa, approvedBy: user });
 }
 
+/** The issues exist before this turn starts. Its reply cannot change their recorded numbers. */
+async function finishIssues(runId: string) {
+  await finishTurn(runId, 'issues', 'I created issue #9999. src/export.ts builds the export query.');
+}
+
 async function readyForDocumentDecision(runId: string, stepId: 'spec' | 'plan') {
   await finishTurn(runId, stepId, marked(stepId === 'spec' ? spec : plan));
   const task = await step(runId, stepId);
@@ -255,7 +265,7 @@ function mockPullRequestEvidence(sha = headSha) {
 
 async function expectNoPlanning(runId: string) {
   expect((await client.query(`SELECT step_id FROM playbook_step_runs
-    WHERE run_id=$1 AND step_id IN ('plan','qa','deliver','pr-evidence','pr-review','report')`, [runId])).rows).toEqual([]);
+    WHERE run_id=$1 AND step_id IN ('plan','qa','deliver','pr-review','report')`, [runId])).rows).toEqual([]);
   expect(cursor.launchCloudAgent).not.toHaveBeenCalled();
 }
 
@@ -297,6 +307,7 @@ it.each([
     expect(JSON.parse(String(opts?.body))).toMatchObject({ title: items[i].title, body: expect.stringContaining(items[i].body) });
   });
   const links = numbers.map(issueUrl);
+  await finishIssues(runId);
   const filed = (await step(runId, 'issues')).output_inline;
   expect(filed).toMatchObject({ issueNumber: numbers[0], issueUrl: links[0] });
   for (const link of links) expect(filed.issueLinks).toContain(link);
@@ -338,16 +349,18 @@ it.each([
   await cloud.reconcileRunningCloudAgentRuns();
   await finishTurn(runId, 'deliver');
   expect((await step(runId, 'deliver')).output_inline.pullRequestUrl).toBe(prUrl);
-  const { result } = (await step(runId, 'pr-evidence')).output_inline;
+  const { result, truncated } = (await step(runId, 'pr-review')).connector_result;
+  expect(truncated).toBe(false);
   expect(JSON.parse(result)).toMatchObject({
     headSha: reviewedSha, baseSha, diff, body: prBody, diffStatus: 'complete', verifiedDocuments: fileLinks(reviewedSha),
     checksSummary: { pending: 1 },
   });
   const reviewStep = await step(runId, 'pr-review');
   expect(reviewStep.status).toBe('suspended');
-  for (const text of [spec, qa, prUrl, result, 'connector truncated: false']) expect(reviewStep.input_inline.prompt).toContain(text);
+  const reviewPrompt = prompts.get(reviewStep.thread_id);
+  for (const text of [spec, qa, prUrl, result, 'Cut to the size limit: no']) expect(reviewPrompt).toContain(text);
   await finishTurn(runId, 'pr-review', review);
-  expect((await step(runId, 'pr-review')).output_inline.output).toBe(review);
+  expect((await step(runId, 'pr-review')).output_inline).toMatchObject({ output: review, headSha: reviewedSha, result, truncated: false });
   const report = await step(runId, 'report');
   const notice = await client.query('SELECT title,body FROM notifications WHERE id=$1 AND user_id=$2', [report.output_inline.notificationId, user]);
   expect(notice.rows[0].title).toContain(`#${numbers[0]}`);
@@ -356,7 +369,7 @@ it.each([
   const completed = await client.query('SELECT step_id,status FROM playbook_step_runs WHERE run_id=$1 ORDER BY created_at', [runId]);
   expect(completed.rows).toEqual([
     'intake', 'approve', 'decision', 'issues', 'spec', 'plan', 'qa', 'deliver',
-    'pr-created', 'pr-evidence', 'pr-review', 'report',
+    'pr-created', 'pr-review', 'report',
   ]
     .map(step_id => ({ step_id, status: 'completed' })));
   expect((await client.query('SELECT status FROM playbook_runs WHERE id=$1', [runId])).rows[0].status).toBe('completed');
@@ -392,6 +405,7 @@ it('retries delivery after the service key is configured without filing the issu
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
+  await finishIssues(runId);
   await (await readyForDocumentDecision(runId, 'spec'))('approved');
   await (await readyForDocumentDecision(runId, 'plan'))('approved');
 
@@ -442,6 +456,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 137 }));
   await decide('approved');
+  await finishIssues(runId);
   await (await readyForDocumentDecision(runId, 'spec'))('approved');
   const decidePlan = await readyForDocumentDecision(runId, 'plan');
 
@@ -517,7 +532,7 @@ it('skips an overlapping plan resume and recovers delivery from the saved QA pla
   await finishTurn(runId, 'deliver');
   expect((await step(runId, 'no-pr')).status).toBe('completed');
   expect((await client.query(`SELECT step_id FROM playbook_step_runs
-    WHERE run_id=$1 AND step_id IN ('pr-evidence','pr-review','report')`, [runId])).rows).toEqual([]);
+    WHERE run_id=$1 AND step_id IN ('pr-review','report')`, [runId])).rows).toEqual([]);
   expect(github).toHaveBeenCalledTimes(1);
 }, 60_000);
 
@@ -525,6 +540,7 @@ it('keeps the existing issues and lets the requester revise the spec before any 
   const { runId, decide } = await readyForDecision(false);
   github.mockResolvedValueOnce(Response.json({ number: 619 }));
   await decide('approved');
+  await finishIssues(runId);
   const decideSpec = await readyForDocumentDecision(runId, 'spec');
   expect(await decideSpec('rejected', 'Preserve the current sort order.')).toMatchObject({ outcome: 'recorded' });
   const draft = await step(runId, 'spec');
@@ -551,6 +567,7 @@ it('files nothing until the requester approves, and sends requested changes back
   await finishTurn(runId, 'intake', marked(JSON.stringify({ ...issue, children: [] })));
   github.mockResolvedValueOnce(Response.json({ number: 641 }));
   await decide('approved');
+  await finishIssues(runId);
   expect(github).toHaveBeenCalledTimes(1);
   expect((await step(runId, 'issues')).output_inline).toMatchObject({ issueNumber: 641 });
 }, 60_000);

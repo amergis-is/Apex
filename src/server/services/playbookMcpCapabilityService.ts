@@ -1,4 +1,5 @@
 import type { PlaybookGraph } from '../../shared/types/playbook';
+import { connectorConfigWrites } from '../../shared/types/playbookConnectors';
 
 export type PlaybookMcpCapabilityMode = 'read' | 'write' | 'unknown';
 
@@ -54,13 +55,14 @@ export function resolvePlaybookMcpCapability(profile: unknown): PlaybookMcpCapab
 
 /**
  * A cursor-agent step that stays inside Apex: a read-only profile and no external writes. Such a
- * step needs no approval gate. Setting `allowExternalWrites` removes that exemption.
+ * step needs no approval gate. `allowExternalWrites` and a write operation remove that exemption.
  */
 export function isReadOnlyCursorAgentNode(
   node: PlaybookGraph['nodes'][number],
 ): boolean {
   return (node.stepType === 'cursor-agent' || node.stepType === 'interactive-agent')
     && node.config?.allowExternalWrites !== true
+    && !connectorConfigWrites(node.config?.connectorOperation as Record<string, unknown> | undefined)
     && resolvePlaybookMcpCapability(node.config?.mcpProfile).mode === 'read';
 }
 

@@ -291,7 +291,12 @@ function canReach(graph: PlaybookGraph, from: string, to: string): boolean {
   return false;
 }
 
-function outputHasField(descriptor: PlaybookStepTypeDescriptor, field: string): boolean {
+function outputHasField(
+  descriptor: PlaybookStepTypeDescriptor,
+  field: string,
+  node: PlaybookGraphNode
+): boolean {
+  if (descriptor.operationOutputFields?.includes(field) && !node.config?.connectorOperation) return false;
   let schema: z.ZodTypeAny = descriptor.outputSchema;
   while (
     schema instanceof z.ZodOptional ||
@@ -355,7 +360,7 @@ export function assertBindingsResolvable(
           );
         }
         const armDescriptor = lookup(arm.stepType);
-        if (!armDescriptor || !outputHasField(armDescriptor, binding.field)) {
+        if (!armDescriptor || !outputHasField(armDescriptor, binding.field, arm)) {
           throw new PlaybookGraphBindingError(
             target.id,
             binding.placeholder,
@@ -365,7 +370,7 @@ export function assertBindingsResolvable(
         continue;
       }
       const descriptor = lookup(source.stepType);
-      if (!descriptor || !outputHasField(descriptor, binding.field)) {
+      if (!descriptor || !outputHasField(descriptor, binding.field, source)) {
         throw new PlaybookGraphBindingError(
           target.id,
           binding.placeholder,

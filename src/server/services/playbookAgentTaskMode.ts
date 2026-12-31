@@ -44,6 +44,9 @@ export function assertAgentTaskConfigForMode(
     if (typeof config?.repositoryRef === 'string' && config.repositoryRef.trim()) {
       throw new PlaybookGraphNodeRuleError(nodeId, `Interactive agent "${nodeId}" reads the project branch. Use an Agent task to read another commit or branch.`);
     }
+    if (config?.connectorOperation !== undefined) {
+      throw new PlaybookGraphNodeRuleError(nodeId, `Interactive agent "${nodeId}" cannot run an integration operation. Use an Agent task for it.`);
+    }
     const hasAssignee = [config?.assigneeUserId, config?.assigneeEmail]
       .some((value) => typeof value === 'string' && value.trim().length > 0);
     if ((handoff || initiatorReviews) && (config?.assigneeUserId !== undefined || config?.assigneeEmail !== undefined)) {

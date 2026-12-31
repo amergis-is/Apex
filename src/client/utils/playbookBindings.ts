@@ -56,14 +56,18 @@ export function fieldLabel(field: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function outputFields(item: PlaybookStepTypePaletteItem | undefined): string[] {
+type StepWithConfig = Pick<PlaybookGraphNode, 'config'>;
+
+/** An agent step has the fields of an operation response only when it runs an operation. */
+function outputFields(item: PlaybookStepTypePaletteItem | undefined, node?: StepWithConfig): string[] {
   const properties = (item?.outputJsonSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
-  return Object.keys(properties ?? {});
+  const absent = node?.config?.connectorOperation ? [] : item?.operationOutputFields ?? [];
+  return Object.keys(properties ?? {}).filter((field) => !absent.includes(field));
 }
 
-function offeredOutputFields(item: PlaybookStepTypePaletteItem | undefined): string[] {
+function offeredOutputFields(item: PlaybookStepTypePaletteItem | undefined, node?: StepWithConfig): string[] {
   const superseded = SUPERSEDED_OUTPUT_FIELDS[item?.stepType ?? ''] ?? [];
-  return outputFields(item).filter((field) => !superseded.includes(field));
+  return outputFields(item, node).filter((field) => !superseded.includes(field));
 }
 
 function stepLabel(node: PlaybookGraphNode): string {
@@ -102,7 +106,7 @@ function schemaTypes(schema: OutputPropertySchema): string[] {
  */
 export function comparableOutputFields(
   item: PlaybookStepTypePaletteItem | undefined,
-  node?: Pick<PlaybookGraphNode, 'config'>,
+  node?: StepWithConfig,
 ): PlaybookComparableField[] {
   const outputSchema = item?.outputJsonSchema as
     | { properties?: Record<string, OutputPropertySchema>; required?: string[] }
@@ -111,7 +115,7 @@ export function comparableOutputFields(
   const required = new Set(outputSchema?.required ?? []);
   const declaredOutcomes = Array.isArray(node?.config?.outcomes) ? node.config.outcomes.map(String) : [];
   const fields: PlaybookComparableField[] = [];
-  for (const field of offeredOutputFields(item)) {
+  for (const field of offeredOutputFields(item, node)) {
     const schema = properties[field] ?? {};
     const types = schemaTypes(schema);
     const type = types.find((candidate) => candidate !== 'null');
@@ -151,7 +155,7 @@ export function availableBindings(
   for (const node of allNodes) {
     if (!priorNodeIds.includes(node.id)) continue;
     const item = paletteItems.find((candidate) => candidate.stepType === node.stepType);
-    for (const field of offeredOutputFields(item)) {
+    for (const field of offeredOutputFields(item, node)) {
       options.push({
         token: `\${steps.${node.id}.${field}}`,
         stepId: node.id,
@@ -193,7 +197,7 @@ export function tokenReferences(
     seen.set(match[0], {
       token: match[0],
       label: `${node ? stepLabel(node) : match[1]} › ${fieldLabel(match[2])}`,
-      valid: Boolean(node && priorNodeIds.includes(node.id) && outputFields(item).includes(match[2])),
+      valid: Boolean(node && priorNodeIds.includes(node.id) && outputFields(item, node).includes(match[2])),
     });
   }
   for (const match of text.matchAll(INPUT_TOKEN)) {
@@ -212,7 +216,7 @@ export function nearestProducer(
   for (const id of priorNodeIdsNearestFirst) {
     const node = allNodes.find((candidate) => candidate.id === id);
     const item = paletteItems.find((candidate) => candidate.stepType === node?.stepType);
-    if (!node || !outputFields(item).includes(field)) continue;
+    if (!node || !outputFields(item, node).includes(field)) continue;
     if (
       node.stepType === 'apex-action'
       && field === 'workItemId'

@@ -33,9 +33,10 @@ import {
   type PlaybookRunContextSection,
 } from '../../shared/types/playbookRunContext';
 import {
+  agentStepConnectors,
   PLAYBOOK_CONNECTORS,
-  playbookConnector,
   playbookConnectorOperation,
+  type PlaybookConnectorDefinition,
 } from '../../shared/types/playbookConnectors';
 import {
   usePlaybookAssignees,
@@ -359,6 +360,190 @@ const RunContextField: React.FC<PlaybookStepFieldsProps> = ({ node, config, disa
   );
 };
 
+type OperationEditorProps = Pick<PlaybookStepFieldsProps, 'node' | 'disabled' | 'bindings' | 'referencesFor'> & {
+  connectors: readonly PlaybookConnectorDefinition[];
+  /** `integration`, `operation` and `parameters`. Other keys are kept when a parameter changes. */
+  value: Config;
+  onChange: (next: Config) => void;
+};
+
+/** Integration, action and parameters. Shared by the connector step and the operation of an agent step. */
+const OperationEditor: React.FC<OperationEditorProps> = ({
+  node, disabled, bindings, referencesFor, connectors, value, onChange,
+}) => {
+  const connector = connectors.find((item) => item.id === value.integration) ?? connectors[0];
+  const operation = connector.operations.find((item) => item.id === value.operation) ?? connector.operations[0];
+  const parameters = value.parameters && typeof value.parameters === 'object' && !Array.isArray(value.parameters)
+    ? value.parameters as Record<string, unknown>
+    : {};
+  const integrationOptions: PlaybookPickerOption[] = connectors.map((item) => ({
+    value: item.id,
+    label: item.label,
+    description: item.description,
+  }));
+  const operationOptions: PlaybookPickerOption[] = connector.operations.map((item) => ({
+    value: item.id,
+    label: item.label,
+    description: item.description,
+  }));
+  return (
+    <>
+      <Field
+        label="Integration"
+        htmlFor={`${node.id}-integration`}
+        required
+        hint="The system this step reaches, using this project's access."
+        {...{ 'data-testid': `playbook-field-${node.id}-integration` }}
+      >
+        <PlaybookOptionPicker
+          id={`${node.id}-integration`}
+          value={connector.id}
+          options={integrationOptions}
+          placeholder="Choose an integration"
+          searchPlaceholder="Search integrations"
+          disabled={disabled}
+          onChange={(id) => {
+            const next = connectors.find((item) => item.id === id) ?? connectors[0];
+            onChange({ integration: next.id, operation: next.operations[0].id, parameters: {} });
+          }}
+          {...{ 'data-testid': 'playbook-inspector-field-integration' }}
+        />
+      </Field>
+      <Field
+        label="Action"
+        htmlFor={`${node.id}-operation`}
+        required
+        hint={
+          operation.recordsOnly
+            ? 'This action records the choice and does not call the system yet.'
+            : operation.access === 'write'
+              ? 'This action changes the system, so an approval gate must come before it.'
+              : `Later steps read the response with \${steps.${node.id}.result}.`
+        }
+        {...{ 'data-testid': `playbook-field-${node.id}-operation` }}
+      >
+        <PlaybookOptionPicker
+          id={`${node.id}-operation`}
+          value={operation.id}
+          options={operationOptions}
+          placeholder="Choose an action"
+          searchPlaceholder="Search actions"
+          disabled={disabled}
+          onChange={(id) => onChange({ ...value, integration: connector.id, operation: id, parameters: {} })}
+          {...{ 'data-testid': 'playbook-inspector-field-operation' }}
+        />
+      </Field>
+      {operation.fields.map((field) => {
+        const text = typeof parameters[field.key] === 'string' ? parameters[field.key] as string : '';
+        return (
+          <Field
+            key={field.key}
+            label={field.label}
+            htmlFor={`${node.id}-${field.key}`}
+            hint={field.hint}
+            required={field.required}
+            {...{ 'data-testid': `playbook-field-${node.id}-${field.key}` }}
+          >
+            <PlaybookBindingText
+              id={`${node.id}-${field.key}`}
+              value={text}
+              multiline={field.multiline}
+              disabled={disabled}
+              bindings={bindings}
+              references={referencesFor(text)}
+              onChange={(next) => onChange({
+                ...value,
+                integration: connector.id,
+                operation: operation.id,
+                parameters: { ...parameters, [field.key]: next },
+              })}
+              {...{ 'data-testid': `playbook-inspector-field-${field.key}` }}
+            />
+          </Field>
+        );
+      })}
+    </>
+  );
+};
+
+const ConnectorFields: React.FC<PlaybookStepFieldsProps> = ({ config, setConfig, ...props }) => (
+  // data-testid-exempt: its pickers and inputs carry their own ids.
+  <OperationEditor {...props} connectors={PLAYBOOK_CONNECTORS} value={config} onChange={setConfig} />
+);
+
+const AGENT_STEP_CONNECTORS = agentStepConnectors();
+
+/** The optional operation that Apex runs before the agent starts. */
+const AgentOperationField: React.FC<PlaybookStepFieldsProps> = ({
+  node, config, setConfig, setField, disabled, ...props
+}) => {
+  const operation = config.connectorOperation as Config | undefined;
+  const returnsHeadCommit = playbookConnectorOperation(
+    String(operation?.integration), String(operation?.operation)
+  )?.returnsHeadCommit;
+  return (
+    <>
+      <Field
+        label="Integration action"
+        htmlFor={`${node.id}-connectorOperation`}
+        hint="Optional. Apex runs one action before the agent starts and gives the agent the response. The agent cannot run it itself."
+        {...{ 'data-testid': `playbook-field-${node.id}-connectorOperation` }}
+      >
+        <label className={styles.checkOption}>
+          <input
+            id={`${node.id}-connectorOperation`}
+            type="checkbox"
+            className={styles.fieldCheckbox}
+            checked={Boolean(operation)}
+            disabled={disabled}
+            onChange={(event) => setField('connectorOperation', event.target.checked ? {
+              integration: AGENT_STEP_CONNECTORS[0].id,
+              operation: AGENT_STEP_CONNECTORS[0].operations[0].id,
+              parameters: {},
+            } : undefined)}
+            {...{ 'data-testid': 'playbook-inspector-field-connectorOperation' }}
+          />
+          Run an action first
+        </label>
+      </Field>
+      {operation ? (
+        <>
+          {/* data-testid-exempt: its pickers and inputs carry their own ids. */}
+          <OperationEditor
+            {...props}
+            node={node}
+            disabled={disabled}
+            connectors={AGENT_STEP_CONNECTORS}
+            value={operation}
+            onChange={(next) => {
+              const { readHeadCommit, ...rest } = next;
+              setField('connectorOperation', readHeadCommit && next.operation === operation.operation ? next : rest);
+            }}
+          />
+          {returnsHeadCommit ? <label className={styles.checkOption}>
+            <input
+              type="checkbox"
+              className={styles.fieldCheckbox}
+              checked={operation.readHeadCommit === true}
+              disabled={disabled}
+              onChange={(event) => {
+                const { readHeadCommit: _previous, ...rest } = operation;
+                // The commit in the response replaces a code version that the author typed.
+                const { repositoryRef: _ref, ...others } = config;
+                setConfig(event.target.checked
+                  ? { ...others, connectorOperation: { ...rest, readHeadCommit: true } }
+                  : { ...config, connectorOperation: rest });
+              }}
+              {...{ 'data-testid': 'playbook-inspector-field-readHeadCommit' }}
+            />
+            Read the code at the commit in the response
+          </label> : null}
+        </>
+      ) : null}
+    </>
+  );
+};
+
 const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   const { project, node, config, disabled, setField, setConfig, bindings, referencesFor } = props;
   const skills = usePlaybookSkills(project);
@@ -452,7 +637,9 @@ const CursorAgentFields: React.FC<PlaybookStepFieldsProps> = (props) => {
           }}
         />
       </Field>
-      {!interactive ? (
+      {/* data-testid-exempt: its checkboxes, pickers and inputs carry their own ids. */}
+      {!interactive ? <AgentOperationField {...props} /> : null}
+      {!interactive && !(config.connectorOperation as Config | undefined)?.readHeadCommit ? (
         <Field
           label="Code version"
           htmlFor={`${node.id}-repositoryRef`}
@@ -1453,111 +1640,6 @@ const ApexActionFields: React.FC<PlaybookStepFieldsProps> = (props) => {
   );
 };
 
-const ConnectorFields: React.FC<PlaybookStepFieldsProps> = ({
-  node,
-  config,
-  disabled,
-  bindings,
-  referencesFor,
-  setConfig,
-}) => {
-  const integrationId = typeof config.integration === 'string' ? config.integration : PLAYBOOK_CONNECTORS[0].id;
-  const connector = playbookConnector(integrationId) ?? PLAYBOOK_CONNECTORS[0];
-  const operationId = typeof config.operation === 'string' ? config.operation : connector.operations[0].id;
-  const operation = playbookConnectorOperation(connector.id, operationId) ?? connector.operations[0];
-  const parameters = config.parameters && typeof config.parameters === 'object' && !Array.isArray(config.parameters)
-    ? config.parameters as Record<string, unknown>
-    : {};
-  const integrationOptions: PlaybookPickerOption[] = PLAYBOOK_CONNECTORS.map((item) => ({
-    value: item.id,
-    label: item.label,
-    description: item.description,
-  }));
-  const operationOptions: PlaybookPickerOption[] = connector.operations.map((item) => ({
-    value: item.id,
-    label: item.label,
-    description: item.description,
-  }));
-  return (
-    <>
-      <Field
-        label="Integration"
-        htmlFor={`${node.id}-integration`}
-        required
-        hint="The system this connector reaches, using this project's access."
-        {...{ 'data-testid': `playbook-field-${node.id}-integration` }}
-      >
-        <PlaybookOptionPicker
-          id={`${node.id}-integration`}
-          value={connector.id}
-          options={integrationOptions}
-          placeholder="Choose an integration"
-          searchPlaceholder="Search integrations"
-          disabled={disabled}
-          onChange={(value) => {
-            const next = playbookConnector(value) ?? PLAYBOOK_CONNECTORS[0];
-            setConfig({ integration: next.id, operation: next.operations[0].id, parameters: {} });
-          }}
-          {...{ 'data-testid': 'playbook-inspector-field-integration' }}
-        />
-      </Field>
-      <Field
-        label="Action"
-        htmlFor={`${node.id}-operation`}
-        required
-        hint={
-          operation.recordsOnly
-            ? 'This action records the choice and does not call the system yet.'
-            : operation.access === 'write'
-              ? 'This action changes the system, so an approval gate must come before it.'
-              : `Later steps read the response with \${steps.${node.id}.result}.`
-        }
-        {...{ 'data-testid': `playbook-field-${node.id}-operation` }}
-      >
-        <PlaybookOptionPicker
-          id={`${node.id}-operation`}
-          value={operation.id}
-          options={operationOptions}
-          placeholder="Choose an action"
-          searchPlaceholder="Search actions"
-          disabled={disabled}
-          onChange={(value) => setConfig({ ...config, operation: value, parameters: {} })}
-          {...{ 'data-testid': 'playbook-inspector-field-operation' }}
-        />
-      </Field>
-      {operation.fields.map((field) => {
-        const value = typeof parameters[field.key] === 'string' ? parameters[field.key] as string : '';
-        return (
-          <Field
-            key={field.key}
-            label={field.label}
-            htmlFor={`${node.id}-${field.key}`}
-            hint={field.hint}
-            required={field.required}
-            {...{ 'data-testid': `playbook-field-${node.id}-${field.key}` }}
-          >
-            <PlaybookBindingText
-              id={`${node.id}-${field.key}`}
-              value={value}
-              multiline={field.multiline}
-              disabled={disabled}
-              bindings={bindings}
-              references={referencesFor(value)}
-              onChange={(next) => setConfig({
-                ...config,
-                integration: connector.id,
-                operation: operation.id,
-                parameters: { ...parameters, [field.key]: next },
-              })}
-              {...{ 'data-testid': `playbook-inspector-field-${field.key}` }}
-            />
-          </Field>
-        );
-      })}
-    </>
-  );
-};
-
 type NotifyRecipientKind = 'initiator' | 'owner' | 'user' | 'group';
 const NOTIFY_CHANNEL_KEYS = ['in_app', 'teams'] as const;
 type NotifyChannelKey = (typeof NOTIFY_CHANNEL_KEYS)[number];
@@ -1689,7 +1771,7 @@ export const STEP_FIELD_RENDERERS: Record<string, {
     Component: NotifyFields,
   },
   'cursor-agent': {
-    handledKeys: ['skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'repositoryRef', 'runContext', 'runContextInputs'],
+    handledKeys: ['connectorOperation', 'skillPath', 'prompt', 'model', 'mcpProfile', 'allowExternalWrites', 'deadlineMs', 'threadId', 'outcomes', 'attentionOutcomes', 'repositoryRef', 'runContext', 'runContextInputs'],
     Component: CursorAgentFields,
   },
   'interactive-agent': {

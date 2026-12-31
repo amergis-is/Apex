@@ -4,6 +4,9 @@
  * The live NOTIFY path and the reconciliation sweep must record the same output. A sweep that
  * resumes with an empty payload lets the next ingest-artifact step run without a scorecard.
  */
+import { eq } from 'drizzle-orm';
+import { db } from '../../db/drizzle';
+import { playbookStepRuns } from '../../db/schema';
 import {
   getThread,
   hydrateThread,
@@ -36,6 +39,15 @@ async function readWorkspaceScorecardFiles(
   };
 }
 
+/** The fields that the step's operation produced. They never come from the agent's reply. */
+async function operationOutputOf(agentRunId: string): Promise<Record<string, unknown>> {
+  const step = await db.query.playbookStepRuns.findFirst({
+    where: eq(playbookStepRuns.agentRunId, agentRunId),
+    columns: { inputInline: true, connectorResult: true },
+  });
+  return step?.inputInline?.connectorOperation && step.connectorResult ? { ...step.connectorResult } : {};
+}
+
 /**
  * Returns null when the thread's workspace cannot be read yet. A missing file and an
  * unhydrated workspace both look empty, and treating the second as "no scorecard" marks a
@@ -64,6 +76,7 @@ export async function cursorAgentCompletionOutput(input: {
   const reportMd = files.reportMd && files.reportMd === files.reply ? reply?.text || null : files.reportMd;
   const output = reportMd ?? (reply?.text || null);
   return parseStepOutput(input.stepType, {
+    ...(await operationOutputOf(input.agentRunId)),
     agentRunId: input.agentRunId,
     completedAt: input.completedAt,
     ...(input.threadId ? { threadId: input.threadId } : {}),

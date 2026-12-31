@@ -19,7 +19,7 @@
  * failure and not a run that dies on its third step.
  */
 import { z } from 'zod';
-import { PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
+import { agentStepMayRun, playbookConnectorOperation, PLAYBOOK_CONNECTOR_IDS } from '../../../shared/types/playbookConnectors';
 import { PLAYBOOK_RUN_CONTEXT_MODES, PLAYBOOK_RUN_CONTEXT_SECTIONS } from '../../../shared/types/playbookRunContext';
 import { isInteractiveTaskDraft } from '../../../shared/utils/playbookAgentTask';
 import {
@@ -102,6 +102,16 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   repositoryRef: z.string().max(300).optional().describe(
     'Commit or branch the repository tools read. Blank reads the project branch.'
   ),
+  connectorOperation: z.object({
+    integration: z.enum(PLAYBOOK_CONNECTOR_IDS),
+    operation: z.string().min(1),
+    parameters: z.record(z.string(), z.string()).optional(),
+    readHeadCommit: z.boolean().optional().describe(
+      'The repository tools read the commit that the response names in headSha.'
+    ),
+  }).optional().describe(
+    'One integration operation that Apex runs before the agent starts. The agent gets the response. A write needs an approval gate on every path into this step.'
+  ),
   // Marks the step as one that leaves Apex. An approval gate must sit on every path into it.
   allowExternalWrites: z.boolean().optional().describe(
     'When true, every path into this step must cross an approval gate.'
@@ -144,6 +154,23 @@ const CURSOR_AGENT_INPUT_SCHEMA = z.object({
   if (config.runContextInputs?.length && config.runContext !== 'fresh') {
     ctx.addIssue({ code: 'custom', path: ['runContextInputs'], message: 'Select inputs only for a Fresh step.' });
   }
+  if (config.connectorOperation) {
+    const { integration, operation: id, parameters, readHeadCommit } = config.connectorOperation;
+    const operation = playbookConnectorOperation(integration, id);
+    const refuse = (message: string) => ctx.addIssue({ code: 'custom', path: ['connectorOperation'], message });
+    if (!operation) {
+      refuse(`${integration} has no operation "${id}".`);
+    } else if (!agentStepMayRun(operation)) {
+      refuse(`An agent step cannot run "${operation.label}", because running it again could repeat a write or it calls nothing.`);
+    } else {
+      const missing = operation.fields.filter((field) => field.required && !parameters?.[field.key]?.trim());
+      if (missing.length > 0) refuse(`"${operation.label}" needs ${missing.map((field) => field.label).join(', ')}.`);
+    }
+    if (readHeadCommit && operation && !operation.returnsHeadCommit) refuse(`"${operation.label}" returns no commit to read the code at.`);
+    if (readHeadCommit && config.repositoryRef?.trim()) {
+      ctx.addIssue({ code: 'custom', path: ['repositoryRef'], message: 'Choose either a code version or the commit from the operation.' });
+    }
+  }
   const unknownResult = config.attentionOutcomes?.find((outcome) => !config.outcomes?.includes(outcome));
   if (unknownResult !== undefined) {
     ctx.addIssue({ code: 'custom', path: ['attentionOutcomes'], message: `"${unknownResult}" is not one of the results of this step.` });
@@ -164,6 +191,27 @@ const CURSOR_AGENT_OUTPUT_SCHEMA = z.object({
   /** The result the agent picked from the step's `outcomes`. */
   outcome: z.string().optional(),
 });
+
+/** What an operation response adds to the output of the step that ran it. */
+export const OPERATION_OUTPUT_SHAPE = {
+  issueNumber: z.number().int().positive().optional(),
+  issueUrl: z.string().optional(),
+  issueLinks: z.string().min(1).optional(),
+  links: STEP_LINKS_SCHEMA,
+  /** Commit the response describes. Blank when the operation could not read one. */
+  headSha: z.string().optional(),
+  /** One-line status note from the integration, shown on the step and run header. */
+  statusNote: z.string().optional(),
+  /** True when the status note needs attention. */
+  statusAttention: z.boolean().optional(),
+  /** The system's response as text. Later steps read it with `${steps.<id>.result}`. */
+  result: z.string().optional(),
+  /** True when `result` was cut to the size limit. */
+  truncated: z.boolean().optional(),
+};
+
+/** Only an autonomous agent step can run an operation, so only its output has these fields. */
+const AUTONOMOUS_AGENT_OUTPUT_SCHEMA = CURSOR_AGENT_OUTPUT_SCHEMA.extend(OPERATION_OUTPUT_SHAPE);
 
 const APPROVAL_GATE_INPUT_SCHEMA = z.object({
   // `positive()` also excludes NaN and Infinity, which is the whole requirement: a deadline that
@@ -195,25 +243,12 @@ const CONNECTOR_INPUT_SCHEMA = z.object({
 });
 
 const CONNECTOR_OUTPUT_SCHEMA = z.object({
-  issueNumber: z.number().int().positive().optional(),
-  issueUrl: z.string().optional(),
-  issueLinks: z.string().min(1).optional(),
-  links: STEP_LINKS_SCHEMA,
-  /** Commit the response describes. Blank when the operation could not read one. */
-  headSha: z.string().optional(),
-  /** One-line status note from the integration, shown on the step and run header. */
-  statusNote: z.string().optional(),
-  /** True when the status note needs attention. */
-  statusAttention: z.boolean().optional(),
+  ...OPERATION_OUTPUT_SHAPE,
   /** Deprecated alias for statusNote on older runs. */
   checkSummary: z.string().optional(),
   integration: z.string(),
   operation: z.string(),
   parameters: z.record(z.string(), z.string()).optional(),
-  /** The system's response as text. Later steps read it with `${steps.<id>.result}`. */
-  result: z.string().optional(),
-  /** True when `result` was cut to the size limit. */
-  truncated: z.boolean().optional(),
   recordedAt: READABLE_TIMESTAMP,
 });
 
@@ -509,7 +544,8 @@ export const PRODUCTION_STEP_TYPES: readonly PlaybookStepTypeDescriptor[] = [
     sideEffect: 'leaves-apex',
     requiredPermissions: ['playbooks:run'],
     inputSchema: CURSOR_AGENT_INPUT_SCHEMA,
-    outputSchema: CURSOR_AGENT_OUTPUT_SCHEMA,
+    outputSchema: AUTONOMOUS_AGENT_OUTPUT_SCHEMA,
+    operationOutputFields: Object.keys(OPERATION_OUTPUT_SHAPE),
   },
   {
     stepType: 'interactive-agent',
