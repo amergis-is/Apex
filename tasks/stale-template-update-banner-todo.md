@@ -30,7 +30,7 @@ Spec: `spec/SPEC-stale-template-update-banner.md`
 
 ## Task 2: Unit tests for install template cache behavior
 
-**Description:** Add `src/client/hooks/__tests__/usePlaybookTemplates.test.tsx`. Use Jest + `renderHook`, `QueryClient` with `retry: false`. Spy on `removeQueries` and `invalidateQueries`. Seed `['playbook-template', project, templateKey]` with a minimal `PlaybookTemplateDetail` where `installState: 'update-available'`. Mock successful install POST. Assert `removeQueries` targets `['playbook-template', project, templateKey]`, list invalidations still run, and `queryClient.getQueryData` for that key is `undefined` after success (not only that invalidate was called). Adjust `gcTime` or keep a mounted `usePlaybookTemplate` observer when asserting post-mutation cache absence.
+**Description:** Add `src/client/hooks/__tests__/usePlaybookTemplates.test.tsx`. Use Jest + `renderHook`, `QueryClient` with `retry: false`. Spy on `removeQueries` and `invalidateQueries`. Seed `['playbook-template', project, templateKey]` with a minimal `PlaybookTemplateDetail` where `installState: 'update-available'`. Mock successful install POST. Assert `removeQueries` targets `['playbook-template', project, templateKey]`, list invalidations still run, and `queryClient.getQueryData` for that key is `undefined` after success (not only that invalidate was called). Adjust `gcTime` or keep a mounted `usePlaybookTemplate` hook if seeded data would be collected under `gcTime: 0`.
 
 **Acceptance criteria:**
 - [ ] Test fails on current main behavior and passes after Task 1
