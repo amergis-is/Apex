@@ -1,6 +1,6 @@
 # Spec: Playbook run recovery, delivery, and cost
 
-Status: Parts 1 to 5 implemented in one draft PR, waiting for approval. The items in [Work in the IDE](#work-in-the-ide-with-the-user) are not started. They need production access and the user.
+Status: Parts 1 to 5 and Round 2 review decisions implemented in one draft PR, waiting for approval. The items in [Work in the IDE](#work-in-the-ide-with-the-user) are not started. They need production access and the user.
 
 ## How to use this spec
 
@@ -11,16 +11,16 @@ All work is on one branch, in order, with separate commits for each part. Each p
 | Part | Subject | Status | Kit skills that fit |
 | --- | --- | --- | --- |
 | 0 | Migration 046b (production repair that already ran) | Implemented | `deprecation-and-migration` |
-| 1 | Retry and continue after a correctable error | Implemented, awaiting approval | `debugging-and-error-recovery`, `test-driven-development` |
+| 1 | Retry and continue after a correctable error, plus admin takeover | Implemented, awaiting approval | `debugging-and-error-recovery`, `test-driven-development` |
 | 2 | Agent log and status for run viewers | Implemented, awaiting approval | `security-and-hardening`, `observability-and-instrumentation` |
 | 3 | Approval in the chat, QA review, large documents | Implemented, awaiting approval | `api-and-interface-design`, `test-driven-development` |
-| 4 | Connector assessment and template installation | Implemented, `issues` options await a decision | `documentation-and-adrs`, `doubt-driven-development` |
-| 5 | Shared run context, models, cost, measurement | Implemented behind a flag that is off, awaiting approval | `context-engineering`, `performance-optimization`, `incremental-implementation` |
+| 4 | Agent-step integration operations, template installation, publish checks | Implemented, awaiting approval | `documentation-and-adrs`, `doubt-driven-development` |
+| 5 | Shared run context, models, cost display, price-weighted allocation, measurement | Implemented, awaiting approval | `context-engineering`, `performance-optimization`, `incremental-implementation` |
 | Template | Update of installed production copies | Not started. Needs the IDE, production access, and approval | `shipping-and-launch` |
 
 ## Objective
 
-A person who starts a Playbook run can correct a setup error and continue the same run. Everyone who may view the run can follow its agents. The person approves each document once, at the point where they can still ask for changes. Agent steps of one run share what they learned, and authors can see and limit what a run costs.
+A person who starts a Playbook run can correct a setup error and continue the same run. A Playbook admin can take over and retry a blocked run if the initiator loses access. Everyone who may view the run can follow its agents. The person approves each document once, at the point where they can still ask for changes. Agent steps of one run share what they learned, and authors can see accurate run costs.
 
 Many teams use Playbooks. Platform code must not depend on one template, its step ids, GitHub, or Apex.
 
@@ -53,14 +53,17 @@ Nobody read the production database, logs, or run page for this work.
 
 - The five parts below, their tests, and this spec.
 - One increase of the template version, from 9 to 10.
+- Price-weighted hourly allocation of the Cursor bill (`aiCostAllocationService.ts`) for new allocations only.
 
 ## Out of scope
 
-- Merge, deploy, publish, enabling a flag in production, writing production data.
+- Merge, deploy, publish, writing production data.
 - Updating installed template copies.
 - Changing CI, `package.json`, `src/server/index.ts`, `src/server/routes/auth.ts`, `.env.example`, or TypeScript, Jest, and Vite config.
 - Merging PR #373.
-- Hourly allocation of the Cursor bill (`aiCostAllocationService.ts`). It feeds every Apex cost report.
+- Rewriting historical cost allocation rows.
+- Author cost warnings, hard cost limits, and a fixed dollar target.
+- Branch arms that join again (deferred).
 
 ## Assumptions
 
@@ -73,10 +76,10 @@ Nobody read the production database, logs, or run page for this work.
 ```bash
 npx tsc -p tsconfig.server.json --noEmit
 npx tsc -p tsconfig.client.json --noEmit
-npx jest src/server/__tests__/playbook
-npx jest src/client/components/__tests__/Playbook src/client/utils
+npx jest src/server/__tests__/playbook src/server/__tests__/aiCost src/server/__tests__/cursorAgentCompletion
+npx jest src/client/components/__tests__/Playbook src/client/components/__tests__/ArtifactUsage src/client/utils src/client/hooks
 export TEST_DATABASE_URL=postgresql://test:test@localhost:5432/aipilot_e2e
-NODE_OPTIONS=--experimental-vm-modules npx jest --config jest.config.integration.js "tests/integration/(playbook|build)"
+NODE_OPTIONS=--experimental-vm-modules npx jest --config jest.config.integration.js "tests/integration/(playbook|build|ai-cost)"
 ```
 
 Pull request CI runs the full lint, build, and test suites. Do not run them in the cloud VM.
@@ -88,23 +91,26 @@ Pull request CI runs the full lint, build, and test suites. Do not run them in t
 | `src/server/services/playbookEngine/` | The only code that touches the workflow engine |
 | `src/server/services/playbookSteps/` | Step types and their adapters |
 | `src/server/services/playbookRunContext*.ts` | Shared run context (Part 5) |
-| `src/server/services/playbookRunCostWarningService.ts` | Cost warning (Part 5) |
+| `src/server/services/playbookActingUser.ts` | Acting user resolution for admin retry takeover (Part 1) |
+| `src/server/services/playbookPublishSetup.ts` | Publish-time project setup checks (Part 4) |
+| `src/server/services/aiCostAllocationService.ts` | Price-weighted hourly Cursor bill allocation (Part 5) |
 | `src/server/playbookTemplates/` | Shipped templates. Workflow content belongs here, not in platform code |
 | `src/shared/types/playbook*.ts` | Types that the client and server share |
-| `migrations/` | SQL migrations. New files sort after `20261230220000` |
+| `migrations/` | SQL migrations. New files sort after `20261230231000` |
 | `tests/integration/playbook-*.integration.test.ts` | Tests with the real engine and a scratch database |
+| `tests/e2e/specs/playbook-template-publish.spec.ts` | Browser test for template install, edit, save, and publish |
 
 ## Testing strategy
 
-- Engine, retry, permissions, and isolation: integration tests with a real database. Only the agent runtime and outside services are replaced.
+- Engine, retry, permissions, cost allocation, and isolation: integration tests with a real database. Only the agent runtime and outside services are replaced.
 - Parsing, rendering, size limits, and cost labels: unit tests.
-- Canvas and inspector: component tests. No browser test ran in the cloud VM.
+- Canvas and inspector: component tests, plus a focused Playwright test for template install, edit, save, and publish.
 
 ## Boundaries
 
 **Always**: write a failing test before a fix; keep existing published versions working as they do now; check access through the run and its project; say when a cost is estimated or unknown.
 
-**Ask first**: config or CI changes; a new migration outside this spec; replacing the `issues` connector; a hard cost limit; changing cost allocation; retiring the flag.
+**Ask first**: config or CI changes; a new migration outside this spec; a hard cost limit.
 
 **Never**: repeat an external write in a retry; cut approved text without telling anyone; retry the production run; write production data; edit `agent-skills/`; put workflow-specific names in platform code.
 
@@ -123,6 +129,7 @@ Depends on: nothing.
 - `PlaybookStepBlockedError` means that a person can correct the problem and that nothing was written outside Apex. The engine marks the step `failed_retryable` and suspends its own record. Retry then continues to the next steps.
 - `SETUP_CHECKS` lets a step type declare what it needs. `startRun` checks every step before the first one runs and answers 409 `PLAYBOOK_SETUP_REQUIRED` with the list of what to correct.
 - `playbook_runs.failure_reason` stores why a run failed. The run page shows it.
+- **Admin retry takeover.** When the current acting user loses `playbooks:run` in the run's project, a Playbook admin with current `playbooks:admin` in that project can retry a `failed_retryable` step. Apex records the admin in `playbook_runs.acting_user_id` (`playbookActingUser.ts`, migration `20261231142000_playbook-run-acting-user.sql`) so later steps run under the admin's current permission instead of the removed initiator's authority. `initiator_user_id` stays unchanged for history. The run console header shows "Acts as X since a retry". A person without access still cannot retry.
 
 **Can be retried**: cloud agent eligibility and conflict errors; a repository that does not match the issue; an interview flag or profile; builds that are off; a repository that is not approved; a notify group with no members; an interactive assignee who has not signed in or has no permission; read-only connector errors; a start failure of an agent without external writes; an empty approver pool.
 
@@ -133,12 +140,11 @@ Depends on: nothing.
 1. With the real engine: setup error, Retry shown, setup corrected, Retry, the step completes, the next steps run, the run completes.
 2. One retry starts exactly one cloud agent.
 3. A run whose later step lacks setup does not start, and the answer names the correction.
+4. When the initiator loses `playbooks:run`, the initiator cannot retry, and a Playbook admin with current `playbooks:admin` can retry and becomes the acting user while `initiator_user_id` stays unchanged.
 
 Tests: `tests/integration/playbook-run-recovery.integration.test.ts`.
 
-**Limits**: Retry accepts only the newest step row, which matters for parallel arms. The start check also refuses a run whose blocked step is on a branch that the run would not take. A build whose step waits stays open until Retry or cancel.
-
-**Open decision**: should a run whose initiator lost permission be retryable? It stays failed today.
+**Limits**: Retry accepts only the newest step row, which matters for parallel arms. The start check also refuses a run whose blocked step is on a branch that the run would not take. A build whose step waits stays open until Retry or cancel. A chat or gate already waiting on a person who lost access is not `failed_retryable`, so Retry cannot take it over.
 
 ## Part 2: Agent log and status
 
@@ -161,59 +167,56 @@ Depends on: Part 1 for gate behavior.
 
 **Acceptance criteria**: `tests/integration/playbook-initiator-review.integration.test.ts` and `playbook-requirement-to-pr.integration.test.ts`.
 
-**Open decision**: pass documents by reference if a team needs more than 100,000 characters.
+**Deferred**: pass documents by reference if a team needs more than 100,000 characters.
 
-## Part 4: Connectors and template installation
+## Part 4: Agent-step integration operations, template installation, and publish checks
 
 Depends on: Part 3 for the template version.
 
-### `pr-evidence` stays a connector
+### Replacing both retired `connector` steps
 
-An Agent task has read-only repository tools and text output. A replacement would lose:
+Built-in agent MCP capabilities are only `repository-read-only` (read) and `ado-skills` (write, always refused). Autonomous agents run on the V2 document worker, which has no channel to App Service tools.
 
-- the typed `headSha`, which `pr-review` uses as the commit to read;
-- the typed `truncated` and `result` fields;
-- the exact comparison of the approved documents with the files in the PR, and the commit that restores them.
+To replace `issues` and `pr-evidence` without losing any guarantee, Apex adds a generic `connectorOperation` option on `cursor-agent` (`playbookSteps/connectorOperation.ts`, `agentConnectorOperation.ts`, migration `20261231143000_playbook-step-connector-result.sql`). Apex runs the operation on the server before the agent starts and stores its response in `playbook_step_runs.connector_result`. The model cannot skip, repeat, or claim it.
 
-### Options for `issues`
+- **`issues`**: `cursor-agent` with `create-issue-set` (read-only profile, `claude-sonnet-4-6`, Brief, short read-only file search). Publish checks require an approval gate before the step, and run time requires the latest upstream gate to be `approved`. Current `playbooks:run` is checked by the engine before the step. Stored operation keys and receipts stop duplicates; an unknown write result looks up existing issues before another write. Writes are limited to the project's default repository. Typed `issueNumber`, `issueUrl`, and `issueLinks` come from the stored operation result, not from model text. Because the step performs a write, a temporary agent failure needs a manual Retry (no automatic retry), and Retry does not create a second issue.
+- **`pr-review` (merges `pr-evidence`)**: `cursor-agent` with `get-pull-request-review-input` (`readHeadCommit: true`, Fresh, read-only, no `repositoryRef`). Keeps typed `headSha`, `truncated`, and `result`, the exact comparison of the PR with the approved documents, and document restore in server code before the agent starts. The agent reads the pinned `headSha`.
+- **Existing versions**: the `connector` adapter stays intact so published versions that contain `connector` steps still run.
+- **Template version**: stays at 10 (not yet shipped to production).
 
-| Option | Effect |
-| --- | --- |
-| Keep the connector (recommended) | Typed `issueNumber` and `issueUrl`, and no duplicate issue after a retry |
-| An agent drafts, the connector writes | This is the present design |
-| A new agent profile that can write issues | Needs its own duplicate protection and typed output before `deliver` can use it |
+Tests: `tests/integration/playbook-agent-operation.integration.test.ts` and `src/client/components/__tests__/PlaybookAgentOperationField.test.tsx`.
 
-The connector stays until the user decides.
+### Installation, canvas, and publish checks
 
-### Installation faults
-
-| Fault | Result |
+| Fault / Check | Result |
 | --- | --- |
 | Templates name branch paths (`file`, `stop`). The canvas expected the target step id. The first edit of an installed template replaced the branch edges with edges to steps that do not exist | Fixed in `src/client/utils/playbookCanvasGraph.ts` |
 | Steps of a new or updated template had no saved position and overlapped | Fixed: the canvas lays them out |
 | `pr-review` read `truncated`, which the connector left out when it was false | Fixed in `connectorAdapter.ts` |
+| Rebuilding React Flow nodes on the canvas could drop measured sizes and leave steps or arrows hidden after a reload | Fixed in `src/client/components/PlaybookCanvas.tsx` |
+| Publish checks | Publish now refuses unconnected steps (`kind: 'unconnected'`), duplicate step ids, edges to missing steps, and malformed `${...}` references with a message that names the step. Drafts can still be saved. Existing published versions still run. |
+| Missing project setup | Missing repository, cloud delivery, or interview profile setup is returned as `setup` by `/graph/validate` and shown separately on the canvas ("Project setup to complete"), not as a template error. Publish returns 409 `PLAYBOOK_SETUP_REQUIRED` with `gaps` and `nodeId`. |
+| Step palette check | No shipped template uses `connector`. Two templates Apex starts itself (`core-interview` uses `interview`, `build-from-prompt` uses `interview` and `build`) are the only exceptions to palette-addable step types. |
 
-No other edge, branch name, reference, or required field in the shipped templates was wrong. `tests/integration/playbook-template-install.integration.test.ts` installs every template into a new project and checks them.
-
-**Open**: publish does not refuse unconnected steps, duplicate step ids, or malformed `${...}` text. A draft that was saved with broken edges must take the template again, or an author must redraw its connections.
+Tests: `tests/integration/playbook-template-install.integration.test.ts`, `src/server/__tests__/playbookGraphIssues.test.ts`, `src/client/components/__tests__/PlaybookIssueSummary.test.tsx`, and `tests/e2e/specs/playbook-template-publish.spec.ts`.
 
 ## Part 5: Run context, models, and cost
 
-Depends on: Parts 1 and 3. Flag: `playbook-run-context`, off by default.
+Depends on: Parts 1 and 3. The `playbook-run-context` feature flag is removed (migration `20261231141000_…`); every new run gets a run context.
 
 ### Design
 
 The run context is a feature of the Playbook engine. It works for every Playbook, with no repository, one, or several.
 
-1. **Start.** When the flag is on for the initiator and project, Apex creates one `playbook_run_contexts` row as the run starts. It pins one commit for each repository configured for the project. With no repository, the pin list is empty.
+1. **Start.** Apex creates one `playbook_run_contexts` row as each run starts. It pins one commit for each repository configured for the project. With no repository, the pin list is empty.
 2. **Before an agent step.** For `cursor-agent` and `interactive-agent`, the engine builds the context while it prepares the step. Authors do not connect anything.
 3. **Brief or Fresh.** The author sets `runContext` on the step. Brief gives the agent the shared notes. Fresh gives only the prompt and the note sections that `runContextInputs` names, by default none. Both read the pinned commit, unless the step sets `repositoryRef`. An agent that runs without the V2 worker has tools that read the project branch, not the pin. Its prompt says so.
 4. **After an agent step.** Apex adds the step's facts with sources, decisions, test commands, open questions, and the files it read. The agent reports the first four in a `<run-context>` block at the end of its reply. Apex removes the block before any person, output, or later prompt sees it. Apex takes the files from the recorded tool calls.
 5. **Size.** The notes in a prompt hold at most 12,000 characters. Decisions and open questions go in first, files last. The prompt says what was left out, and `playbook_step_metrics.context_omitted` stores it. The full notes stay in the database.
-6. **Permission.** The engine checks the run initiator before it builds the context, and an interactive step checks its assignee before it opens a chat or starts a turn. Pins and files of a repository that the project no longer uses are not shown.
+6. **Permission.** The engine checks the current acting user before it builds the context, and an interactive step checks its assignee before it opens a chat or starts a turn. Pins and files of a repository that the project no longer uses are not shown.
 7. **Other steps** (gates, connectors, branches, notices, cloud agents) receive no context.
 
-A step with no `runContext` value behaves as it did before, also when the flag is on. Turning the flag off affects new runs only.
+A step in an existing published version with no `runContext` value behaves as it did before.
 
 `agent-task` is not a step type in this code. A new agent step type joins when its entry in `playbookSteps/registry.ts` sets `takesRunContext`.
 
@@ -221,7 +224,6 @@ A step with no `runContext` value behaves as it did before, also when the flag i
 
 | Choice | Alternative |
 | --- | --- |
-| The flag is read once, when the run starts | Read it at each step. One run could then mix both behaviors |
 | The agent reports facts in a block that Apex removes | A second model call that summarizes each step. It costs more and can add errors |
 | Collection runs before the next agent step and each time the run advances, and can repeat safely | Collect in the completion transaction. It would hold a transaction open while reading files |
 | A block that is missing or not valid never fails a step. The notes say that the step sent no report | Fail the step. A person would have to retry good work |
@@ -232,20 +234,25 @@ A step with no `runContext` value behaves as it did before, also when the flag i
 | Cloud agents get no context | Add them later. Delivery receives approved documents already |
 | New agent steps on the canvas start as Brief | Leave them empty. Authors would then miss the feature |
 
-### Cost records
+### Cost records and hourly allocation
 
 Confirmed in code:
 
 1. Delivery cost is not known when the SDK reports no usage. Apex guessed the tokens from the prompt and the result. The run page now shows such a cost as unknown. The total leaves it out and says "at least". A cost that comes from exact tokens but not from a price row, or from the hourly allocation, shows as estimated.
 2. The run total took the best label of any step, so one computed cost hid an estimated one. It now takes the weakest label.
 3. The token total left out cache writes, the most expensive cache class. Two steps could show the same tokens and different costs. The total now includes them.
-4. `aiCostAllocationService` replaces each cost with a share of the hour's bill, by input and output tokens only. Work of another step in the same hour can move cost to `qa`. This is the likely cause of the `qa` price, but it is inferred. It is not changed here.
+4. **Price-weighted hourly allocation** (`aiCostAllocationService.ts`). Each run's share of the hour's Cursor bill is weighted by its estimated price: `inputTokens * inputPrice + outputTokens * outputPrice + cacheReadTokens * cacheReadPrice + cacheWriteTokens * cacheWritePrice` for that run's model.
+   - **Price source**: `ai_pricing` table (provider `cursor`) via `lookupPricing()` in `aiUsageService.ts` (exact model id, then one hyphen suffix removed, effective at the hour). `input_tokens` does not include cache tokens.
+   - **Fallback**: a model with no stored price uses the average of all stored Cursor prices per token kind. If no price is stored or all weights are zero, allocation falls back to raw tokens (all four kinds), then equal shares.
+   - **Count**: `runCostAllocation()` returns `{ events, missingPriceEvents }` and logs the count for each hour.
+   - **Exact total**: computed in whole units of `1e-8` USD; the largest weight takes the remainder; one transaction per hour.
+   - **New allocations only**: only hours with bill rows ingested in the last 3 hours are split (billing sync looks back 2 hours). Historical rows are not rewritten. Also fixes a late-pass overwrite fault and an exact-on-the-hour double-count (`lte` to `lt`).
 
-### Cost warning
+Tests: `tests/integration/ai-cost-allocation.integration.test.ts`.
 
-An author sets a warning value in US dollars for a Playbook. The reconciliation sweep adds the costs that are not unknown, compares the sum with the value, and tells the initiator once per run. The sweep also checks runs that ended in the last two hours. The run page shows the warning after the sweep records it. It never stops a run. No value is set by default.
+### Cost warning and limits
 
-**Open decision: hard limit.** A limit could refuse the next agent step once the recorded cost passes a value. The user must decide who may raise it, whether an unknown delivery cost counts, and what happens to approved work.
+Removed per user decision (migration `20261231140000_…`). There is no author cost warning, no hard limit, and no $5 target. The honest unknown / "at least" cost display and the measurements route remain.
 
 ### Models in the template
 
@@ -254,6 +261,7 @@ Only models in `src/client/config/models.ts` are named.
 | Step | Model | Reason |
 | --- | --- | --- |
 | `intake` | `claude-sonnet-4-6` | Short questions and a brief that the person approves |
+| `issues` | `claude-sonnet-4-6` | Short read-only check after server-side issue creation |
 | `spec`, `plan` | Project default | An error here spreads to all later work |
 | `qa` | `claude-sonnet-4-6` | Structured mapping of criteria to tests. A person approves it and the PR review checks it |
 | `deliver` | Project cloud agent default | It writes the code |
@@ -261,34 +269,26 @@ Only models in `src/client/config/models.ts` are named.
 
 The project default was `claude-opus-5-6` in the production run. No supported model in the list is stronger, so naming one would lower quality.
 
-**Proposed cost target for a small change: $5 for the steps before delivery.** The production run recorded $8.94 for `intake`, `spec`, `plan`, and `qa`. This is a proposal for the user to accept or change. No code enforces it.
+### Shorter path for small changes (Deferred)
 
-### Shorter path for small changes
-
-Not implemented. A branch ends the main path: its arms cannot join again (`chainWorkflow` in `runtime.ts`). A combined spec and plan step would need a second copy of `qa`, `deliver`, `pr-evidence`, `pr-review`, and the notices. Two copies of a delivery path will drift apart. The better way is an engine feature that lets branch arms join. That is an open decision.
+Deferred by user decision. A branch ends the main path: its arms cannot join again (`chainWorkflow` in `runtime.ts`). A combined spec and plan step would need a second copy of `qa`, `deliver`, `pr-review`, and the notices, and two copies of a delivery path will drift apart. Revisit if the engine adds branch-arm joins.
 
 ### Measurement
 
-`playbook_step_metrics` stores, for each finished agent step with the flag on or off: context mode and size, what was left out, files read, files that an earlier step had read, and agent time. `GET /api/playbooks/runs/:runId/measurements` adds the recorded cost. No saving is claimed. The comparison needs real runs.
+`playbook_step_metrics` stores, for each finished agent step: context mode and size, what was left out, files read, files that an earlier step had read, and agent time. `GET /api/playbooks/runs/:runId/measurements` adds the recorded cost and `hasRunContext` (`false` for runs from before run contexts). Compare before-and-after runs against runs from before this release, or compare Brief steps against Fresh steps. No saving is claimed.
 
 ### Acceptance criteria
 
-1. Flag off: no context row, and prompts and commits are as before.
-2. Flag on, no value on the step: prompts and commits are as before.
-3. Brief: the next step gets facts, decisions, test commands, open questions, and files.
-4. Fresh: the step gets only the selected sections.
-5. No repository: the run works with an empty pin list and still carries notes.
-6. Several repositories: one pin for each, and later steps use the same commit after the branch moves.
-7. Notes over the limit: the prompt and the metrics name what was left out.
-8. Permission removed during a run: the step stops, and no context reaches an agent.
-9. Two runs, or two projects, never share notes.
-10. A run over its warning value sends one warning and continues.
+1. Step with no `runContext` value: prompts and commits are as before.
+2. Brief: the next step gets facts, decisions, test commands, open questions, and files.
+3. Fresh: the step gets only the selected sections.
+4. No repository: the run works with an empty pin list and still carries notes.
+5. Several repositories: one pin for each, and later steps use the same commit after the branch moves.
+6. Notes over the limit: the prompt and the metrics name what was left out.
+7. Permission removed during a run: the step stops, and no context reaches an agent.
+8. Two runs, or two projects, never share notes.
 
 Tests: `tests/integration/playbook-run-context.integration.test.ts`, `src/server/__tests__/playbookRunContextNotes.test.ts`, `playbookRunUsageService.test.ts`, `playbookAgentTaskDispatch.test.ts`, and `src/client/components/__tests__/PlaybookRunContextField.test.tsx`.
-
-### Flag cleanup
-
-Keep the enabled branch. Remove the flag after two stable sprints at full rollout and after the user accepts the comparison.
 
 ## Work in the IDE with the user
 
@@ -297,15 +297,10 @@ These steps need production access. Do them after deployment.
 1. **Run record.** Read the engine record and rows of the production run to confirm or reject the inferred finding. Read only.
 2. **`qa` price.** For the run's `ai_usage_events` rows, compare `cost_source`, `token_source`, all four token columns, and the hour bucket of `qa` and `spec`.
 3. **Installed template copies.** Find each copy of `agent-skills-to-pr`. Compare its draft with the version it came from, because an update replaces the draft graph. Show the list and the differences. Wait for approval. Then update and publish each approved copy.
-4. **Flag comparison.** Turn on `playbook-run-context` for a test project. Run similar small changes with the flag off and on. Compare cost, agent time, and repeated reads.
+4. **Before-and-after comparison.** Compare new runs (with run context, or Brief vs. Fresh) against runs from before this release on cost, agent time, and repeated reads.
 5. **PR #373.** It did not get its Playbook review. Decide with the user how to review it.
 
-## Open questions for the user
+## Deferred items
 
-1. Replace the `issues` connector, or keep it?
-2. Should a run be retryable after its initiator lost permission and got it back?
-3. Accept, change, or drop the $5 target?
-4. Add a hard cost limit?
-5. Change hourly cost allocation to count cache tokens?
-6. Add branch arms that join again, so small changes can take a shorter path?
-7. Should publish refuse unconnected steps and duplicate ids?
+- **Branch arms that join again**: deferred. Needed before adding a shorter spec+plan path for small changes without duplicating the delivery tail.
+- **Documents over 100,000 characters**: deferred. Pass documents by reference if a team needs more than 100,000 characters.
