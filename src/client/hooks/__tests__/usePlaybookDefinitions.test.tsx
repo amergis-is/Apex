@@ -1,14 +1,19 @@
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { PlaybookDefinitionDetail } from '../../../shared/types/playbook';
+import type { PlaybookTemplateDetail } from '../../../shared/types/playbookTemplates';
 import {
+  playbookDefinitionKeys,
   useCreatePlaybookDefinition,
+  useDeletePlaybookDefinition,
   useDeprecatePlaybookVersion,
   usePlaybookDefinition,
   usePlaybookDefinitions,
   usePublishPlaybookDraft,
   useSavePlaybookDraft,
 } from '../usePlaybookDefinitions';
+import { usePlaybookTemplates } from '../usePlaybookTemplates';
 
 const PROJECT = 'Apex & Lab';
 const GRAPH = { nodes: [{ id: 'notify', stepType: 'notify' }], edges: [] };
@@ -126,4 +131,150 @@ it('keeps the step a validation error names so the canvas can select it', async 
   await expect(
     hook.result.current.mutateAsync({ expectedDraftUpdatedAt: 'revision' }),
   ).rejects.toMatchObject({ status: 400, nodeId: 'branch-1' });
+});
+
+const PROJECT_B = 'Other project';
+const TEMPLATE_KEY = 'core-interview';
+const TEMPLATE_KEY_OTHER = 'requirements-pr';
+const DEFINITION_ID = 'def-delete-me';
+
+function cacheSetup() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  });
+  const removeQueries = jest.spyOn(client, 'removeQueries');
+  const invalidateQueries = jest.spyOn(client, 'invalidateQueries');
+  const wrapper = ({ children }: React.PropsWithChildren) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return { client, removeQueries, invalidateQueries, wrapper };
+}
+
+function definitionDetailForDelete(templateKey: string | null): PlaybookDefinitionDetail {
+  return {
+    definition: {
+      id: DEFINITION_ID,
+      project: PROJECT,
+      name: 'Copy',
+      description: null,
+      templateKey,
+      templateVersion: 8,
+      createdBy: 'user-1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    draft: {
+      id: 'draft-1',
+      definitionId: DEFINITION_ID,
+      nextVersionNumber: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      graph: GRAPH,
+    },
+    versions: [],
+    currentPublishedVersionId: null,
+  };
+}
+
+function staleTemplate(templateKey: string): PlaybookTemplateDetail {
+  return {
+    templateKey,
+    templateVersion: 9,
+    displayName: 'Core interview',
+    summary: 'Summary',
+    category: 'interview',
+    tags: [],
+    graphFile: 'interview.json',
+    requiredFlags: [],
+    requiredPermissions: [],
+    installPolicy: 'one-per-project',
+    installState: 'update-available',
+    installedDefinitionId: DEFINITION_ID,
+    installedTemplateVersion: 8,
+    stepSummary: ['notify'],
+    graph: GRAPH,
+  };
+}
+
+it('removes single-template cache and refreshes template list on successful delete', async () => {
+  const fetchMock = (global.fetch as jest.Mock)
+    .mockResolvedValueOnce(response({ templates: [] }))
+    .mockResolvedValueOnce(response(undefined, 204))
+    .mockResolvedValueOnce(response({ templates: [] }));
+  const { client, removeQueries, invalidateQueries, wrapper } = cacheSetup();
+  const templateCacheKey = ['playbook-template', PROJECT, TEMPLATE_KEY] as const;
+  const otherTemplateKey = ['playbook-template', PROJECT_B, TEMPLATE_KEY_OTHER] as const;
+  client.setQueryData(
+    playbookDefinitionKeys.detail(PROJECT, DEFINITION_ID),
+    definitionDetailForDelete(TEMPLATE_KEY),
+  );
+  client.setQueryData(templateCacheKey, staleTemplate(TEMPLATE_KEY));
+  client.setQueryData(otherTemplateKey, staleTemplate(TEMPLATE_KEY_OTHER));
+
+  renderHook(() => usePlaybookTemplates(PROJECT, true), { wrapper });
+  const hook = renderHook(() => useDeletePlaybookDefinition(PROJECT), { wrapper });
+  await act(async () => {
+    await hook.result.current.mutateAsync(DEFINITION_ID);
+  });
+
+  expect(removeQueries).toHaveBeenCalledWith({ queryKey: templateCacheKey });
+  expect(client.getQueryData(templateCacheKey)).toBeUndefined();
+  expect(client.getQueryData(otherTemplateKey)).toEqual(staleTemplate(TEMPLATE_KEY_OTHER));
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['playbook-templates', PROJECT] });
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: playbookDefinitionKeys.list(PROJECT) });
+  expect(invalidateQueries).toHaveBeenCalledWith({
+    queryKey: playbookDefinitionKeys.detail(PROJECT, DEFINITION_ID),
+  });
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['playbook-runs', PROJECT] });
+  expect(invalidateQueries).toHaveBeenCalledWith({
+    queryKey: ['playbook-runnable-versions', PROJECT],
+  });
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/playbooks/templates?project=${encodeURIComponent(PROJECT)}`,
+      { credentials: 'include' },
+    ),
+  );
+});
+
+it('keeps template cache when delete fails', async () => {
+  (global.fetch as jest.Mock).mockResolvedValue(response({ error: 'Active run' }, 409));
+  const { client, invalidateQueries, wrapper } = cacheSetup();
+  const templateCacheKey = ['playbook-template', PROJECT, TEMPLATE_KEY] as const;
+  const seeded = staleTemplate(TEMPLATE_KEY);
+  client.setQueryData(
+    playbookDefinitionKeys.detail(PROJECT, DEFINITION_ID),
+    definitionDetailForDelete(TEMPLATE_KEY),
+  );
+  client.setQueryData(templateCacheKey, seeded);
+
+  const hook = renderHook(() => useDeletePlaybookDefinition(PROJECT), { wrapper });
+  await expect(hook.result.current.mutateAsync(DEFINITION_ID)).rejects.toThrow();
+  expect(client.getQueryData(templateCacheKey)).toEqual(seeded);
+  expect(invalidateQueries).not.toHaveBeenCalled();
+});
+
+it('refreshes template list on delete when definition detail was not cached', async () => {
+  const fetchMock = (global.fetch as jest.Mock)
+    .mockResolvedValueOnce(response({ templates: [] }))
+    .mockResolvedValueOnce(response(undefined, 204))
+    .mockResolvedValueOnce(response({ templates: [] }));
+  const { client, removeQueries, invalidateQueries, wrapper } = cacheSetup();
+  const templateCacheKey = ['playbook-template', PROJECT, TEMPLATE_KEY] as const;
+  client.setQueryData(templateCacheKey, staleTemplate(TEMPLATE_KEY));
+
+  renderHook(() => usePlaybookTemplates(PROJECT, true), { wrapper });
+  const hook = renderHook(() => useDeletePlaybookDefinition(PROJECT), { wrapper });
+  await act(async () => {
+    await hook.result.current.mutateAsync(DEFINITION_ID);
+  });
+
+  expect(removeQueries).not.toHaveBeenCalled();
+  expect(client.getQueryData(templateCacheKey)).toEqual(staleTemplate(TEMPLATE_KEY));
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['playbook-templates', PROJECT] });
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/playbooks/templates?project=${encodeURIComponent(PROJECT)}`,
+      { credentials: 'include' },
+    ),
+  );
 });

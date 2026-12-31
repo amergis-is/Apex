@@ -57,7 +57,8 @@ export function useInstallPlaybookTemplate(project: string) {
           body: JSON.stringify({ project }),
         },
       ),
-    onSuccess: () => {
+    onSuccess: (_data, templateKey) => {
+      void queryClient.removeQueries({ queryKey: ['playbook-template', project, templateKey] });
       void queryClient.invalidateQueries({ queryKey: ['playbook-templates', project] });
       void queryClient.invalidateQueries({ queryKey: playbookDefinitionKeys.list(project) });
     },
