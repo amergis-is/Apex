@@ -133,6 +133,17 @@
 .badgeApproved { background: rgba(34, 197, 94, 0.15); color: var(--success-color); }
 .badgeRevisionRequested { background: rgba(249, 115, 22, 0.15); color: #ea580c; }
 
+/* Blossom theme: the fixed status text colors are too light on pale pink. The tints still show the status. */
+[data-theme="blossom"] .badgeInterviewing,
+[data-theme="blossom"] .badgeGenerating {
+  color: var(--text-secondary);
+}
+
+[data-theme="blossom"] .badgePendingReview,
+[data-theme="blossom"] .badgeRevisionRequested {
+  color: var(--warning-text);
+}
+
 /* ── Validation score badge (theme-safe, dark mode compatible) ─────────────── */
 
 .validationBadge {

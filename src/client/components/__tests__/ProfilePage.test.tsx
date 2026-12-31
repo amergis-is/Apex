@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ProfilePage } from '../ProfilePage';
+import type { ThemeMode } from '../../config/themes';
 import type { CurrentProfileResponse } from '../../../shared/types/profile';
 import type { NotificationPreference } from '../../../shared/types/notification';
 
@@ -82,7 +83,7 @@ const baseProfile: CurrentProfileResponse = {
   updatedAt: null,
 };
 
-function renderPage(theme: 'amergis' | 'light' | 'neon' = 'amergis', onThemeChange = jest.fn()) {
+function renderPage(theme: ThemeMode = 'amergis', onThemeChange = jest.fn()) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -276,7 +277,7 @@ describe('ProfileThemeSection / NotificationPreferences — TBI-006 / PBI-006', 
     const { onThemeChange } = renderPage('amergis');
 
     expect(screen.getByTestId('profile-theme-category-classic')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(6);
+    expect(screen.getAllByTestId(/profile-theme-option-/)).toHaveLength(7);
     expect(screen.getByTestId('profile-theme-option-amergis')).toBeInTheDocument();
     expect(screen.queryByTestId('profile-theme-option-neon')).not.toBeInTheDocument();
 
@@ -292,6 +293,33 @@ describe('ProfileThemeSection / NotificationPreferences — TBI-006 / PBI-006', 
 
     fireEvent.click(screen.getByTestId('profile-theme-option-pink'));
     expect(onThemeChange).toHaveBeenCalledWith('pink');
+  });
+
+  it('shows the Blossom card with its preview, label, description and chips', () => {
+    renderPage('amergis');
+
+    const card = screen.getByTestId('profile-theme-option-blossom');
+    expect(card).toHaveTextContent('Blossom');
+    expect(card).toHaveTextContent('White and soft pink');
+    expect(card).toHaveAttribute('aria-checked', 'false');
+    expect(card.style.getPropertyValue('--theme-preview')).toBe(
+      'linear-gradient(135deg, #FFFFFF 0%, #FCE4EC 100%)',
+    );
+    expect(card.querySelectorAll('i')).toHaveLength(3);
+  });
+
+  it('calls onThemeChange with blossom when the user selects Blossom', () => {
+    const { onThemeChange } = renderPage('amergis');
+    fireEvent.click(screen.getByTestId('profile-theme-option-blossom'));
+    expect(onThemeChange).toHaveBeenCalledTimes(1);
+    expect(onThemeChange).toHaveBeenCalledWith('blossom');
+  });
+
+  it('opens Classic and marks Blossom as selected when it is the active theme', () => {
+    renderPage('blossom');
+    expect(screen.getByTestId('profile-theme-category-classic')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('profile-theme-option-blossom')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('profile-theme-option-pearl')).toHaveAttribute('aria-checked', 'false');
   });
 
   it('DoD-0 / AC-1: theme failure restores prior selection with contained error', () => {

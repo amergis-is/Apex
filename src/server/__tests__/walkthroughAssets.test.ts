@@ -32,7 +32,7 @@ describe('walkthroughAssets', () => {
       },
     );
 
-    it.each(['light', 'pearl'])('returns false for light-family theme "%s"', (theme) => {
+    it.each(['light', 'pearl', 'blossom'])('returns false for light-family theme "%s"', (theme) => {
       expect(isDarkFamilyTheme(theme)).toBe(false);
     });
 
@@ -124,6 +124,11 @@ describe('walkthroughAssets', () => {
 
     it('returns default variant for pearl theme', () => {
       expect(resolveThemedImageUrl('/brand-lockup.svg', 'pearl')).toBe('/brand-lockup.svg');
+    });
+
+    it('returns default variant for blossom theme', () => {
+      expect(resolveThemedImageUrl('/brand-lockup.svg', 'blossom')).toBe('/brand-lockup.svg');
+      expect(resolveThemedImageUrl('/brand-lockup-inverse.svg', 'blossom')).toBe('/brand-lockup.svg');
     });
 
     it('resolves from inverse URL back to default for light theme', () => {

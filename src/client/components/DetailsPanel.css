@@ -756,6 +756,43 @@
   }
 }
 
+/* Blossom is a light theme, so it keeps the light-mode state colors in both modes. */
+@media (prefers-color-scheme: dark) {
+  [data-theme="blossom"] .related-item-state.state-new {
+    background: #e3f2fd;
+    color: #1976d2;
+  }
+
+  [data-theme="blossom"] .related-item-state.state-active,
+  [data-theme="blossom"] .related-item-state.state-in-progress {
+    background: #fff3e0;
+    color: #f57c00;
+  }
+
+  [data-theme="blossom"] .related-item-state.state-in-pull-request {
+    background: #f3e5f5;
+    color: #7b1fa2;
+  }
+
+  [data-theme="blossom"] .related-item-state.state-ready-for-test,
+  [data-theme="blossom"] .related-item-state.state-in-test {
+    background: #e0f2f1;
+    color: #00796b;
+  }
+
+  [data-theme="blossom"] .related-item-state.state-resolved,
+  [data-theme="blossom"] .related-item-state.state-closed,
+  [data-theme="blossom"] .related-item-state.state-done {
+    background: #e8f5e9;
+    color: #388e3c;
+  }
+
+  [data-theme="blossom"] .related-item-state.state-removed {
+    background: #ffebee;
+    color: #c62828;
+  }
+}
+
 /* Link to Release Epic Section */
 .link-to-release-section {
   margin: 20px 0;
@@ -1196,6 +1233,12 @@
 .modal-btn-confirm:hover:not(:disabled) {
   background: #005a9e;
   box-shadow: 0 2px 8px rgba(0, 120, 212, 0.3);
+}
+
+/* Blossom theme: keep these accent buttons pink on hover instead of the fixed blue above. */
+[data-theme="blossom"] .link-button:hover:not(:disabled),
+[data-theme="blossom"] .modal-btn-confirm:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
 /* Responsive: narrow viewport — full-screen overlay */

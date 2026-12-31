@@ -533,6 +533,18 @@
   color: #ea580c;
 }
 
+/* Blossom theme: the fixed status text colors are too light on pale pink. The tints still show the status. */
+[data-theme="blossom"] .badgeInProgress,
+[data-theme="blossom"] .badgeInterviewing,
+[data-theme="blossom"] .badgeGenerating {
+  color: var(--text-secondary);
+}
+
+[data-theme="blossom"] .badgePendingReview,
+[data-theme="blossom"] .badgeRevisionRequested {
+  color: var(--warning-text);
+}
+
 .emptyState {
   display: flex;
   flex-direction: column;

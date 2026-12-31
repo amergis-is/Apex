@@ -3016,3 +3016,36 @@
   color: var(--error-color, #ef4444);
 }
 
+/* Blossom theme: the rules above use fixed colors for the create button and, when the
+   operating system uses dark mode, for dialogs and form fields. */
+[data-theme="blossom"] .btn-create-release {
+  background-color: var(--accent-color);
+  color: var(--on-accent);
+}
+
+[data-theme="blossom"] .btn-create-release:hover {
+  background-color: var(--accent-hover);
+}
+
+[data-theme="blossom"] .modal-content {
+  background: var(--bg-primary);
+}
+
+[data-theme="blossom"] .modal-content h3,
+[data-theme="blossom"] .form-group label {
+  color: var(--text-primary);
+}
+
+[data-theme="blossom"] .form-group input,
+[data-theme="blossom"] .form-group select,
+[data-theme="blossom"] .form-group textarea {
+  background: var(--bg-secondary);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+
+[data-theme="blossom"] .form-group input:focus,
+[data-theme="blossom"] .form-group select:focus,
+[data-theme="blossom"] .form-group textarea:focus {
+  border-color: var(--accent-color);
+}

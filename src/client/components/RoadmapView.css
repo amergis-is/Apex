@@ -787,4 +787,11 @@
   line-height: 1.5;
 }
 
+/* Blossom theme: the fixed purple and white text is too light on these fills. */
+[data-theme="blossom"] .timeline-column-header.current-period {
+  color: var(--text-primary);
+}
 
+[data-theme="blossom"] .health-badge {
+  color: var(--text-primary) !important;
+}
