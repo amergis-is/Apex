@@ -700,3 +700,21 @@
   align-items: center;
 }
 
+/* Blossom theme: assignee, type and date colors are inline styles that are too light for the
+   pale pink surface. The tint and left border of an event still show the assignee color. */
+[data-theme="blossom"] .rbc-agenda-event-cell > div > div,
+[data-theme="blossom"] .rbc-event [data-event-id]:not(.epic-event),
+[data-theme="blossom"] .unscheduled-item-details > span,
+[data-theme="blossom"] .overdue-col-assignee {
+  color: var(--text-primary) !important;
+}
+
+/* The agenda FEATURE badge has no class, only this inline orange. */
+[data-theme="blossom"] .feature-badge,
+[data-theme="blossom"] .rbc-agenda-event-cell span[style*="background-color: rgb(255, 165, 0)"] {
+  color: var(--text-primary) !important;
+}
+
+[data-theme="blossom"] .rbc-off-range {
+  color: var(--text-muted);
+}
